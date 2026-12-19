@@ -20,6 +20,16 @@
   footer { margin-top: 64px; font-size: 14px; color: var(--dim); }
   a { color: inherit; }
   .steps li { margin-bottom: 14px; }
+  .hero { margin: 40px 0 8px; font: clamp(12px, 3.4vw, 15px)/1.5 ui-monospace, Menlo, monospace; color: CanvasText; }
+  .hero .dim { color: var(--dim); }
+  .hero .flow { position: relative; width: 1px; height: 32px; margin: 8px 0 8px 1ch; background: color-mix(in srgb, CanvasText 18%, Canvas); }
+  .hero .flow::after { content: ""; position: absolute; left: -2px; top: 0; width: 5px; height: 5px; border-radius: 50%; background: CanvasText; opacity: 0; }
+  .hero.go .flow::after { animation: drop .6s ease-in forwards; }
+  .hero .real { opacity: 0; transition: opacity .4s .55s; }
+  .hero.go .real { opacity: 1; }
+  .hero .ok { color: #3fb950; }
+  @keyframes drop { 0% { top: 0; opacity: 1; } 100% { top: 27px; opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .hero.go .flow::after { animation: none; } .hero .real { transition: none; } }
   .term { display: flex; align-items: center; gap: 12px; margin-top: 6px; padding: 10px 10px 10px 14px; border-radius: 8px; background: #16161a; border: 1px solid #2a2a30; }
   .term code { flex: 1; color: #e8e8ea; overflow-x: auto; white-space: nowrap; }
   .term code::before { content: "$ "; color: #7a7a80; }
@@ -32,6 +42,12 @@
   <h1>mailcover</h1>
   <p class="lead">Email aliases we know nothing about.</p>
   <p>One address per shop. Mail lands in your inbox. Delete it when it gets annoying.</p>
+
+  <div class="hero go" role="img" aria-label="A random alias forwards to your real address">
+    <div class="alias"><span id="alias">k3p7x2qvmd4l7wjt5n2bh6rcza</span><span class="dim">@mailcover.de</span></div>
+    <div class="flow"></div>
+    <div class="real">you@example.com <span class="ok">✓</span></div>
+  </div>
 
   <h2>We don't know</h2>
   <ul>
@@ -60,13 +76,34 @@
     <li>Buy a voucher<div class="term"><code>ssh ssh.mailcover.de buy 20</code><button type="button">Copy</button></div></li>
     <li>Redeem it<div class="term"><code>ssh ssh.mailcover.de redeem &lt;voucher&gt;</code><button type="button">Copy</button></div></li>
     <li>Verify your address<div class="term"><code>ssh ssh.mailcover.de verify</code><button type="button">Copy</button></div></li>
-    <li>Create an alias<div class="term"><code>ssh ssh.mailcover.de new you@example.org</code><button type="button">Copy</button></div></li>
+    <li>Create an alias<div class="term"><code>ssh ssh.mailcover.de new you@example.com</code><button type="button">Copy</button></div></li>
     <li>Delete one<div class="term"><code>ssh ssh.mailcover.de off &lt;alias&gt;</code><button type="button">Copy</button></div></li>
   </ol>
 
   <footer><a href="https://dgtl24.net/impressum">Imprint</a> · <a href="/privacy">Privacy</a></footer>
 </main>
 <script>
+// Aliasse bestehen aus a-z und 2-7 (Base32), gewürfelt mit dem Zufall des Browsers
+const hero = document.querySelector(".hero"), out = document.getElementById("alias");
+const ABC = "abcdefghijklmnopqrstuvwxyz234567";
+const rand = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (x) => ABC[x & 31]).join("");
+function roll() {
+  const target = rand(26);
+  let frame = 0;
+  hero.classList.remove("go");
+  const tick = setInterval(() => {
+    frame++;
+    const done = Math.max(0, Math.floor((frame - 6) / 1.2));
+    out.textContent = target.slice(0, done) + rand(26 - Math.min(done, 26));
+    if (done >= 26) {
+      clearInterval(tick);
+      hero.classList.add("go");
+      setTimeout(roll, 4000);
+    }
+  }, 45);
+}
+if (!matchMedia("(prefers-reduced-motion: reduce)").matches) roll();
+
 for (const b of document.querySelectorAll(".term button")) {
   b.addEventListener("click", async () => {
     await navigator.clipboard.writeText(b.previousElementSibling.textContent);
