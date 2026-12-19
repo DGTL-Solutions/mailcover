@@ -221,13 +221,11 @@ func (s *STSCache) Get(ctx context.Context, domain string) *STSPolicy {
 	if ok && time.Now().Before(p.Expires) {
 		return p
 	}
-	p = s.fetch(ctx, domain)
-	if p == nil {
-		if ok {
-			return s.m[domain] // abgelaufene Policy ist besser als keine
-		}
-		return nil
+	fresh := s.fetch(ctx, domain)
+	if fresh == nil {
+		return p // abgelaufene Policy ist besser als keine (nil, wenn es nie eine gab)
 	}
+	p = fresh
 	s.mu.Lock()
 	if len(s.m) > 1000 {
 		s.m = map[string]*STSPolicy{}
@@ -257,11 +255,12 @@ func (s *STSCache) fetch(ctx context.Context, domain string) *STSPolicy {
 		return nil
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 {
+	if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/plain") {
 		return nil
 	}
 	p := &STSPolicy{}
-	maxAge := int64(86400)
+	version := false
+	maxAge := int64(86400) // ohne max_age: ein Tag
 	sc := bufio.NewScanner(io.LimitReader(res.Body, 64*1024))
 	for sc.Scan() {
 		k, v, ok := strings.Cut(sc.Text(), ":")
@@ -270,15 +269,20 @@ func (s *STSCache) fetch(ctx context.Context, domain string) *STSPolicy {
 		}
 		v = strings.TrimSpace(v)
 		switch strings.TrimSpace(k) {
+		case "version":
+			version = v == "STSv1"
 		case "mode":
 			p.Enforce = v == "enforce"
 		case "mx":
 			p.MX = append(p.MX, v)
 		case "max_age":
-			if n, err := strconv.ParseInt(v, 10, 64); err == nil && n < maxAge {
-				maxAge = n
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil && n >= 0 && n <= 31557600 {
+				maxAge = n // RFC 8461: höchstens ein Jahr
 			}
 		}
+	}
+	if !version {
+		return nil
 	}
 	p.Expires = time.Now().Add(time.Duration(maxAge) * time.Second)
 	return p

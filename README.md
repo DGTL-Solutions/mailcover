@@ -23,6 +23,8 @@ Fach = id ‖ Nonce ‖ XChaCha20-Poly1305(k, Ziel auf 256 Byte aufgefüllt, AD 
 * **Der Alias ist der Schlüssel.** Gespeichert wird er nirgends. Kommt eine Mail, steht er im `RCPT TO`.
   Daraus berechnet der Server Fachnummer und Schlüssel, öffnet das Fach, leitet weiter und vergisst alles.
 * **Löschen** überschreibt das Fach mit Zufall. Danach ist das Ziel auch mit dem Alias nicht mehr zu finden.
+  Grenze: Auf SSDs und Copy-on-Write-Dateisystemen (ZFS, Btrfs) können alte Blöcke physisch liegen bleiben.
+  Wer sie wiederherstellt und den alten Alias kennt, liest das alte Ziel. Dagegen hilft nur Vollverschlüsselung.
 * **Owner-Key:** Welche Fächer frei sind, steht verschlüsselt im Dateikopf. Öffnen kann ihn nur der
   Owner-Key. Er liegt nicht auf dem Server, sondern wird aus deinem SSH-Schlüssel abgeleitet (siehe Bedienung).
   Gebraucht für `new` und `off`, nie zum Weiterleiten.
@@ -44,8 +46,10 @@ ginge nicht mehr.
 
 1. Annahme nur nach `STARTTLS`, sonst `530`.
 2. `RCPT TO` wird sofort geprüft. Unbekannt oder gelöscht ergibt immer `550`. Ein Empfänger pro Zustellung.
-   Höchstens 50 Mails pro Alias und Stunde, darüber `451`. Der Zähler steht nur im RAM und verfällt stündlich.
-3. Die Mail liegt nur im RAM, höchstens 25 MB.
+   Höchstens 50 zugestellte Mails pro Alias und Stunde, darüber `451`. Der Zähler steht nur im RAM und
+   verfällt stündlich.
+3. Die Mail liegt nur im RAM, höchstens 25 MB, höchstens 2 gleichzeitig. Zeilenenden nur CRLF: nackte CR
+   oder LF werden abgelehnt (`550`), damit kein SMTP-Smuggling durchgeht.
 4. Noch während der Verbindung geht sie an den MX des Ziels, nur mit TLS und gültigem Zertifikat, bei
    MTA-STS nur an erlaubte MX. Der Absender bekommt `250` erst, wenn das Ziel `250` sagt. Sonst `550` oder
    `451`, dann versucht er es selbst erneut.
@@ -111,9 +115,12 @@ ssh mcuser@mx.mailcover.de "new sie@example.org"     # → neuer Alias
 ssh mcuser@mx.mailcover.de "off <alias>"
 ```
 
-Preis dafür: Wer die Platte stiehlt, kann mit diesem Key ablesen, wie viele Aliasse belegt sind. Ziele und
+Preis dafür: Wer die Platte stiehlt, kann mit diesem Key ablesen, wie viele Aliasse belegt sind. Jeder
+Schlüssel von `mcuser` kann jeden Alias löschen, den er kennt; Aliasse gehören keinem bestimmten Owner. Ziele und
 Aliasse bleiben geheim. Einer Person den Zugang entziehen: ihre Zeile aus `authorized_keys` löschen.
-Den ganzen SSH-Zugang abschalten: zusätzlich `mc owner off <platz>`. Bestehende Aliasse leiten weiter. Bis zu 8 Owner-Plätze, leere sehen aus wie Zufall.
+Den ganzen SSH-Zugang abschalten: zusätzlich `mc owner off <platz>`. Bestehende Aliasse leiten weiter.
+Der Datenschlüssel der Belegungsliste bleibt dabei derselbe: Mit einer alten Kopie der Datei und dem
+entfernten Key ließe sich weiter die Anzahl ablesen, Ziele und Aliasse nicht. Bis zu 8 Owner-Plätze, leere sehen aus wie Zufall.
 
 Fertiger iPhone-Kurzbefehl: `deploy/ios/neue-tarn-adresse.shortcut.plist`. Am Mac mit iCloud signieren und per
 AirDrop schicken; beim Import fragt er nach der echten Adresse.
@@ -125,8 +132,8 @@ shortcuts sign --mode anyone --input k.shortcut --output "Neue Tarn-Adresse.shor
 ```
 
 **Neue VM, alte weg:** Es gibt keine Backups. Neue VM aufsetzen, `init`, dann jeden Alias aus Bitwarden
-wieder eintragen: `mc new --to du@gmail.com <alias>`. Ohne `deploy/mc` würfelt `init` einen Owner-Key und
-zeigt ihn einmal an.
+wieder eintragen: `mc new --to du@gmail.com <alias>`. Ohne `MAILCOVER_OWNER_KEY` (Docker, direkter Aufruf)
+würfelt `init` einen Owner-Key und zeigt ihn einmal an.
 
 ## Docker (Alternative)
 
@@ -143,6 +150,7 @@ Weboberfläche, Konten, Bitwarden-API, Antworten unter dem Alias, Spamfilter, St
 ## Offen
 
 * DANE ausgehend: Ziele, die nur per DANE erreichbar sind, bekommen derzeit `451`.
+* MTA-STS-Policies liegen nur im RAM; nach einem Neustart greift der Schutz erst nach dem nächsten Abruf.
 * Homelab ohne öffentliche IP: blindes Gateway über WireGuard.
 * Eigener DNS-Resolver mit DNSSEC (Unbound).
 * SPF/DMARC eingehend prüfen, gefälschte Absender ablehnen.

@@ -11,18 +11,25 @@
 # Der Owner-Key wird bei jedem Aufruf aus deinem SSH-Schlüssel abgeleitet: Der Schlüssel unterschreibt einen
 # festen Text, der SHA-256 der Unterschrift ist der Key. RSA- und Ed25519-Unterschriften sind deterministisch,
 # es kommt also immer derselbe Key heraus. Gespeichert wird er nirgends, er geht nur per stdin an die VM.
-# FIDO-Schlüssel (sk-…) gehen nicht, deren Unterschriften ändern sich bei jedem Mal.
+# FIDO- und ECDSA-Schlüssel gehen nicht, deren Unterschriften ändern sich bei jedem Mal.
 set -euo pipefail
 HOST="${MAILCOVER_SSH:-mailcover}"                  # Host aus ~/.ssh/config
 KEY="${MAILCOVER_SSH_KEY:-$HOME/.ssh/id_rsa}"
 DOMAIN="${MAILCOVER_DOMAIN:-mailcover.de}"
 
+ownerkey() {
+  printf 'mailcover owner key v1 %s' "$DOMAIN" \
+    | ssh-keygen -q -Y sign -f "$KEY" -n mailcover-owner-key - \
+    | openssl dgst -sha256 -binary | base64
+}
+# Argumente einzeln maskieren, damit die Shell auf der VM nichts davon ausführt
+remote() { command ssh "$HOST" sudo mc "$(printf '%q ' "$@")"; }
+
 case "${1:-}" in
-  new|off|init|owner)
-    printf 'mailcover owner key v1 %s' "$DOMAIN" \
-      | ssh-keygen -q -Y sign -f "$KEY" -n mailcover-owner-key - \
-      | openssl dgst -sha256 -binary | base64 \
-      | command ssh "$HOST" sudo mc "$@" ;;
+  init)
+    [ "$(ownerkey)" = "$(ownerkey)" ] || { echo "Dieser SSH-Schlüssel unterschreibt nicht deterministisch." >&2; exit 1; }
+    ownerkey | remote "$@" ;;
+  new|off|to|owner) ownerkey | remote "$@" ;;
   "") sed -n '3,9p' "$0" | cut -c3- ;;
-  *) command ssh "$HOST" sudo mc "$@" < /dev/null ;;
+  *) remote "$@" < /dev/null ;;
 esac

@@ -65,7 +65,7 @@ func TestNewLookupOffRetarget(t *testing.T) {
 		t.Fatal("Klartext oder falsche Größe in der Datei")
 	}
 
-	if err := update(dir, func(tb *Table) error { return tb.Retarget(alias, "neu@example.net") }); err != nil {
+	if err := update(dir, func(tb *Table) error { return tb.Retarget(key, alias, "neu@example.net") }); err != nil {
 		t.Fatal(err)
 	}
 	tb, _ = loadTable(dir)

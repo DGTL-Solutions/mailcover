@@ -96,10 +96,10 @@ func usage() {
   dns [ipv4] [ipv6]               DNS-Einträge ausgeben
   new --to ziel@x.de [alias]      neuer Alias; mit alias: vorhandenen wieder eintragen  (Owner-Key)
   off <alias>                     Alias löschen, Platz wird wieder frei                 (Owner-Key)
-  to <alias> --to neu@x.de        Ziel ändern
+  to <alias> --to neu@x.de        Ziel ändern                                           (Owner-Key)
   check <alias>                   Ziel anzeigen
-  owner add                       weiteren Owner-Key würfeln, einmal anzeigen         (Owner-Key)
-  owner off <platz>               Owner entfernen, seine Aliasse leiten weiter        (Owner-Key)
+  owner add                       weiteren Owner-Key würfeln, einmal anzeigen           (Owner-Key)
+  owner off <platz>               Owner entfernen, seine Aliasse leiten weiter          (Owner-Key)
 
 Umgebung: MAILCOVER_DOMAIN, MAILCOVER_HOSTNAME, MAILCOVER_DATA, MAILCOVER_LISTEN,
           MAILCOVER_OWNER_KEY (Wert "-" liest ihn von stdin)
@@ -209,6 +209,15 @@ Zum Weiterleiten braucht der Server ihn nicht.
 	return nil
 }
 
+// notOwn verhindert Ziele in der eigenen Domain, sonst liefe eine Mail im Kreis.
+func (cfg config) notOwn(to string) error {
+	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(to)), ".")
+	if strings.HasSuffix(d, "@"+strings.ToLower(cfg.Domain)) {
+		return errors.New("eigene Aliasse sind als Ziel nicht erlaubt")
+	}
+	return nil
+}
+
 func cmdNew(cfg config, args []string) error {
 	fs := flag.NewFlagSet("new", flag.ExitOnError)
 	to := fs.String("to", "", "Zieladresse")
@@ -216,8 +225,8 @@ func cmdNew(cfg config, args []string) error {
 	if *to == "" || fs.NArg() > 1 {
 		return errors.New("new --to ziel@example.org [alias]")
 	}
-	if strings.HasSuffix(strings.ToLower(*to), "@"+cfg.Domain) {
-		return errors.New("Ziel darf kein eigener Alias sein")
+	if err := cfg.notOwn(*to); err != nil {
+		return err
 	}
 	var restore string
 	if fs.NArg() == 1 {
@@ -276,7 +285,14 @@ func cmdTo(cfg config, args []string) error {
 	if *to == "" {
 		return errors.New("--to fehlt")
 	}
-	if err := update(cfg.Data, func(t *Table) error { return t.Retarget(a, *to) }); err != nil {
+	if err := cfg.notOwn(*to); err != nil {
+		return err
+	}
+	key, err := ownerKey()
+	if err != nil {
+		return err
+	}
+	if err := update(cfg.Data, func(t *Table) error { return t.Retarget(key, a, *to) }); err != nil {
 		return err
 	}
 	fmt.Println("Ziel geändert.")

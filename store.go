@@ -60,8 +60,8 @@ var (
 
 	ErrUnknown  = errors.New("unbekannter Alias")
 	ErrFull     = errors.New("alle 4096 Plätze sind belegt")
-	ErrOwnerKey = errors.New("Owner-Key ist falsch")
-	ErrExists   = errors.New("Alias ist schon eingetragen")
+	ErrOwnerKey = errors.New("falscher Owner-Key")
+	ErrExists   = errors.New("dieser Alias ist schon eingetragen")
 	ErrOwners   = errors.New("alle 8 Owner-Plätze sind belegt")
 )
 
@@ -145,7 +145,7 @@ type Table struct {
 
 func parseTable(data []byte) (*Table, error) {
 	if len(data) != fileLen || string(data[:len(magic)]) != magic {
-		return nil, errors.New("Datei ist keine mailcover-Tabelle")
+		return nil, errors.New("keine mailcover-Tabelle")
 	}
 	t := &Table{data: data, index: make(map[[idLen]byte]int, slotCount)}
 	for i := 0; i < slotCount; i++ {
@@ -337,6 +337,12 @@ func update(dir string, fn func(t *Table) error) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
+	// Reste eines abgebrochenen Schreibvorgangs sind volle Kopien der Tabelle: weg damit
+	if old, _ := filepath.Glob(filepath.Join(dir, ".aliases-*")); len(old) > 0 {
+		for _, f := range old {
+			os.Remove(f)
+		}
+	}
 	t, err := loadTable(dir)
 	if err != nil {
 		return err
@@ -440,8 +446,11 @@ func (t *Table) Off(ownerKey []byte, alias string) error {
 }
 
 // Retarget ändert das Ziel eines bestehenden Alias.
-func (t *Table) Retarget(alias, target string) error {
+func (t *Table) Retarget(ownerKey []byte, alias, target string) error {
 	if err := validTarget(target); err != nil {
+		return err
+	}
+	if _, err := t.openBitmap(ownerKey); err != nil {
 		return err
 	}
 	i, _, ok := t.find(alias)

@@ -54,7 +54,7 @@ func tlsaRecord(certFile string) (string, error) {
 	}
 	blk, _ := pem.Decode(b)
 	if blk == nil {
-		return "", errors.New("Zertifikat nicht lesbar")
+		return "", errors.New("kein lesbares Zertifikat")
 	}
 	c, err := x509.ParseCertificate(blk.Bytes)
 	if err != nil {

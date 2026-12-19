@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -423,11 +425,37 @@ func TestRateLimit(t *testing.T) {
 		if _, _, _, ok := s.route(alias + "@mailcover.test"); !ok {
 			t.Fatalf("Mail %d abgelehnt", i+1)
 		}
+		if _, _, _, ok := s.route(alias + "@mailcover.test"); !ok {
+			t.Fatal("RCPT ohne Zustellung darf nicht zählen")
+		}
+		s.count(alias)
 	}
 	if code, _, _, ok := s.route(alias + "@mailcover.test"); ok || code != 451 {
 		t.Fatalf("Mail 4: ok=%v code=%d, erwartet 451", ok, code)
 	}
 	if !s.allow("anderer") {
 		t.Fatal("Limit gilt nicht pro Alias")
+	}
+}
+
+func TestReadData(t *testing.T) {
+	for _, c := range []struct {
+		in, want, rest string
+		bare           bool
+	}{
+		{"a\r\nb\r\n.\r\nQUIT\r\n", "a\nb\n", "QUIT\r\n", false},
+		{"..x\r\n.\r\n", ".x\n", "", false},                            // Punkt-Maskierung
+		{"a\n.\nMAIL FROM:<x>\r\n.\r\n", "", "", true},                 // nacktes LF beendet nichts
+		{"a\r\n.\nRCPT\r\n.\r\n", "", "", true},                        // "." mit nacktem LF auch nicht
+		{"a\r.\rRCPT\r\n.\r\n", "", "", true},                          // nacktes CR
+		{"a\n.\r\nRCPT TO:<x>\r\n.\r\nNOOP\r\n", "", "NOOP\r\n", true}, // kein Ende nach nacktem LF
+	} {
+		var out bytes.Buffer
+		br := bufio.NewReader(strings.NewReader(c.in))
+		bare, err := readData(br, &out)
+		rest, _ := io.ReadAll(br)
+		if err != nil || bare != c.bare || string(rest) != c.rest || (!c.bare && out.String() != c.want) {
+			t.Errorf("%q: bare=%v err=%v out=%q rest=%q", c.in, bare, err, out.String(), rest)
+		}
 	}
 }

@@ -6,6 +6,10 @@
 variant: fcos
 version: 1.6.0
 
+# Kein Kernel-Audit: sudo meldet sonst jeden Befehl samt Argumenten (Alias, Ziel) an auditd, das auf Platte schreibt.
+kernel_arguments:
+  should_exist: [audit=0]
+
 passwd:
   users:
     - name: mailcoveradmin
@@ -140,7 +144,7 @@ storage:
       mode: 0440
       # !syslog: sudo würde sonst jeden Befehl samt Argumenten ins Journal schreiben, also Alias und Ziel.
       contents: { inline: "mailcoveradmin ALL=(ALL) NOPASSWD: ALL\nDefaults:mailcoveradmin !syslog, !log_allowed, !log_denied\n" }
-    # Rein nur 25 (alle) und 22 (Admin nur von @SSH_FROM@, mcuser von überall, begrenzt). Raus nur 25, DNS, 80/443 (MTA-STS, Updates), NTP.
+    # Rein nur 25 (alle) und 22 (Admin nur von @SSH_FROM@, mcuser von überall, begrenzt pro IP). Raus nur 25, DNS, 80/443 (MTA-STS, Updates), NTP.
     - path: /etc/sysconfig/nftables.conf
       mode: 0600
       overwrite: true
@@ -148,6 +152,7 @@ storage:
         inline: |
           flush ruleset
           table inet filter {
+            set ssh { type ipv4_addr; flags dynamic; timeout 10m; }
             chain input {
               type filter hook input priority 0; policy drop;
               ct state established,related accept
@@ -156,7 +161,7 @@ storage:
               meta l4proto { icmp, ipv6-icmp } accept
               tcp dport 25 accept
               ip saddr @SSH_FROM@ tcp dport 22 accept
-              tcp dport 22 ct state new limit rate 10/minute burst 5 packets accept
+              tcp dport 22 ct state new add @ssh { ip saddr limit rate 10/minute burst 5 packets } accept
             }
             chain forward {
               type filter hook forward priority 0; policy drop;
@@ -203,6 +208,8 @@ systemd:
   units:
     - name: nftables.service
       enabled: true
+    - name: auditd.service
+      mask: true
     - name: mailcover.service
       enabled: true
       contents: |
@@ -226,13 +233,15 @@ systemd:
         StandardError=journal
         LimitCORE=0
         MemoryMax=256M
+        Environment=GOMEMLIMIT=200MiB
         TasksMax=64
         UMask=0077
         AmbientCapabilities=CAP_NET_BIND_SERVICE
         CapabilityBoundingSet=CAP_NET_BIND_SERVICE
         NoNewPrivileges=yes
         ProtectSystem=strict
-        ReadWritePaths=/var/lib/mailcover
+        # Der Dienst liest die Tabelle nur. Ändern kann sie allein die CLI mit Owner-Key.
+        ReadOnlyPaths=/var/lib/mailcover
         ProtectHome=yes
         PrivateTmp=yes
         PrivateDevices=yes

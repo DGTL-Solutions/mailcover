@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/textproto"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -28,7 +27,7 @@ type Server struct {
 	MaxSize  int64
 	MaxConns int
 	MaxPerIP int
-	Inflight int // gleichzeitige Weiterleitungen (RAM-Bedarf: Inflight × MaxSize)
+	Inflight int // gleichzeitig gepufferte Mails, RAM-Bedarf etwa 3 × Inflight × MaxSize
 	PerHour  int // Mails pro Alias und Stunde, darüber 451 (Zähler nur im RAM)
 	TLS      *tls.Config
 	Relay    interface {
@@ -52,7 +51,7 @@ func (s *Server) init() {
 		s.MaxPerIP = 10
 	}
 	if s.Inflight == 0 {
-		s.Inflight = 4
+		s.Inflight = 2
 	}
 	if s.MaxSize == 0 {
 		s.MaxSize = 25 << 20
@@ -69,9 +68,13 @@ func (s *Server) init() {
 	s.perAlias = map[[32]byte]int{}
 }
 
-// allow zählt eine Mail für den Alias. Der Zähler steht nur im RAM, unter einem Hash statt dem Alias,
-// und wird jede volle Stunde komplett verworfen.
-func (s *Server) allow(alias string) bool {
+// allow sagt, ob der Alias in dieser Stunde noch Mails annimmt; count zählt eine zugestellte Mail.
+// Gezählt wird erst nach der Zustellung, damit niemand per RCPT allein das Limit aufbraucht.
+// Der Zähler steht nur im RAM, unter einem Hash statt dem Alias, und verfällt zu jeder vollen Stunde.
+func (s *Server) allow(alias string) bool { return s.rate(alias, 0) }
+func (s *Server) count(alias string)      { s.rate(alias, 1) }
+
+func (s *Server) rate(alias string, add int) bool {
 	h := time.Now().Unix() / 3600
 	k := sha256.Sum256([]byte(alias))
 	s.mu.Lock()
@@ -79,11 +82,8 @@ func (s *Server) allow(alias string) bool {
 	if h != s.hour {
 		s.hour, s.perAlias = h, map[[32]byte]int{}
 	}
-	if s.perAlias[k] >= s.PerHour {
-		return false
-	}
-	s.perAlias[k]++
-	return true
+	s.perAlias[k] += add
+	return s.perAlias[k] < s.PerHour
 }
 
 func (s *Server) SetTable(t *Table) { s.table.Store(t) }
@@ -149,8 +149,9 @@ func (s *Server) accept(c net.Conn) {
 		}
 		s.mu.Unlock()
 	}()
-	c.SetDeadline(time.Now().Add(30 * time.Minute)) // harte Obergrenze pro Sitzung
-	(&session{s: s, conn: c}).run()
+	end := time.Now().Add(30 * time.Minute) // harte Obergrenze pro Sitzung
+	c.SetWriteDeadline(end)
+	(&session{s: s, conn: c, end: end}).run()
 }
 
 type session struct {
@@ -165,11 +166,24 @@ type session struct {
 	target   string // leer = Bounce-Senke
 	hasRcpt  bool
 	errCount int
+	end      time.Time // Ende der Sitzung, gilt für jede Lese-Frist
+	err      error     // Schreibfehler: Sitzung beenden
 }
 
 func (ss *session) reply(code int, text string) {
 	fmt.Fprintf(ss.bw, "%d %s\r\n", code, text)
-	ss.bw.Flush()
+	if err := ss.bw.Flush(); err != nil {
+		ss.err = err
+	}
+}
+
+// readDeadline setzt eine Lese-Frist, höchstens bis zum Ende der Sitzung.
+func (ss *session) readDeadline(d time.Duration) {
+	t := time.Now().Add(d)
+	if t.After(ss.end) {
+		t = ss.end
+	}
+	ss.conn.SetReadDeadline(t)
 }
 
 func (ss *session) reset() {
@@ -184,7 +198,7 @@ func (ss *session) setConn(c net.Conn) {
 
 // readLine liest höchstens 4 KB pro Zeile, längere Zeilen beenden die Sitzung.
 func (ss *session) readLine() (string, error) {
-	ss.conn.SetReadDeadline(time.Now().Add(ss.s.cmdTimout))
+	ss.readDeadline(ss.s.cmdTimout)
 	line, err := ss.br.ReadSlice('\n')
 	if err != nil {
 		return "", err
@@ -195,7 +209,7 @@ func (ss *session) readLine() (string, error) {
 func (ss *session) run() {
 	ss.setConn(ss.conn)
 	ss.reply(220, ss.s.Hostname+" ESMTP")
-	for {
+	for ss.err == nil {
 		line, err := ss.readLine()
 		if err != nil {
 			if errors.Is(err, bufio.ErrBufferFull) {
@@ -230,13 +244,17 @@ func (ss *session) run() {
 				ss.reply(503, "5.5.1 TLS already active")
 				continue
 			}
+			if ss.br.Buffered() > 0 {
+				return // Klartext nach STARTTLS darf nie in die TLS-Sitzung rutschen
+			}
 			ss.reply(220, "2.0.0 Ready to start TLS")
 			tc := tls.Server(ss.conn, ss.s.TLS)
 			tc.SetDeadline(time.Now().Add(time.Minute))
 			if err := tc.Handshake(); err != nil {
 				return
 			}
-			tc.SetDeadline(time.Now().Add(30 * time.Minute))
+			tc.SetReadDeadline(time.Time{})
+			tc.SetWriteDeadline(ss.end)
 			ss.setConn(tc)
 			ss.tls, ss.helo = true, false
 			ss.reset()
@@ -297,22 +315,7 @@ func (ss *session) run() {
 				ss.reply(503, "5.5.1 RCPT first")
 				continue
 			}
-			ss.reply(354, "End data with <CR><LF>.<CR><LF>")
-			ss.conn.SetReadDeadline(time.Now().Add(10 * time.Minute))
-			buf := &capped{max: ss.s.MaxSize}
-			if a, ok := normalizeAlias(ss.rcpt); ok && ss.target != "" {
-				// Die einzige Änderung an der Mail: oben eine Kopfzeile mit dem Alias, damit der Empfänger
-				// immer sieht, worüber sie kam (auch bei BCC und Listen). Neue Kopfzeilen sind nicht
-				// DKIM-signiert, die Signatur des Absenders bleibt gültig.
-				buf.b = []byte("X-Mailcover-Alias: " + a + "@" + ss.s.Domain + "\n")
-			}
-			if _, err := io.Copy(buf, textproto.NewReader(ss.br).DotReader()); err != nil {
-				return
-			}
-			code, text := ss.s.deliver(ss.target, buf)
-			clear(buf.b)
-			ss.reset()
-			ss.reply(code, text)
+			ss.data()
 		case "RSET":
 			ss.reset()
 			ss.reply(250, "2.0.0 OK")
@@ -330,6 +333,102 @@ func (ss *session) run() {
 				return
 			}
 			ss.reply(502, "5.5.2 Command not recognized")
+		}
+	}
+}
+
+// data nimmt eine Mail an und leitet sie weiter. Gepuffert wird nur für echte Aliasse und nur mit
+// einem freien Inflight-Platz, so bleibt der RAM-Bedarf begrenzt. Die Bounce-Senke liest ins Leere.
+func (ss *session) data() {
+	defer ss.reset()
+	alias, _ := normalizeAlias(ss.rcpt)
+	var w io.Writer = io.Discard
+	var buf *capped
+	if ss.target != "" {
+		select {
+		case ss.s.inflight <- struct{}{}:
+			defer func() { <-ss.s.inflight }()
+		case <-time.After(time.Minute):
+			ss.reply(451, "4.3.2 Try again later")
+			return
+		}
+		// Die einzige Änderung an der Mail: oben eine Kopfzeile mit dem Alias, damit der Empfänger
+		// immer sieht, worüber sie kam (auch bei BCC und Listen). Neue Kopfzeilen sind nicht
+		// DKIM-signiert, die Signatur des Absenders bleibt gültig.
+		buf = &capped{max: ss.s.MaxSize, b: []byte("X-Mailcover-Alias: " + alias + "@" + ss.s.Domain + "\n")}
+		w = buf
+		defer func() { clear(buf.b) }()
+	}
+	hdr := 0
+	if buf != nil {
+		hdr = len(buf.b)
+	}
+	ss.reply(354, "End data with <CR><LF>.<CR><LF>")
+	ss.readDeadline(10 * time.Minute)
+	bare, err := readData(ss.br, w)
+	switch {
+	case err != nil:
+		ss.err = err
+	case bare:
+		// Nackte CR oder LF erlauben SMTP-Smuggling (RFC 5321 2.3.8), wie Postfix ablehnen
+		ss.reply(550, "5.6.0 Bare CR or LF not allowed")
+	case buf == nil:
+		ss.reply(250, "2.0.0 OK") // Bounce-Senke: annehmen und vergessen
+	case buf.over:
+		ss.reply(552, "5.3.4 Message too big")
+	case len(buf.b) > hdr && (buf.b[hdr] == ' ' || buf.b[hdr] == '\t'):
+		ss.reply(550, "5.6.0 Malformed header") // würde in unsere Kopfzeile hineinfalten
+	default:
+		code, text := ss.s.deliver(ss.target, buf.b)
+		if code == 250 {
+			ss.s.count(alias)
+		}
+		ss.reply(code, text)
+	}
+}
+
+// readData liest den DATA-Teil bis zur Zeile ".", streng nach RFC 5321: Zeilenende nur CRLF.
+// Die Mail geht mit LF-Zeilenenden und ohne Punkt-Maskierung an w. bare meldet nackte CR oder LF;
+// die Mail wird dann zu Ende gelesen, damit das Protokoll synchron bleibt, aber nicht zugestellt.
+func readData(r *bufio.Reader, w io.Writer) (bare bool, err error) {
+	out := make([]byte, 0, 4096)
+	bol, dot, cr := true, false, false // Zeilenanfang, Zeile bisher nur ".", CR gesehen
+	for {
+		c, err := r.ReadByte()
+		if err != nil {
+			return bare, err
+		}
+		if cr {
+			cr = false
+			if c == '\n' {
+				if dot {
+					_, err := w.Write(out)
+					return bare, err
+				}
+				out = append(out, '\n')
+				bol = true
+				continue
+			}
+			bare = true
+		}
+		switch {
+		case c == '\r':
+			cr = true
+			continue
+		case c == '\n':
+			bare, bol, dot = true, false, false
+			continue
+		case bol && c == '.':
+			bol, dot = false, true // Punkt-Maskierung entfernen
+			continue
+		}
+		bol, dot = false, false
+		out = append(out, c)
+		if len(out) == cap(out) {
+			if _, err := w.Write(out); err != nil {
+				return bare, err
+			}
+			out = out[:0]
 		}
 	}
 }
@@ -363,20 +462,11 @@ func (s *Server) route(addr string) (code int, text, target string, ok bool) {
 	return 0, "", target, true
 }
 
-func (s *Server) deliver(target string, buf *capped) (int, string) {
-	if buf.over {
-		return 552, "5.3.4 Message too big"
-	}
-	if target == "" {
-		return 250, "2.0.0 OK" // Bounce-Senke: annehmen und vergessen
-	}
-	select {
-	case s.inflight <- struct{}{}:
-		defer func() { <-s.inflight }()
-	case <-time.After(2 * time.Minute):
-		return 451, "4.3.2 Try again later"
-	}
-	err := s.Relay.Deliver(context.Background(), target, buf.b)
+func (s *Server) deliver(target string, msg []byte) (int, string) {
+	// Unter der üblichen 10-Minuten-Frist des Absenders bleiben, sonst stellt er doppelt zu
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	defer cancel()
+	err := s.Relay.Deliver(ctx, target, msg)
 	if err == nil {
 		return 250, "2.0.0 OK"
 	}
