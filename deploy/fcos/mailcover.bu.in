@@ -1,0 +1,198 @@
+# mailcover auf Fedora CoreOS. Vorlage: build.sh setzt die @…@-Werte ein und baut daraus die Ignition.
+# Ignition wirkt nur beim Erstboot. Kein Container: mailcover ist eine statische Datei, systemd sperrt sie ein.
+# Das Programm selbst kommt nach dem Erstboot per scp nach /usr/local/bin (siehe README), so bleibt die
+# Ignition klein. Enthält keine Geheimnisse. Tabelle und Owner-Key entstehen erst mit "sudo mc init".
+variant: fcos
+version: 1.6.0
+
+passwd:
+  users:
+    - name: mailcoveradmin
+      groups: [wheel]
+      ssh_authorized_keys:
+        - "@SSH_KEY@"
+    - name: mailcover
+      uid: 2000
+      system: true
+      shell: /usr/sbin/nologin
+      home_dir: /var/lib/mailcover
+      no_create_home: true
+
+storage:
+  directories:
+    - { path: /var/lib/mailcover, user: { id: 2000 }, group: { id: 2000 }, mode: 0700 }
+  files:
+    - path: /etc/mailcover.env
+      mode: 0644
+      contents:
+        inline: |
+          MAILCOVER_DOMAIN=@DOMAIN@
+          MAILCOVER_HOSTNAME=@MXHOST@
+          MAILCOVER_DATA=/var/lib/mailcover
+          MAILCOVER_LISTEN=:25
+    - path: /usr/local/sbin/mc
+      mode: 0755
+      contents:
+        inline: |
+          #!/usr/bin/bash
+          # mailcover-Befehle als Benutzer mailcover:  sudo mc init | new --to x@y.de | off <alias> | to | check | dns <ipv4>
+          # Owner-Key: MAILCOVER_OWNER_KEY=- (Standard) liest ihn von stdin, er steht so in keiner Prozessliste.
+          set -euo pipefail
+          cd /
+          set -a; . /etc/mailcover.env; set +a
+          export MAILCOVER_OWNER_KEY="${MAILCOVER_OWNER_KEY:--}"
+          runuser -u mailcover -- /usr/local/bin/mailcover "$@"
+          if [ "${1:-}" = init ]; then systemctl start mailcover.service; fi
+    - path: /etc/hostname
+      mode: 0644
+      overwrite: true
+      contents: { inline: mailcover }
+    - path: /etc/NetworkManager/system-connections/mailcover.nmconnection
+      mode: 0600
+      contents:
+        inline: |
+          [connection]
+          id=mailcover
+          type=ethernet
+          autoconnect-priority=100
+
+          [ethernet]
+          mac-address=@MAC@
+
+          [ipv4]
+          method=manual
+          addresses=@IP@
+          gateway=@GW@
+          dns=9.9.9.9;1.1.1.1;
+          may-fail=false
+
+          [ipv6]
+          method=disabled
+    - path: /etc/ssh/sshd_config.d/10-mailcover.conf
+      mode: 0600
+      contents:
+        inline: |
+          PermitRootLogin no
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          AllowTcpForwarding no
+          X11Forwarding no
+          AllowUsers mailcoveradmin@@SSH_FROM@
+          KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,curve25519-sha256
+    - path: /etc/sudoers.d/10-mailcoveradmin
+      mode: 0440
+      contents: { inline: "mailcoveradmin ALL=(ALL) NOPASSWD: ALL\n" }
+    # Rein nur 25 (alle) und 22 (nur @SSH_FROM@). Raus nur 25, DNS, 80/443 (MTA-STS, Updates), NTP.
+    - path: /etc/sysconfig/nftables.conf
+      mode: 0600
+      overwrite: true
+      contents:
+        inline: |
+          flush ruleset
+          table inet filter {
+            chain input {
+              type filter hook input priority 0; policy drop;
+              ct state established,related accept
+              ct state invalid drop
+              iif lo accept
+              meta l4proto { icmp, ipv6-icmp } accept
+              tcp dport 25 accept
+              ip saddr @SSH_FROM@ tcp dport 22 accept
+            }
+            chain forward {
+              type filter hook forward priority 0; policy drop;
+            }
+            chain output {
+              type filter hook output priority 0; policy drop;
+              ct state established,related accept
+              oif lo accept
+              meta l4proto { icmp, ipv6-icmp } accept
+              tcp dport { 25, 53, 80, 443 } accept
+              udp dport { 53, 123 } accept
+            }
+          }
+    # Nichts auf Platte: Journal nur im RAM, keine Core Dumps.
+    - path: /etc/systemd/journald.conf.d/10-mailcover.conf
+      mode: 0644
+      contents: { inline: "[Journal]\nStorage=volatile\nRuntimeMaxUse=16M\n" }
+    - path: /etc/systemd/coredump.conf.d/10-mailcover.conf
+      mode: 0644
+      contents: { inline: "[Coredump]\nStorage=none\nProcessSizeMax=0\n" }
+    - path: /etc/sysctl.d/90-mailcover.conf
+      mode: 0644
+      contents:
+        inline: |
+          kernel.core_pattern=|/bin/false
+          fs.suid_dumpable=0
+          net.ipv6.conf.all.disable_ipv6=1
+          net.ipv4.conf.all.accept_redirects=0
+          net.ipv4.conf.all.send_redirects=0
+    - path: /etc/zincati/config.d/55-updates-strategie.toml
+      mode: 0644
+      contents:
+        inline: |
+          [updates]
+          strategy = "periodic"
+          [updates.periodic]
+          time_zone = "Europe/Berlin"
+          [[updates.periodic.window]]
+          days = [ "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" ]
+          start_time = "03:30"
+          length_minutes = 60
+
+systemd:
+  units:
+    - name: nftables.service
+      enabled: true
+    - name: mailcover.service
+      enabled: true
+      contents: |
+        [Unit]
+        Description=mailcover (Zero-Knowledge-Mailaliasse)
+        Wants=network-online.target nftables.service
+        After=network-online.target nftables.service
+        # Läuft erst, wenn das Programm da ist und "sudo mc init" lief.
+        ConditionPathExists=/usr/local/bin/mailcover
+        ConditionPathExists=/var/lib/mailcover/aliases.bin
+
+        [Service]
+        User=mailcover
+        Group=mailcover
+        EnvironmentFile=/etc/mailcover.env
+        ExecStart=/usr/local/bin/mailcover serve
+        Restart=always
+        RestartSec=5
+        StandardOutput=null
+        # Nur Startfehler landen im (flüchtigen) Journal. Mails, Adressen, Aliasse nie.
+        StandardError=journal
+        LimitCORE=0
+        MemoryMax=256M
+        TasksMax=64
+        UMask=0077
+        AmbientCapabilities=CAP_NET_BIND_SERVICE
+        CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+        NoNewPrivileges=yes
+        ProtectSystem=strict
+        ReadWritePaths=/var/lib/mailcover
+        ProtectHome=yes
+        PrivateTmp=yes
+        PrivateDevices=yes
+        ProtectKernelTunables=yes
+        ProtectKernelModules=yes
+        ProtectKernelLogs=yes
+        ProtectControlGroups=yes
+        ProtectClock=yes
+        ProtectHostname=yes
+        ProtectProc=invisible
+        ProcSubset=pid
+        RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+        RestrictNamespaces=yes
+        RestrictRealtime=yes
+        RestrictSUIDSGID=yes
+        LockPersonality=yes
+        MemoryDenyWriteExecute=yes
+        SystemCallArchitectures=native
+        SystemCallFilter=@system-service
+
+        [Install]
+        WantedBy=multi-user.target

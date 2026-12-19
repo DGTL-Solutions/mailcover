@@ -24,6 +24,7 @@ type config struct {
 	Domain   string
 	Hostname string
 	Data     string
+	Listen   string
 	CertFile string
 	KeyFile  string
 }
@@ -33,6 +34,7 @@ func loadConfig() (config, error) {
 		Domain:   strings.ToLower(os.Getenv("MAILCOVER_DOMAIN")),
 		Hostname: strings.ToLower(os.Getenv("MAILCOVER_HOSTNAME")),
 		Data:     os.Getenv("MAILCOVER_DATA"),
+		Listen:   os.Getenv("MAILCOVER_LISTEN"),
 	}
 	if c.Domain == "" {
 		return c, errors.New("MAILCOVER_DOMAIN fehlt (z. B. mailcover.de)")
@@ -42,6 +44,9 @@ func loadConfig() (config, error) {
 	}
 	if c.Data == "" {
 		c.Data = "/data"
+	}
+	if c.Listen == "" {
+		c.Listen = ":2525"
 	}
 	c.CertFile = filepath.Join(c.Data, "tls.crt")
 	c.KeyFile = filepath.Join(c.Data, "tls.key")
@@ -91,7 +96,7 @@ func usage() {
   to <alias> --to neu@x.de        Ziel ändern
   check <alias>                   Ziel anzeigen
 
-Umgebung: MAILCOVER_DOMAIN, MAILCOVER_HOSTNAME, MAILCOVER_DATA,
+Umgebung: MAILCOVER_DOMAIN, MAILCOVER_HOSTNAME, MAILCOVER_DATA, MAILCOVER_LISTEN,
           MAILCOVER_OWNER_KEY (Wert "-" liest ihn von stdin)
 `)
 	os.Exit(2)
@@ -120,7 +125,7 @@ func serve(cfg config) error {
 	defer stop()
 	go srv.WatchTable(ctx, cfg.Data)
 
-	l, err := net.Listen("tcp", ":2525")
+	l, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err
 	}

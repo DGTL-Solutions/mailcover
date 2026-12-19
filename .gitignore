@@ -1,3 +1,4 @@
 .env
 /mailcover
 /data
+/deploy/fcos/out

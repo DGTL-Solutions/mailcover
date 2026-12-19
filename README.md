@@ -51,62 +51,58 @@ ginge nicht mehr.
 5. Die Mail wird nicht verändert, die DKIM-Signatur des Absenders bleibt gültig. Bounces an den
    Envelope-Absender `b-…@domain` und an `postmaster@` werden angenommen und verworfen.
 
-## Installation auf Proxmox
+## Installation (Fedora CoreOS auf Proxmox)
+
+Die ganze VM steht in einer Butane-Datei: [deploy/fcos/mailcover.bu.in](deploy/fcos/mailcover.bu.in).
+Kein Container, kein Paketmanager: mailcover ist eine statische Datei, systemd sperrt sie ein
+(eigener Benutzer, System nur lesbar, nur das Recht auf Port 25). Firewall in der VM (nftables): rein 25 und
+22 (nur von `SSH_FROM`), raus 25, 53, 80/443, 123. Journal nur im RAM, keine Core Dumps, keine Backups,
+Updates automatisch über Zincati.
 
 ```bash
-scp -r mailcover root@proxmox:/root/ && ssh root@proxmox
-cd /root/mailcover
-IP=203.0.113.10/32 GW=203.0.113.1 MAC=00:50:56:xx:xx:xx \
-SSH_KEY=/root/.ssh/id_ed25519.pub MGMT_CIDR=10.8.0.0/24 DOMAIN=mailcover.de \
-  ./deploy/proxmox/create-vm.sh
+# auf dem Mac: Programm und Ignition bauen (braucht go und butane)
+DOMAIN=mailcover.de IP=203.0.113.10/26 GW=203.0.113.1 MAC=00:50:56:xx:xx:xx \
+SSH_KEY=~/.ssh/id_ed25519.pub SSH_FROM=198.51.100.7 ./deploy/fcos/build.sh
+
+# auf den Proxmox-Host kopieren und VM anlegen (FCOS-Abbild "Proxmox VE", stable)
+scp deploy/fcos/out/mailcover.ign deploy/fcos/provision-vm.sh root@proxmox:/root/
+ssh root@proxmox ./provision-vm.sh 256 00:50:56:xx:xx:xx /root/mailcover.ign /pfad/fedora-coreos-…-proxmoxve.x86_64.qcow2
+
+# Programm in die VM (auch für Updates), dann einmalig init
+scp deploy/fcos/out/mailcover mailcoveradmin@vm:/tmp/
+ssh mailcoveradmin@vm 'sudo install -m 0755 /tmp/mailcover /usr/local/bin/ && sudo restorecon /usr/local/bin/mailcover'
+ssh mailcoveradmin@vm sudo mc init > owner-key.txt   # Owner-Key in Bitwarden, Datei löschen
+ssh mailcoveradmin@vm sudo mc dns 203.0.113.10        # Einträge setzen, DNSSEC an
 ```
 
-Debian-13-VM mit 1 vCPU, 1 GB RAM und 8 GB Platte. Ballooning, KSM, Backup und Replikation sind aus.
-Die Firewall lässt rein nur 25 (alle) und 22 (nur `MGMT_CIDR`) durch, raus nur 25, 53, 80/443 und 123.
-Rootless Docker, Journal nur im RAM, keine Core Dumps. Danach einmalig:
+Bei einem Update danach `sudo systemctl restart mailcover`.
 
-```bash
-ssh admin@203.0.113.10
-sudo -iu mailcover
-cd ~/mailcover
-docker compose run --rm mailcover init                  # Owner-Key in Bitwarden sichern
-docker compose run --rm mailcover dns 203.0.113.10      # Einträge setzen, DNSSEC an, PTR beim Provider
-docker compose up -d
-```
-
-Auf einem vorhandenen Debian-Server: `sudo ./deploy/install.sh mailcover.de`.
-Voraussetzung ist eine öffentliche IP mit Port 25 rein und raus und ein PTR auf den MX-Namen.
+Voraussetzungen: eigene öffentliche IPv4 mit Port 25 rein und raus (Hetzner: Robot-Firewall und Freischaltung
+über den Support) und PTR auf den MX-Namen. Ohne Proxmox geht es auch mit `docker compose`:
+`docker compose run --rm mailcover init`, dann `docker compose up -d`.
 
 ## Bedienung
 
-```bash
-mc() { docker compose exec -T -e MAILCOVER_OWNER_KEY=- mailcover /mailcover "$@"; }
-
-mc new --to du@gmail.com          # neuer Alias, Owner-Key über stdin
-mc off <alias>                    # löschen
-docker compose exec mailcover /mailcover to <alias> --to neu@x.de
-docker compose exec mailcover /mailcover check <alias>
-```
-
-Vom Mac aus, der Owner-Key kommt aus Bitwarden über stdin und taucht in keiner Prozessliste auf:
+In der VM ist `mc` der Befehl. Der Owner-Key kommt über stdin und steht so in keiner Prozessliste.
+Ohne Bitwarden-CLI: Key in Bitwarden kopieren und `pbpaste |` statt `bw get password … |` nehmen.
 
 ```bash
-mc-new() {
-  bw get password mailcover-owner-key | ssh admin@mx.mailcover.de \
-    "sudo -iu mailcover docker compose -f /home/mailcover/mailcover/docker-compose.yml \
-     exec -T -e MAILCOVER_OWNER_KEY=- mailcover /mailcover new --to ${1:-du@gmail.com}" \
-  | tee /dev/tty | tr -d '\n' | pbcopy
-}
+bw get password mailcover-owner-key | ssh mailcover sudo mc new --to du@gmail.com   # neuer Alias
+bw get password mailcover-owner-key | ssh mailcover sudo mc off <alias>             # löschen
+ssh mailcover sudo mc to <alias> --to neu@x.de                                      # Ziel ändern
+ssh mailcover sudo mc check <alias>                                                 # Ziel anzeigen
 ```
 
 **Neue VM, alte weg:** Es gibt keine Backups. Neue VM aufsetzen, `init`, dann jeden Alias aus Bitwarden
-wieder eintragen: `mc new --to du@gmail.com <alias>`.
+wieder eintragen: `… sudo mc new --to du@gmail.com <alias>`.
 
-## Container
+## Docker (Alternative)
 
 `FROM scratch`, nur das statische Programm und die CA-Zertifikate. UID 65532, rootless, `read_only`,
 `cap_drop: ALL`, `no-new-privileges`, keine Docker-Logs. Beschreibbar ist nur das Volume mit Tabelle und
-TLS-Schlüssel. TLS 1.3 bietet `X25519MLKEM768` an, SSH erlaubt nur `mlkem768x25519` und Verwandte.
+TLS-Schlüssel.
+
+TLS 1.3 bietet `X25519MLKEM768` an, SSH erlaubt nur `mlkem768x25519` und Verwandte.
 
 ## Bewusst nicht drin
 
