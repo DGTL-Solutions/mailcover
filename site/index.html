@@ -19,6 +19,12 @@
   code { font: 14px ui-monospace, Menlo, monospace; color: CanvasText; }
   footer { margin-top: 64px; font-size: 14px; color: var(--dim); }
   a { color: inherit; }
+  .steps li { margin-bottom: 14px; }
+  .term { display: flex; align-items: center; gap: 12px; margin-top: 6px; padding: 10px 10px 10px 14px; border-radius: 8px; background: #16161a; border: 1px solid #2a2a30; }
+  .term code { flex: 1; color: #e8e8ea; overflow-x: auto; white-space: nowrap; }
+  .term code::before { content: "$ "; color: #7a7a80; }
+  .term button { font: 13px system-ui, sans-serif; color: #e8e8ea; background: #2a2a30; border: 0; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  .term button:hover { background: #3a3a42; }
 </style>
 </head>
 <body>
@@ -50,15 +56,24 @@
   <p><b>€5</b> for 20 aliases. <b>€15</b> for 100 aliases. Once, no subscription. Paid in Monero.</p>
 
   <h2>How</h2>
-  <ol>
-    <li>Buy a voucher: <code>ssh ssh.mailcover.de buy 20</code></li>
-    <li>Redeem it: <code>ssh ssh.mailcover.de redeem &lt;voucher&gt;</code></li>
-    <li>Verify your address: <code>ssh ssh.mailcover.de verify</code></li>
-    <li>Create an alias: <code>ssh ssh.mailcover.de new you@example.org</code></li>
-    <li>Delete one: <code>ssh ssh.mailcover.de off &lt;alias&gt;</code></li>
+  <ol class="steps">
+    <li>Buy a voucher<div class="term"><code>ssh ssh.mailcover.de buy 20</code><button type="button">Copy</button></div></li>
+    <li>Redeem it<div class="term"><code>ssh ssh.mailcover.de redeem &lt;voucher&gt;</code><button type="button">Copy</button></div></li>
+    <li>Verify your address<div class="term"><code>ssh ssh.mailcover.de verify</code><button type="button">Copy</button></div></li>
+    <li>Create an alias<div class="term"><code>ssh ssh.mailcover.de new you@example.org</code><button type="button">Copy</button></div></li>
+    <li>Delete one<div class="term"><code>ssh ssh.mailcover.de off &lt;alias&gt;</code><button type="button">Copy</button></div></li>
   </ol>
 
   <footer><a href="https://dgtl24.net/impressum">Imprint</a> · <a href="/privacy">Privacy</a></footer>
 </main>
+<script>
+for (const b of document.querySelectorAll(".term button")) {
+  b.addEventListener("click", async () => {
+    await navigator.clipboard.writeText(b.previousElementSibling.textContent);
+    b.textContent = "Copied";
+    setTimeout(() => { b.textContent = "Copy"; }, 1500);
+  });
+}
+</script>
 </body>
 </html>
