@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -219,5 +220,21 @@ func TestOwners(t *testing.T) {
 	tb, _ = loadTable(dir)
 	if got, ok := tb.Lookup(a2); !ok || got != "b@example.org" {
 		t.Fatal("Alias des entfernten Owners muss weiterleiten")
+	}
+}
+
+func TestFull(t *testing.T) {
+	dir, key := newTestTable(t)
+	err := update(dir, func(tb *Table) error {
+		for i := 0; i < slotCount; i++ {
+			if _, err := tb.NewAlias(key, "x@example.org", ""); err != nil {
+				return err
+			}
+		}
+		_, err := tb.NewAlias(key, "x@example.org", "")
+		return err
+	})
+	if !errors.Is(err, ErrFull) {
+		t.Fatalf("erwartet ErrFull, bekam %v", err)
 	}
 }
