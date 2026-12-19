@@ -1,0 +1,27 @@
+# mailcover: rootless, schreibgeschützt, ohne Logs.
+#   docker compose run --rm mailcover init     # einmalig: Tabelle, TLS, Owner-Key
+#   docker compose up -d
+services:
+  mailcover:
+    build: .
+    image: mailcover:local
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    environment:
+      MAILCOVER_DOMAIN: ${MAILCOVER_DOMAIN:?MAILCOVER_DOMAIN in .env setzen}
+      MAILCOVER_HOSTNAME: ${MAILCOVER_HOSTNAME:-}
+    volumes:
+      - data:/data            # nur die Tabelle (1,3 MB) und der TLS-Schlüssel
+    ports:
+      - "25:2525"
+    # Keine Logs. Zum Fehlersuchen vorübergehend auskommentieren.
+    logging:
+      driver: none
+
+volumes:
+  data:
