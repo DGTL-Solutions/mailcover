@@ -77,7 +77,7 @@
   <h2>Pricing</h2>
   <p><b>€5</b> for 20 aliases. <b>€15</b> for 100 aliases. Once, no subscription. Paid in Monero.</p>
 
-  <h2>How</h2>
+  <h2>Get started</h2>
   <ol class="steps">
     <li>Buy a voucher<div class="term"><code>ssh ssh.mailcover.de buy 20</code><button type="button">Copy</button></div></li>
     <li>Redeem it<div class="term"><code>ssh ssh.mailcover.de redeem &lt;voucher&gt;</code><button type="button">Copy</button></div></li>
@@ -85,6 +85,16 @@
     <li>Create an alias<div class="term"><code>ssh ssh.mailcover.de new you@example.com</code><button type="button">Copy</button></div></li>
     <li>Delete one<div class="term"><code>ssh ssh.mailcover.de off &lt;alias&gt;</code><button type="button">Copy</button></div></li>
   </ol>
+
+  <h2>How it works</h2>
+  <ul>
+    <li><b>The alias is the key.</b> Each alias is 26 random characters. Its hash picks a slot in one file, and the slot holds your address, encrypted with a key that comes from the alias itself. There is no list of aliases. Without the alias, a slot is random noise, to us too.</li>
+    <li><b>Mail opens one slot.</b> When mail arrives, the address on it opens exactly that slot. The server decrypts your address, hands the mail to your provider over TLS and forgets both.</li>
+    <li><b>Nothing waits on disk.</b> We accept a mail only once your provider has taken it. There is no queue. If your provider is down, the sender retries.</li>
+    <li><b>Your key, not your name.</b> Your account is your SSH public key. Your own address is stored only as a slow, salted hash: enough to check it is yours, not enough to read it.</li>
+    <li><b>Payment stays apart.</b> A voucher is paid in Monero and then redeemed. We see that a voucher was paid, not by whom, and the voucher keeps no link to your account.</li>
+    <li><b>Off means off.</b> Deleting an alias overwrites its slot. From then on, mail to it bounces.</li>
+  </ul>
 
   <footer><a href="https://dgtl24.net/impressum">Imprint</a> · <a href="/privacy">Privacy</a></footer>
 </main>
