@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""Baut aus index.html und privacy.html einen Cloudflare Worker (ein Modul, keine Abhängigkeiten).
+
+    python3 site/build-worker.py > /tmp/worker.js
+"""
+import json, pathlib
+
+here = pathlib.Path(__file__).parent
+pages = {"/": (here / "index.html").read_text(), "/privacy": (here / "privacy.html").read_text()}
+print("""const PAGES = %s;
+const HEADERS = {
+  "content-type": "text/html; charset=utf-8",
+  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "strict-transport-security": "max-age=31536000",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "permissions-policy": "interest-cohort=()",
+  "cache-control": "public, max-age=300",
+};
+export default {
+  async fetch(req) {
+    const url = new URL(req.url);
+    if (url.protocol !== "https:" || url.hostname !== "mailcover.de") {
+      url.protocol = "https:";
+      url.hostname = "mailcover.de";
+      return Response.redirect(url.toString(), 301);
+    }
+    const body = PAGES[url.pathname];
+    if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405 });
+    if (body === undefined) return new Response("Not found", { status: 404, headers: { "content-type": "text/plain" } });
+    return new Response(req.method === "HEAD" ? null : body, { headers: HEADERS });
+  },
+};""" % json.dumps(pages))

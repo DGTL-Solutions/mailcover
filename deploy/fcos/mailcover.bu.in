@@ -140,6 +140,17 @@ storage:
           X11Forwarding no
           AllowUsers mailcoveradmin@@SSH_FROM@ mcuser
           KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,curve25519-sha256
+          GSSAPIAuthentication no
+    # Vor dem Start von v2: Wer sich anmelden will, bekommt einen Hinweis statt nur "Permission denied".
+    - path: /etc/ssh/mailcover-banner
+      mode: 0644
+      contents: { inline: "\nmailcover is not open yet. We are still building it.\nPlease check back soon: https://mailcover.de\n\n" }
+    - path: /etc/ssh/sshd_config.d/05-banner.conf
+      mode: 0600
+      contents: { inline: "Banner /etc/ssh/mailcover-banner\n" }
+    - path: /etc/ssh/sshd_config.d/90-banner-none.conf
+      mode: 0600
+      contents: { inline: "Match User mailcoveradmin,mcuser\n    Banner none\n" }
     - path: /etc/sudoers.d/10-mailcoveradmin
       mode: 0440
       # !syslog: sudo würde sonst jeden Befehl samt Argumenten ins Journal schreiben, also Alias und Ziel.
