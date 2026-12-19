@@ -160,8 +160,18 @@ func cmdInit(cfg config) error {
 	if _, err := os.Stat(path); err == nil {
 		fmt.Println("Tabelle existiert schon, nichts überschrieben.")
 	} else {
-		key := make([]byte, 32)
-		rand.Read(key)
+		// Mit MAILCOVER_OWNER_KEY gibt der Besitzer den Key vor (z. B. aus seinem SSH-Schlüssel abgeleitet,
+		// siehe deploy/mc). Sonst wird einer gewürfelt und einmal angezeigt.
+		given := os.Getenv("MAILCOVER_OWNER_KEY") != ""
+		var key []byte
+		if given {
+			if key, err = ownerKey(); err != nil {
+				return err
+			}
+		} else {
+			key = make([]byte, 32)
+			rand.Read(key)
+		}
 		data, err := newTableData(key)
 		if err != nil {
 			return err
@@ -169,8 +179,9 @@ func cmdInit(cfg config) error {
 		if err := writeAtomic(cfg.Data, data); err != nil {
 			return err
 		}
-		fmt.Printf(`Tabelle angelegt: %d Plätze, %d Byte, alles Zufall.
-
+		fmt.Printf("Tabelle angelegt: %d Plätze, %d Byte, alles Zufall.\n", slotCount, fileLen)
+		if !given {
+			fmt.Printf(`
 OWNER-KEY (nur jetzt sichtbar, nicht auf dem Server gespeichert):
 
   MAILCOVER_OWNER_KEY=%s
@@ -178,7 +189,8 @@ OWNER-KEY (nur jetzt sichtbar, nicht auf dem Server gespeichert):
 Sicher ablegen, z. B. in Bitwarden. Gebraucht für "new" und "off".
 Zum Weiterleiten braucht der Server ihn nicht.
 
-`, slotCount, fileLen, base64.StdEncoding.EncodeToString(key))
+`, base64.StdEncoding.EncodeToString(key))
+		}
 		clear(key)
 	}
 	if _, err := os.Stat(cfg.CertFile); err == nil {

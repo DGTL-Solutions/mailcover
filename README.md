@@ -24,8 +24,8 @@ Fach = id ‖ Nonce ‖ XChaCha20-Poly1305(k, Ziel auf 256 Byte aufgefüllt, AD 
   Daraus berechnet der Server Fachnummer und Schlüssel, öffnet das Fach, leitet weiter und vergisst alles.
 * **Löschen** überschreibt das Fach mit Zufall. Danach ist das Ziel auch mit dem Alias nicht mehr zu finden.
 * **Owner-Key:** Welche Fächer frei sind, steht verschlüsselt im Dateikopf. Öffnen kann ihn nur der
-  Owner-Key, den `init` einmal ausgibt und der nur bei dir liegt. Gebraucht für `new` und `off`, nie zum
-  Weiterleiten.
+  Owner-Key. Er liegt nicht auf dem Server, sondern wird aus deinem SSH-Schlüssel abgeleitet (siehe Bedienung).
+  Gebraucht für `new` und `off`, nie zum Weiterleiten.
 
 | Wer | sieht |
 |---|---|
@@ -71,7 +71,7 @@ ssh root@proxmox ./provision-vm.sh 256 00:50:56:xx:xx:xx /root/mailcover.ign /pf
 # Programm in die VM (auch für Updates), dann einmalig init
 scp deploy/fcos/out/mailcover mailcoveradmin@vm:/tmp/
 ssh mailcoveradmin@vm 'sudo install -m 0755 /tmp/mailcover /usr/local/bin/ && sudo restorecon /usr/local/bin/mailcover'
-ssh mailcoveradmin@vm sudo mc init > owner-key.txt   # Owner-Key in Bitwarden, Datei löschen
+mc init                                               # Owner-Key aus deinem SSH-Schlüssel (deploy/mc)
 ssh mailcoveradmin@vm sudo mc dns 203.0.113.10        # Einträge setzen, DNSSEC an
 ```
 
@@ -83,18 +83,23 @@ Voraussetzungen: eigene öffentliche IPv4 mit Port 25 rein und raus (Hetzner: Ro
 
 ## Bedienung
 
-In der VM ist `mc` der Befehl. Der Owner-Key kommt über stdin und steht so in keiner Prozessliste.
-Ohne Bitwarden-CLI: Key in Bitwarden kopieren und `pbpaste |` statt `bw get password … |` nehmen.
+Vom eigenen Rechner mit [deploy/mc](deploy/mc) (nach `~/.local/bin/mc` kopieren, Host `mailcover` in `~/.ssh/config`):
 
 ```bash
-bw get password mailcover-owner-key | ssh mailcover sudo mc new --to du@gmail.com   # neuer Alias
-bw get password mailcover-owner-key | ssh mailcover sudo mc off <alias>             # löschen
-ssh mailcover sudo mc to <alias> --to neu@x.de                                      # Ziel ändern
-ssh mailcover sudo mc check <alias>                                                 # Ziel anzeigen
+mc new --to du@gmail.com          # neuer Alias
+mc off <alias>                    # löschen
+mc to <alias> --to neu@x.de       # Ziel ändern
+mc check <alias>                  # Ziel anzeigen
 ```
 
+**Owner-Key aus dem SSH-Schlüssel:** `mc` lässt deinen SSH-Schlüssel einen festen Text unterschreiben, der
+SHA-256 der Unterschrift ist der Owner-Key. RSA- und Ed25519-Unterschriften sind deterministisch, es kommt
+immer derselbe Key heraus. Er wird nirgends gespeichert und geht nur per stdin an die VM. Wer den SSH-Schlüssel
+hat, kann Aliasse anlegen und löschen; der Server allein kann es nicht. Bei einer neuen VM: `mc init`.
+
 **Neue VM, alte weg:** Es gibt keine Backups. Neue VM aufsetzen, `init`, dann jeden Alias aus Bitwarden
-wieder eintragen: `… sudo mc new --to du@gmail.com <alias>`.
+wieder eintragen: `mc new --to du@gmail.com <alias>`. Ohne `deploy/mc` würfelt `init` einen Owner-Key und
+zeigt ihn einmal an.
 
 ## Docker (Alternative)
 

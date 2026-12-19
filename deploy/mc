@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# mc: mailcover vom eigenen Rechner aus bedienen.
+#
+#   mc new --to du@gmail.com      neuer Alias
+#   mc off <alias>                Alias löschen
+#   mc to <alias> --to neu@x.de   Ziel ändern
+#   mc check <alias>              Ziel anzeigen
+#   mc init                       neue Tabelle (nur bei einer neuen VM)
+#
+# Der Owner-Key wird bei jedem Aufruf aus deinem SSH-Schlüssel abgeleitet: Der Schlüssel unterschreibt einen
+# festen Text, der SHA-256 der Unterschrift ist der Key. RSA- und Ed25519-Unterschriften sind deterministisch,
+# es kommt also immer derselbe Key heraus. Gespeichert wird er nirgends, er geht nur per stdin an die VM.
+# FIDO-Schlüssel (sk-…) gehen nicht, deren Unterschriften ändern sich bei jedem Mal.
+set -euo pipefail
+HOST="${MAILCOVER_SSH:-mailcover}"                  # Host aus ~/.ssh/config
+KEY="${MAILCOVER_SSH_KEY:-$HOME/.ssh/id_rsa}"
+DOMAIN="${MAILCOVER_DOMAIN:-mailcover.de}"
+
+case "${1:-}" in
+  new|off|init)
+    printf 'mailcover owner key v1 %s' "$DOMAIN" \
+      | ssh-keygen -q -Y sign -f "$KEY" -n mailcover-owner-key - \
+      | openssl dgst -sha256 -binary | base64 \
+      | command ssh "$HOST" sudo mc "$@" ;;
+  "") sed -n '3,8p' "$0" | cut -c3- ;;
+  *) command ssh "$HOST" sudo mc "$@" < /dev/null ;;
+esac

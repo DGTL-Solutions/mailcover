@@ -1,7 +1,8 @@
 # mailcover auf Fedora CoreOS. Vorlage: build.sh setzt die @…@-Werte ein und baut daraus die Ignition.
 # Ignition wirkt nur beim Erstboot. Kein Container: mailcover ist eine statische Datei, systemd sperrt sie ein.
 # Das Programm selbst kommt nach dem Erstboot per scp nach /usr/local/bin (siehe README), so bleibt die
-# Ignition klein. Enthält keine Geheimnisse. Tabelle und Owner-Key entstehen erst mit "sudo mc init".
+# Ignition klein. Enthält keine Geheimnisse. Die Tabelle entsteht erst mit "mc init" vom eigenen Rechner
+# (deploy/mc), der Owner-Key kommt dabei aus dem SSH-Schlüssel des Besitzers.
 variant: fcos
 version: 1.6.0
 
