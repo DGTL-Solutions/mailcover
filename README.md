@@ -99,6 +99,21 @@ SHA-256 der Unterschrift ist der Owner-Key. RSA- und Ed25519-Unterschriften sind
 immer derselbe Key heraus. Er wird nirgends gespeichert und geht nur per stdin an die VM. Wer den SSH-Schlüssel
 hat, kann Aliasse anlegen und löschen; der Server allein kann es nicht. Bei einer neuen VM: `mc init`.
 
+**Weitere Personen, nur mit SSH (z. B. iPhone-Kurzbefehl):** Der Benutzer `mcuser` darf per SSH genau zwei
+Befehle: `new <adresse>` und `off <alias>`. Er hat einen eigenen Owner-Platz; dessen Key liegt auf dem Server
+in `/etc/mailcover/owner-mcuser` (nur root), weil ein iPhone keinen Key ableiten kann.
+
+```bash
+mc owner add    # zeigt Platz und neuen Key einmal an; Key in /etc/mailcover/owner-mcuser in der VM legen
+# öffentlichen SSH-Schlüssel der Person in /var/home/mcuser/.ssh/authorized_keys eintragen
+ssh mcuser@mx.mailcover.de "new sie@example.org"     # → neuer Alias
+ssh mcuser@mx.mailcover.de "off <alias>"
+```
+
+Preis dafür: Wer die Platte stiehlt, kann mit diesem Key ablesen, wie viele Aliasse belegt sind. Ziele und
+Aliasse bleiben geheim. Zugang entziehen: Schlüssel austragen und `mc owner off <platz>`; die Aliasse der
+Person leiten weiter. Bis zu 8 Owner-Plätze, leere sehen aus wie Zufall.
+
 **Neue VM, alte weg:** Es gibt keine Backups. Neue VM aufsetzen, `init`, dann jeden Alias aus Bitwarden
 wieder eintragen: `mc new --to du@gmail.com <alias>`. Ohne `deploy/mc` würfelt `init` einen Owner-Key und
 zeigt ihn einmal an.

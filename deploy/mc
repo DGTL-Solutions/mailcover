@@ -6,6 +6,7 @@
 #   mc to <alias> --to neu@x.de   Ziel ändern
 #   mc check <alias>              Ziel anzeigen
 #   mc init                       neue Tabelle (nur bei einer neuen VM)
+#   mc owner add | owner off <n>  weiteren Owner-Key anlegen bzw. entfernen
 #
 # Der Owner-Key wird bei jedem Aufruf aus deinem SSH-Schlüssel abgeleitet: Der Schlüssel unterschreibt einen
 # festen Text, der SHA-256 der Unterschrift ist der Key. RSA- und Ed25519-Unterschriften sind deterministisch,
@@ -17,11 +18,11 @@ KEY="${MAILCOVER_SSH_KEY:-$HOME/.ssh/id_rsa}"
 DOMAIN="${MAILCOVER_DOMAIN:-mailcover.de}"
 
 case "${1:-}" in
-  new|off|init)
+  new|off|init|owner)
     printf 'mailcover owner key v1 %s' "$DOMAIN" \
       | ssh-keygen -q -Y sign -f "$KEY" -n mailcover-owner-key - \
       | openssl dgst -sha256 -binary | base64 \
       | command ssh "$HOST" sudo mc "$@" ;;
-  "") sed -n '3,8p' "$0" | cut -c3- ;;
+  "") sed -n '3,9p' "$0" | cut -c3- ;;
   *) command ssh "$HOST" sudo mc "$@" < /dev/null ;;
 esac

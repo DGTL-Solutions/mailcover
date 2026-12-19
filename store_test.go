@@ -29,7 +29,7 @@ func newTestTable(t *testing.T) (string, []byte) {
 }
 
 func TestSizes(t *testing.T) {
-	if recLen != 328 || fileLen != 560+4096*328 {
+	if recLen != 328 || ownerLen != 72 || headerLen != 1137 || fileLen != 1137+4096*328 {
 		t.Fatalf("recLen=%d fileLen=%d", recLen, fileLen)
 	}
 }
@@ -180,5 +180,44 @@ func TestNormalizeAlias(t *testing.T) {
 		if _, ok := normalizeAlias(bad); ok {
 			t.Fatalf("%q sollte ungültig sein", bad)
 		}
+	}
+}
+
+func TestOwners(t *testing.T) {
+	dir, key := newTestTable(t)
+	var second []byte
+	var slot int
+	if err := update(dir, func(tb *Table) (err error) { second, slot, err = tb.AddOwner(key); return }); err != nil {
+		t.Fatal(err)
+	}
+	if slot != 1 || len(second) != 32 {
+		t.Fatalf("slot %d len %d", slot, len(second))
+	}
+	// Beide Owner sehen dieselbe Belegung und dürfen anlegen
+	var a1, a2 string
+	update(dir, func(tb *Table) (err error) { a1, err = tb.NewAlias(key, "a@example.org", ""); return })
+	if err := update(dir, func(tb *Table) (err error) { a2, err = tb.NewAlias(second, "b@example.org", ""); return }); err != nil {
+		t.Fatal(err)
+	}
+	tb, _ := loadTable(dir)
+	if used(t, tb, key) != 2 || used(t, tb, second) != 2 {
+		t.Fatal("Belegung nicht geteilt")
+	}
+	if err := update(dir, func(tb *Table) error { return tb.Off(second, a1) }); err != nil {
+		t.Fatal(err)
+	}
+	// Letzten Owner nicht entfernen, zweiten schon; danach ist sein Key wertlos
+	if err := update(dir, func(tb *Table) error { return tb.RemoveOwner(key, 1) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := update(dir, func(tb *Table) error { return tb.Off(second, a2) }); err != ErrOwnerKey {
+		t.Fatalf("entfernter Owner darf noch: %v", err)
+	}
+	if err := update(dir, func(tb *Table) error { return tb.RemoveOwner(key, 0) }); err == nil {
+		t.Fatal("letzter Owner entfernt")
+	}
+	tb, _ = loadTable(dir)
+	if got, ok := tb.Lookup(a2); !ok || got != "b@example.org" {
+		t.Fatal("Alias des entfernten Owners muss weiterleiten")
 	}
 }

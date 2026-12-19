@@ -18,6 +18,12 @@ passwd:
       shell: /usr/sbin/nologin
       home_dir: /var/lib/mailcover
       no_create_home: true
+    # Eingeschränkter SSH-Zugang (z. B. Apple Kurzbefehle): darf nur "new <adresse>" und "off <alias>".
+    # Schlüssel in /var/home/mcuser/.ssh/authorized_keys, Owner-Key nach dem init mit
+    # "mc owner add" anlegen und nach /etc/mailcover/owner-mcuser legen (siehe README).
+    - name: mcuser
+      uid: 2001
+      shell: /usr/bin/bash
 
 storage:
   directories:
@@ -44,6 +50,56 @@ storage:
           export MAILCOVER_OWNER_KEY="${MAILCOVER_OWNER_KEY:--}"
           runuser -u mailcover -- /usr/local/bin/mailcover "$@"
           if [ "${1:-}" = init ]; then systemctl start mailcover.service; fi
+    - path: /usr/local/sbin/mc-ssh
+      mode: 0755
+      contents:
+        inline: |
+          #!/usr/bin/bash
+          # Erzwungener Befehl für den SSH-Benutzer mcuser (z. B. Apple Kurzbefehle). Erlaubt genau zwei Befehle:
+          #   new <ziel@adresse>     neuer Alias, Ausgabe: alias@domain
+          #   off <alias>            Alias löschen
+          # Alles andere wird abgelehnt. Der Owner-Key dieses Zugangs liegt in /etc/mailcover/owner-mcuser (nur root).
+          set -euo pipefail
+          read -r cmd arg rest <<<"${SSH_ORIGINAL_COMMAND:-}" || true
+          [ -z "${rest:-}" ] || { echo "Nur: new <adresse> oder off <alias>" >&2; exit 2; }
+          case "$cmd" in
+            new) [[ "$arg" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || { echo "Ungültige Adresse" >&2; exit 2; } ;;
+            off) [[ "${arg,,}" =~ ^[a-z2-7]{26}(@[a-z0-9.-]+)?$ ]] || { echo "Ungültiger Alias" >&2; exit 2; } ;;
+            *) echo "Nur: new <adresse> oder off <alias>" >&2; exit 2 ;;
+          esac
+          exec sudo -n /usr/local/sbin/mc-mcuser "$cmd" "$arg"
+    - path: /usr/local/sbin/mc-mcuser
+      mode: 0700
+      contents:
+        inline: |
+          #!/usr/bin/bash
+          # Läuft als root für mc-ssh: reicht den Owner-Key von mcuser per stdin an mc weiter.
+          set -euo pipefail
+          cd /
+          case "${1:-}" in
+            new) exec /usr/local/sbin/mc new --to "$2" < /etc/mailcover/owner-mcuser ;;
+            off) exec /usr/local/sbin/mc off "$2" < /etc/mailcover/owner-mcuser ;;
+          esac
+          exit 2
+    - path: /etc/sudoers.d/20-mcuser
+      mode: 0440
+      contents: { inline: "mcuser ALL=(root) NOPASSWD: /usr/local/sbin/mc-mcuser\nDefaults:mcuser !syslog, !log_allowed, !log_denied\n" }
+    - path: /etc/ssh/sshd_config.d/20-mcuser.conf
+      mode: 0600
+      contents:
+        inline: |
+          # Eingeschränkter Zugang für Apple Kurzbefehle u. Ä.: nur Schlüssel, nur mc-ssh, nichts sonst.
+          Match User mcuser
+              AuthenticationMethods publickey
+              ForceCommand /usr/local/sbin/mc-ssh
+              PermitTTY no
+              AllowAgentForwarding no
+              AllowTcpForwarding no
+              AllowStreamLocalForwarding no
+              X11Forwarding no
+              PermitTunnel no
+              PermitUserRC no
+              LogLevel QUIET
     - path: /etc/hostname
       mode: 0644
       overwrite: true
@@ -78,13 +134,13 @@ storage:
           KbdInteractiveAuthentication no
           AllowTcpForwarding no
           X11Forwarding no
-          AllowUsers mailcoveradmin@@SSH_FROM@
+          AllowUsers mailcoveradmin@@SSH_FROM@ mcuser
           KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,curve25519-sha256
     - path: /etc/sudoers.d/10-mailcoveradmin
       mode: 0440
       # !syslog: sudo würde sonst jeden Befehl samt Argumenten ins Journal schreiben, also Alias und Ziel.
       contents: { inline: "mailcoveradmin ALL=(ALL) NOPASSWD: ALL\nDefaults:mailcoveradmin !syslog, !log_allowed, !log_denied\n" }
-    # Rein nur 25 (alle) und 22 (nur @SSH_FROM@). Raus nur 25, DNS, 80/443 (MTA-STS, Updates), NTP.
+    # Rein nur 25 (alle) und 22 (Admin nur von @SSH_FROM@, mcuser von überall, begrenzt). Raus nur 25, DNS, 80/443 (MTA-STS, Updates), NTP.
     - path: /etc/sysconfig/nftables.conf
       mode: 0600
       overwrite: true
@@ -100,6 +156,7 @@ storage:
               meta l4proto { icmp, ipv6-icmp } accept
               tcp dport 25 accept
               ip saddr @SSH_FROM@ tcp dport 22 accept
+              tcp dport 22 ct state new limit rate 10/minute burst 5 packets accept
             }
             chain forward {
               type filter hook forward priority 0; policy drop;

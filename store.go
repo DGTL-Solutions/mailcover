@@ -3,7 +3,8 @@ package main
 // Die Alias-Tabelle. Eine Datei fester Größe, die außer dem Besitzer niemand lesen kann.
 //
 //	Datei  = Kopf ‖ 4096 × Datensatz
-//	Kopf   = "MCOVER01" ‖ Nonce(24) ‖ XChaCha20-Poly1305(ownerKey, Belegungsbitmap 512 Byte)
+//	Kopf   = "MCOVER02" ‖ 8 × Owner-Platz ‖ Nonce(24) ‖ XChaCha20-Poly1305(dk, Bitmap 512 Byte ‖ Owner-Maske 1 Byte)
+//	Owner  = Nonce(24) ‖ XChaCha20-Poly1305(HKDF(ownerKey, "owner"), dk, AD = Magic ‖ Platznummer)  = 72 Byte
 //	Satz   = id(32) ‖ Nonce(24) ‖ XChaCha20-Poly1305(k, len ‖ Ziel ‖ 0…, AD = id)  = 328 Byte
 //
 //	a   = Local-Part des Alias, 26 Zeichen Base32 (130 Bit Zufall)
@@ -11,11 +12,14 @@ package main
 //	k   = HKDF-SHA256(a, salt "mailcover-v1", info "key")
 //
 // Freie Plätze sind echter Zufall und von belegten nicht zu unterscheiden. Welche Plätze
-// belegt sind, steht nur in der Bitmap, und die kann nur der Besitzer mit seinem Owner-Key
-// öffnen. Der Server braucht sie nicht: zum Weiterleiten genügt der Alias selbst.
+// belegt sind, steht nur in der Bitmap. Die ist mit einem zufälligen Datenschlüssel dk
+// verschlüsselt, und dk liegt in bis zu 8 Owner-Plätzen, je einmal pro Owner-Key verpackt.
+// Leere Owner-Plätze sind ebenfalls Zufall, die Zahl der Besitzer sieht man also nicht.
+// Der Server braucht das alles nicht: zum Weiterleiten genügt der Alias selbst.
 
 import (
 	"bytes"
+	"crypto/cipher"
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
@@ -41,8 +45,11 @@ const (
 	ptLen     = 256
 	recLen    = idLen + nonceLen + ptLen + tagLen // 328
 	bitmapLen = slotCount / 8                     // 512
-	magic     = "MCOVER01"
-	headerLen = len(magic) + nonceLen + bitmapLen + tagLen // 560
+	owners    = 8
+	ownerLen  = nonceLen + 32 + tagLen // 72
+	magic     = "MCOVER02"
+	bmOff     = len(magic) + owners*ownerLen              // 584
+	headerLen = bmOff + nonceLen + bitmapLen + 1 + tagLen // 1137
 	fileLen   = headerLen + slotCount*recLen
 	dataFile  = "aliases.bin"
 	salt      = "mailcover-v1"
@@ -55,6 +62,7 @@ var (
 	ErrFull     = errors.New("alle 4096 Plätze sind belegt")
 	ErrOwnerKey = errors.New("Owner-Key ist falsch")
 	ErrExists   = errors.New("Alias ist schon eingetragen")
+	ErrOwners   = errors.New("alle 8 Owner-Plätze sind belegt")
 )
 
 // ---------- Ableitung und Verschlüsselung ----------
@@ -132,6 +140,7 @@ func validTarget(t string) error {
 type Table struct {
 	data  []byte
 	index map[[idLen]byte]int
+	dk    []byte // Datenschlüssel der Bitmap, nur nach openBitmap gesetzt
 }
 
 func parseTable(data []byte) (*Table, error) {
@@ -177,43 +186,102 @@ func (t *Table) find(alias string) (int, string, bool) {
 	return i, target, ok
 }
 
-// ---------- Belegungsbitmap (nur mit Owner-Key) ----------
+// ---------- Belegungsbitmap und Owner-Plätze (nur mit Owner-Key) ----------
 
-func bitmapAEAD(ownerKey []byte) (cipherAEAD, error) {
+func ownerAEAD(ownerKey []byte) (cipher.AEAD, error) {
 	if len(ownerKey) != 32 {
 		return nil, errors.New("Owner-Key muss 32 Byte (base64) lang sein")
 	}
-	k, _ := hkdf.Key(sha256.New, ownerKey, []byte(salt), "bitmap", chacha20poly1305.KeySize)
+	k, _ := hkdf.Key(sha256.New, ownerKey, []byte(salt), "owner", chacha20poly1305.KeySize)
 	return chacha20poly1305.NewX(k)
 }
 
-type cipherAEAD interface {
-	Seal(dst, nonce, plaintext, additionalData []byte) []byte
-	Open(dst, nonce, ciphertext, additionalData []byte) ([]byte, error)
+func (t *Table) ownerSlot(i int) []byte {
+	off := len(magic) + i*ownerLen
+	return t.data[off : off+ownerLen]
 }
 
-func (t *Table) openBitmap(ownerKey []byte) ([]byte, error) {
-	aead, err := bitmapAEAD(ownerKey)
-	if err != nil {
-		return nil, err
-	}
-	h := t.data[len(magic):headerLen]
-	bm, err := aead.Open(nil, h[:nonceLen], h[nonceLen:], []byte(magic))
-	if err != nil {
-		return nil, ErrOwnerKey
-	}
-	return bm, nil
-}
+func ownerAD(i int) []byte { return append([]byte(magic), byte(i)) }
 
-func (t *Table) sealBitmap(ownerKey, bm []byte) error {
-	aead, err := bitmapAEAD(ownerKey)
+// wrapOwner legt dk verschlüsselt mit ownerKey in Owner-Platz i.
+func (t *Table) wrapOwner(i int, ownerKey []byte) error {
+	aead, err := ownerAEAD(ownerKey)
 	if err != nil {
 		return err
 	}
 	nonce := make([]byte, nonceLen)
 	rand.Read(nonce)
-	h := aead.Seal(nonce, nonce, bm, []byte(magic))
-	copy(t.data[len(magic):headerLen], h)
+	copy(t.ownerSlot(i), aead.Seal(nonce, nonce, t.dk, ownerAD(i)))
+	return nil
+}
+
+// openBitmap sucht den Owner-Platz, der zu ownerKey passt, und liefert Bitmap ‖ Owner-Maske.
+func (t *Table) openBitmap(ownerKey []byte) ([]byte, error) {
+	aead, err := ownerAEAD(ownerKey)
+	if err != nil {
+		return nil, err
+	}
+	for i := 0; i < owners; i++ {
+		o := t.ownerSlot(i)
+		dk, err := aead.Open(nil, o[:nonceLen], o[nonceLen:], ownerAD(i))
+		if err != nil {
+			continue
+		}
+		bmAEAD, _ := chacha20poly1305.NewX(dk)
+		h := t.data[bmOff:headerLen]
+		bm, err := bmAEAD.Open(nil, h[:nonceLen], h[nonceLen:], []byte(magic))
+		if err != nil || bm[bitmapLen]&(1<<i) == 0 {
+			continue // Platz wurde entfernt
+		}
+		t.dk = dk
+		return bm, nil
+	}
+	return nil, ErrOwnerKey
+}
+
+func (t *Table) sealBitmap(bm []byte) {
+	aead, _ := chacha20poly1305.NewX(t.dk)
+	nonce := make([]byte, nonceLen)
+	rand.Read(nonce)
+	copy(t.data[bmOff:headerLen], aead.Seal(nonce, nonce, bm, []byte(magic)))
+}
+
+// AddOwner würfelt einen weiteren Owner-Key und gibt ihn mit seiner Platznummer zurück.
+func (t *Table) AddOwner(ownerKey []byte) ([]byte, int, error) {
+	bm, err := t.openBitmap(ownerKey)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := 0; i < owners; i++ {
+		if bm[bitmapLen]&(1<<i) == 0 {
+			nk := make([]byte, 32)
+			rand.Read(nk)
+			if err := t.wrapOwner(i, nk); err != nil {
+				return nil, 0, err
+			}
+			bm[bitmapLen] |= 1 << i
+			t.sealBitmap(bm)
+			return nk, i, nil
+		}
+	}
+	return nil, 0, ErrOwners
+}
+
+// RemoveOwner überschreibt Owner-Platz i mit Zufall. Der letzte Owner lässt sich nicht entfernen.
+func (t *Table) RemoveOwner(ownerKey []byte, i int) error {
+	bm, err := t.openBitmap(ownerKey)
+	if err != nil {
+		return err
+	}
+	if i < 0 || i >= owners || bm[bitmapLen]&(1<<i) == 0 {
+		return fmt.Errorf("Owner-Platz %d ist nicht belegt", i)
+	}
+	if bm[bitmapLen] == 1<<i {
+		return errors.New("das ist der letzte Owner, er bleibt")
+	}
+	rand.Read(t.ownerSlot(i))
+	bm[bitmapLen] &^= 1 << i
+	t.sealBitmap(bm)
 	return nil
 }
 
@@ -247,11 +315,15 @@ func (t *Table) randomizeSlot(i int) {
 func newTableData(ownerKey []byte) ([]byte, error) {
 	data := make([]byte, fileLen)
 	copy(data, magic)
-	rand.Read(data[headerLen:])
-	t := &Table{data: data}
-	if err := t.sealBitmap(ownerKey, make([]byte, bitmapLen)); err != nil {
+	rand.Read(data[len(magic):])
+	t := &Table{data: data, dk: make([]byte, 32)}
+	rand.Read(t.dk)
+	if err := t.wrapOwner(0, ownerKey); err != nil {
 		return nil, err
 	}
+	bm := make([]byte, bitmapLen+1)
+	bm[bitmapLen] = 1 // Owner-Platz 0 belegt
+	t.sealBitmap(bm)
 	return data, nil
 }
 
@@ -347,7 +419,8 @@ func (t *Table) NewAlias(ownerKey []byte, target, alias string) (string, error) 
 	}
 	t.setSlot(i, sealRecord(alias, strings.TrimSpace(target)))
 	setBit(bm, i, true)
-	return alias, t.sealBitmap(ownerKey, bm)
+	t.sealBitmap(bm)
+	return alias, nil
 }
 
 // Off löscht einen Alias: Der Platz wird mit Zufall überschrieben und wieder frei.
@@ -362,7 +435,8 @@ func (t *Table) Off(ownerKey []byte, alias string) error {
 	}
 	t.randomizeSlot(i)
 	setBit(bm, i, false)
-	return t.sealBitmap(ownerKey, bm)
+	t.sealBitmap(bm)
+	return nil
 }
 
 // Retarget ändert das Ziel eines bestehenden Alias.

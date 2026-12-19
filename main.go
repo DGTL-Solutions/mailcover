@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -77,6 +78,8 @@ func main() {
 		err = cmdTo(cfg, args)
 	case "check":
 		err = cmdCheck(cfg, args)
+	case "owner":
+		err = cmdOwner(cfg, args)
 	default:
 		usage()
 	}
@@ -95,6 +98,8 @@ func usage() {
   off <alias>                     Alias löschen, Platz wird wieder frei                 (Owner-Key)
   to <alias> --to neu@x.de        Ziel ändern
   check <alias>                   Ziel anzeigen
+  owner add                       weiteren Owner-Key würfeln, einmal anzeigen         (Owner-Key)
+  owner off <platz>               Owner entfernen, seine Aliasse leiten weiter        (Owner-Key)
 
 Umgebung: MAILCOVER_DOMAIN, MAILCOVER_HOSTNAME, MAILCOVER_DATA, MAILCOVER_LISTEN,
           MAILCOVER_OWNER_KEY (Wert "-" liest ihn von stdin)
@@ -296,4 +301,33 @@ func cmdCheck(cfg config, args []string) error {
 	}
 	fmt.Println(target)
 	return nil
+}
+
+func cmdOwner(cfg config, args []string) error {
+	key, err := ownerKey()
+	if err != nil {
+		return err
+	}
+	switch {
+	case len(args) == 1 && args[0] == "add":
+		var nk []byte
+		var slot int
+		if err := update(cfg.Data, func(t *Table) (err error) { nk, slot, err = t.AddOwner(key); return }); err != nil {
+			return err
+		}
+		fmt.Printf("Owner-Platz %d. Neuer Owner-Key (nur jetzt sichtbar):\n%s\n", slot, base64.StdEncoding.EncodeToString(nk))
+		clear(nk)
+		return nil
+	case len(args) == 2 && args[0] == "off":
+		slot, err := strconv.Atoi(args[1])
+		if err != nil {
+			return errors.New("owner off <platz>")
+		}
+		if err := update(cfg.Data, func(t *Table) error { return t.RemoveOwner(key, slot) }); err != nil {
+			return err
+		}
+		fmt.Println("Owner entfernt.")
+		return nil
+	}
+	return errors.New("owner add | owner off <platz>")
 }
