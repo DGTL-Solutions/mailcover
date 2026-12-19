@@ -114,7 +114,8 @@ Fertiger iPhone-Kurzbefehl: `deploy/ios/neue-tarn-adresse.shortcut.plist`. Am Ma
 AirDrop schicken; beim Import fragt er nach der echten Adresse.
 
 ```sh
-shortcuts sign --mode anyone --input deploy/ios/neue-tarn-adresse.shortcut.plist --output "Neue Tarn-Adresse.shortcut"
+cp deploy/ios/neue-tarn-adresse.shortcut.plist k.shortcut   # sign liest nur Dateien mit Endung .shortcut
+shortcuts sign --mode anyone --input k.shortcut --output "Neue Tarn-Adresse.shortcut"
 ```
 
 Preis dafür: Wer die Platte stiehlt, kann mit diesem Key ablesen, wie viele Aliasse belegt sind. Ziele und
