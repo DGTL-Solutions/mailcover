@@ -1,6 +1,6 @@
 # mailcover v2: Selbstbedienung über SSH, bezahlt mit Monero
 
-Stand: 20.12.2026, Fassung 3. Fassung 1 wurde von zwei unabhängigen Prüfern angegriffen (Sicherheit und
+Stand: 20.12.2026, Fassung 4. Fassung 1 wurde von zwei unabhängigen Prüfern angegriffen (Sicherheit und
 Datenschutz, technische Machbarkeit), Fassung 2 vom Sicherheitsprüfer ein zweites Mal. Alle Befunde sind
 eingearbeitet, Abschnitt 15 listet sie auf.
 Oberste Priorität ist Zero Knowledge.
@@ -22,34 +22,30 @@ Mail-Adresse, Statistiken, Logs, Spamfilter mit Inhaltsprüfung.
 | SSH-Server | In mailcover eingebaut, `golang.org/x/crypto/ssh`, Port 22 auf `ssh.mailcover.de` |
 | Website | Statisch bei Cloudflare Pages auf `mailcover.de` und `www`, nicht auf der VM |
 | Admin | OpenSSH auf Port 2222, nur vom Proxmox-Host |
-| Platte | Komplett verschlüsselt (LUKS), entsperrt über einen Tang-Server außerhalb des Proxmox-Hosts |
+| Platte | Keine Vollverschlüsselung (zu umständlich im Betrieb). Der Schutz liegt in den Dateien selbst |
 | Bezahlung | Monero über Gutscheine, Einmalzahlung, kein Abo |
 | Preise | 20 Aliasse 5 €, 100 Aliasse 15 €. Fest in XMR, Admin passt gelegentlich an |
 | Guthaben | Ein Punkt pro angelegtem Alias, Löschen gibt nichts zurück |
 | Bestätigung | Der Nutzer schickt eine Mail an mailcover, geprüft per DKIM. mailcover verschickt nie eigene Mails |
 | Ziele | Ein Alias leitet nur an eine bestätigte Adresse seines Kontos, höchstens 3 pro Konto |
-| Monero | Eigener gekürzter Node und Wallet nur zum Ansehen, beide als rootless Podman-Container in der VM |
+| Monero | Zwei Wallets nur zum Ansehen an zwei unabhängigen fremden Nodes, rootless Podman-Container in der VM. Eine Zahlung zählt nur, wenn beide sie sehen. Kein eigener Node |
 | Abhängigkeiten | Go-Standardbibliothek und `golang.org/x/crypto`. Sonst nichts im Go-Code |
 
 ## 3. Bedrohungsmodell
 
-Zwei Schutzschichten. **Schicht 1:** Die ganze Platte der VM ist mit LUKS verschlüsselt. Den Schlüssel gibt
-beim Start ein Tang-Server auf einem anderen Rechner frei (Abschnitt 12). Sie schützt gegen eine Platte oder
-Kopie, die abseits des Proxmox-Hosts landet und Tang nicht erreicht. Gegen jemanden, der den Proxmox-Host selbst übernimmt,
-schützt sie nicht: Er kann eine Kopie der VM mit gleicher IP starten oder den Schlüssel aus dem RAM lesen.
-**Schicht 2:** Die Dateien selbst sind so gebaut, dass sie auch entschlüsselt fast nichts verraten, und
-Änderungen überschreiben die betroffenen Plätze an Ort und Stelle.
+Die Platte ist nicht verschlüsselt. Den Schutz tragen die Dateien selbst: Ohne Alias oder öffentlichen
+SSH-Schlüssel verraten sie keine Ziele, Aliasse oder Konten. Änderungen überschreiben die betroffenen Plätze
+an Ort und Stelle, statt neue Kopien der Datei anzulegen.
 
 | Angreifer | erfährt | erfährt nicht |
 |---|---|---|
-| Dieb einer Platte oder Kopie, die Tang nicht erreicht | nichts (Schicht 1) | alles andere |
-| Wer die entschlüsselte Datei hat, aber keinen Alias und keinen öffentlichen SSH-Schlüssel | Anzahl belegter Plätze, offenes Guthaben gesamt, Umsatz aus der Wallet | Ziele, Aliasse, Konten, wer was bezahlt hat |
+| Dieb der Platte, von Snapshots oder Backups, ohne Alias und ohne öffentlichen SSH-Schlüssel | Anzahl belegter Plätze, offenes Guthaben gesamt, Umsatz und Zahlungszeitpunkte aus der Wallet | Ziele, Aliasse, Konten, wer was bezahlt hat |
 | dazu einen öffentlichen SSH-Schlüssel | ob dieser Schlüssel ein Konto hat, dessen Guthaben und Zahl der Adressen | die Adressen (nur raten gegen Argon2id), die Aliasse |
 | dazu einen Alias | das Ziel dieses Alias | welches Konto, andere Aliasse |
 | Absender, Shop | nur die Tarn-Adresse | Ziel, Konto, andere Aliasse |
 | Jemand im Internet | dass es den Dienst gibt | ob ein fremder Schlüssel ein Konto hat |
 | Übernahme des Wallet-Containers | eingehende Zahlungen mit Betrag | Gutscheine, Konten, Mails |
-| Übernahme der laufenden VM oder des Proxmox-Hosts | alles, was gerade durchläuft und im RAM liegt, dazu Schicht 2 | Ziele vergangener Mails, Aliasse, die er nicht kennt |
+| Übernahme der laufenden VM oder des Proxmox-Hosts | alles, was gerade durchläuft und im RAM liegt, dazu alles aus der ersten Zeile | Ziele vergangener Mails, Aliasse, die er nicht kennt |
 
 **Bekannte Restrisiken, bewusst akzeptiert:**
 - Der laufende Server sieht bei `verify` die Absenderadresse und bei jeder Mail das Ziel.
@@ -58,7 +54,10 @@ schützt sie nicht: Er kann eine Kopie der VM mit gleicher IP starten oder den S
 - DKIM-Schlüssel großer Anbieter (gmail.com, outlook.com) stehen in nicht signierten DNS-Zonen. Ein
   Angreifer im Netzpfad der VM könnte sie fälschen. Der eigene rekursive Resolver erschwert das, verhindert
   es aber nicht.
-- Wer den Proxmox-Host übernimmt, hat Schicht 1 überwunden. Für ihn bleibt nur Schicht 2.
+- Ohne Vollverschlüsselung sieht ein Dieb der Platte, wie viele Plätze belegt sind und wie viel umgesetzt
+  wurde. Wer welche Adresse nutzt und wer gezahlt hat, sieht er nicht.
+- Zwei fremde Nodes, die sich absprechen, könnten Zahlungen vortäuschen. Der Schaden wären verschenkte
+  Aliasse.
 - Wer seinen öffentlichen SSH-Schlüssel auch anderswo nutzt (GitHub), macht sein Konto für jemanden mit
   entschlüsselter Datei auffindbar. Deshalb der eigene Schlüssel.
 
@@ -108,7 +107,7 @@ id(32) ‖ nonce(24) ‖ XChaCha20-Poly1305(k, Klartext, AD = id). Freie Plätze
 - Magic `MCOVER03`, Größen der Bereiche
 - Belegungs-Bitmaps der drei Bereiche und Summe des offenen Guthabens, verschlüsselt mit dem
   Datenschlüssel `dk`
-- `dk` liegt in einer Datei im Datenordner (geschützt durch Schicht 1) und zusätzlich in bis zu 8
+- `dk` liegt in einer Datei im Datenordner und zusätzlich in bis zu 8
   Owner-Plätzen wie heute, damit der Admin per Owner-Key auch ohne die Datei herankommt
 
 ### 5.2 Aliasse
@@ -197,18 +196,20 @@ id(32) ‖ nonce(24) ‖ XChaCha20-Poly1305(k, Klartext, AD = id). Freie Plätze
 
 ### 7.3 Node und Wallet
 
-- **Eigener gekürzter Node** (`monerod --prune-blockchain`) als rootless Podman-Container in der VM, etwa
-  100 GB. Erst wenn er synchron ist, wird Geld angenommen. Ein fremder Node könnte einer Wallet nur zum
-  Ansehen erfundene Zahlungen unterschieben.
-- **Wallet** (`monero-wallet-rpc`), nur zum Ansehen, im zweiten Container. Wallet-Cache auf der Platte
-  (Schicht 1 schützt ihn), damit nach einem Neustart nicht die ganze Kette neu gelesen wird.
-  `--log-file /dev/null`.
+- **Kein eigener Node.** Er bräuchte etwa 100 GB und viel RAM, für Beträge von 5 bis 15 €.
+- **Zwei Wallets** (`monero-wallet-rpc`, nur zum Ansehen) in zwei Containern, jede an einem anderen
+  bekannten fremden Node, verbunden per TLS mit festgelegtem Zertifikats-Fingerprint
+  (`--daemon-ssl-allowed-fingerprints`). Eine Zahlung zählt nur, wenn beide Wallets sie mit gleicher
+  Transaktion, gleichem Betrag und gleicher Höhe melden. Ein einzelner böser Node kann so nichts vortäuschen.
+- Fremde Nodes sehen nur, dass Blöcke abgerufen werden. Welche Zahlung zu wem gehört, sehen sie nicht.
+- Wallet-Cache auf der Platte, damit nach einem Neustart nicht die ganze Kette neu gelesen wird.
+  `--log-file /dev/null`. Vor jeder Antwort „nicht bezahlt“ prüfen, ob beide Wallets synchron sind.
 - Offizielle Binärdateien, `hashes.txt` gegen den GPG-Schlüssel von binaryFate geprüft
   (81AC 591F E9C4 B65C 5806 AFC3 F0AF 4D46 2A0B DF92).
 - Container: eigener Benutzer `monero` mit subuid/subgid und Linger, Dateisystem nur lesend außer Daten,
   keine Capabilities, `no-new-privileges`, Speichergrenzen.
 - Wallet-RPC auf 127.0.0.1 mit `--rpc-login`. nftables im Output-Hook, vor `oif lo accept`: zum RPC-Port
-  nur `meta skuid mailcover`, vom Benutzer `monero` nur der Node-P2P-Verkehr und der Weg Wallet zu Node.
+  nur `meta skuid mailcover`, vom Benutzer `monero` nur die zwei Node-Adressen.
 - mailcover nutzt nur lesende Aufrufe: `get_height`, `get_bulk_payments` und, falls für die Ausgabeschlüssel
   nötig, `get_transfer_by_txid`.
 - Vor jedem Monero-Hardfork (FCMP++/Carrot) im Stagenet nachtesten. Integrierte Adressen bleiben laut
@@ -299,23 +300,15 @@ weiterleiten darf, wirkt das wie eine Konto-Grenze.
 
 ## 12. Betrieb
 
-- **Verschlüsselung:** Fedora CoreOS mit LUKS für die Root-Platte (`boot_device.luks.tang` in Butane).
-  Tang läuft auf einem Rechner außerhalb des Proxmox-Hosts (kleiner VPS bei einem anderen Anbieter oder der Mac mini
-  über WireGuard) und antwortet nur der VM. Tang erfährt dabei nichts über den Schlüssel. Zweiter Schlüssel
-  als Passphrase offline in Bitwarden. Ist Tang nicht erreichbar, startet die VM nicht. Absender versuchen es
-  bis zu 5 Tage erneut.
-- **Keine Geheimnisse in der Butane- oder Ignition-Datei.** Sie liegt unverschlüsselt auf dem Proxmox-Host. Ansehen-Schlüssel,
-  `dk`, Owner-Plätze, RPC-Zugang und Host-Schlüssel entstehen oder kommen erst nach dem ersten Start auf die
-  verschlüsselte Platte.
+- **Keine Geheimnisse in der Butane- oder Ignition-Datei.** Sie liegt auf dem Proxmox-Host. Ansehen-Schlüssel, `dk`,
+  Owner-Plätze, RPC-Zugang und Host-Schlüssel entstehen oder kommen erst nach dem ersten Start auf die VM.
 - **Keine Snapshots oder Backups** der VM auf dem Proxmox-Host (`backup=0`, keine ZFS-Snapshots des Volumes).
-- **Tang meldet jede Anfrage** per Push an den Admin. Eine Anfrage außerhalb eines geplanten Neustarts
-  (Zincati-Fenster 03:30) ist ein Alarm.
-- **VM:** 4 GB RAM, 2 vCPU, 160 GB Platte. mailcover `MemoryMax=512M`, `GOMEMLIMIT=400MiB`, Wallet 768 MB,
-  Node 2 GB.
-- **Firewall rein:** 25 und 22 offen, 2222 nur vom Proxmox-Host, Monero-P2P eingehend zu.
-- **Firewall raus:** wie heute, dazu Monero-P2P nur für `monero`, DNS nur für Unbound.
+- **VM:** 3 GB RAM, 2 vCPU, Platte wie heute plus etwa 5 GB. mailcover `MemoryMax=512M`,
+  `GOMEMLIMIT=400MiB`, je Wallet 768 MB.
+- **Firewall rein:** 25 und 22 offen, 2222 nur vom Proxmox-Host.
+- **Firewall raus:** wie heute, dazu die zwei Node-Adressen nur für `monero`, DNS nur für Unbound.
 - **Kein Backup**, wie bisher. Folge: Geht die Platte verloren, sind Aliasse und Guthaben weg. Das steht in den
-  Bedingungen. Wer will, kann später verschlüsselte Kopien ergänzen, sie verraten durch Schicht 2 nichts.
+  Bedingungen. Wer will, kann später verschlüsselte Kopien ergänzen.
 - Updates: Zincati wie heute, mailcover per `scp`, Container-Images versioniert.
 
 ## 13. Bauabschnitte
@@ -324,14 +317,13 @@ weiterleiten darf, wirkt das wie eine Konto-Grenze.
    - Mini-SSH-Server in Go gegen iPhone-Kurzbefehle: Schlüsseltausch, Host-Schlüssel, Verhalten bei Exit 1
    - echte DKIM-Header von Gmail, iCloud, Outlook, GMX, web.de, Proton und Yahoo sammeln und die Regeln aus
      Abschnitt 8 dagegen prüfen
-   - FCOS mit LUKS und Tang in einer Test-VM
-2. **Neuaufbau der VM** mit LUKS und Tang, 4 GB, 160 GB. Tabelle umziehen.
+2. **VM vergrößern** auf 3 GB RAM und 2 vCPU.
 3. **Speicher MCOVER03:** eine Datei, drei Bereiche, Migration aus v1, Admin-Befehle, Admin-Gutscheine.
 4. **SSH-Server** auf Port 22, OpenSSH auf 2222. Bestehende Nutzer (etwa iPhone-Kurzbefehle) werden per `mc account` als Konten
    angelegt, ihre bisherigen Befehle `new` und `off` funktionieren weiter. mcuser entfällt erst danach.
 5. **DKIM-Prüfung**, `verify`, `forget`, `stop-…@`, Unbound.
 6. **Rechtliches klären**, bevor Geld angenommen wird: Gewerbe, Steuern, TKG, Impressum, Bedingungen.
-7. **Monero:** Node synchronisieren, Wallet, `buy` und `redeem`, alles erst im Stagenet.
+7. **Monero:** zwei Wallets an zwei Nodes, `buy` und `redeem`, alles erst im Stagenet.
 8. **Website und Kurzbefehle.**
 9. **Unabhängige Prüfung** des fertigen Codes, Fuzzing, dann Start.
 
@@ -339,7 +331,7 @@ Jeder Abschnitt: Tests, `go vet`, staticcheck, govulncheck, Race-Detector.
 
 ## 14. Offen
 
-- Welcher Rechner Tang betreibt (anderer Anbieter oder Mac mini)
+- Welche zwei Nodes (bekannte Betreiber, TLS, in verschiedenen Ländern)
 - Ob iPhone-Kurzbefehle mit Exit-Status 1 die Ausgabe noch zeigen
 - Ob Cake Wallet auf dem iPhone `monero:`-Links öffnet
 
@@ -350,11 +342,11 @@ Jeder Abschnitt: Tests, `go vet`, staticcheck, govulncheck, Race-Detector.
 | Abwesenheitsnotizen und Helpdesks hätten fremde Adressen bestätigt (kritisch) | Betreff-Code muss exakt stimmen, automatische Mails abgelehnt |
 | Alte signierte Mail plus angehängter `To` hätte gereicht (kritisch) | genau ein Header je Art, nur ausgerichtete Signatur zählt, `l=` verboten |
 | Microsoft signiert `To` nicht, Outlook-Nutzer wären ausgesperrt (blockierend) | Prüfung über Betreff statt `To` |
-| Fremder Monero-Node kann Zahlungen vortäuschen (blockierend) | eigener Node vor dem ersten Euro |
+| Fremder Monero-Node kann Zahlungen vortäuschen (blockierend) | zwei unabhängige Nodes müssen übereinstimmen (eigener Node verworfen: zu groß) |
 | Bauabfolge hätte bestehende iPhones lahmgelegt (blockierend) | Konten per Admin anlegen, alte Befehle bleiben |
 | Konto-Marke im Alias verband Aliasse eines Kontos | Marke gestrichen, `off` über bestätigte Adresse |
-| Alte Dateiversionen auf der Platte zeigen, was sich zusammen geändert hat | LUKS mit Tang für die ganze Platte |
-| Belegung und Umsatz für Plattendiebe lesbar | LUKS mit Tang |
+| Alte Dateiversionen auf der Platte zeigen, was sich zusammen geändert hat | Plätze an Ort und Stelle schreiben |
+| Belegung und Umsatz für Plattendiebe lesbar | bewusst akzeptiert, Vollverschlüsselung verworfen (zu umständlich) |
 | Gutschein und Konto in zwei Dateien, Absturz dazwischen | eine Datei, ein Umbenennen |
 | Teilzahlungen und Preiswechsel hätten Geld verschluckt | Paket im Gutschein, Betrag aufstockbar, niedrigerer Preis gilt |
 | Zahlungen mit Sperrfrist, doppelte Zählung | nur `unlock_time = 0`, je Transaktion einmal |
@@ -368,7 +360,6 @@ Jeder Abschnitt: Tests, `go vet`, staticcheck, govulncheck, Race-Detector.
 | SHA-1 in den Standardeinstellungen der SSH-Bibliothek | alle Verfahren ausdrücklich gesetzt |
 | Spamhaus für bezahlte Dienste nicht frei | keine Blocklisten |
 | Eigene DMARC-Prüfung zu groß und fehleranfällig | entfällt, das Ziel prüft und lehnt direkt ab |
-| Tang schützt nicht gegen jemanden, der den Proxmox-Host übernimmt (2. Runde) | ehrlich in Abschnitt 3, Tang meldet jede Anfrage, keine Snapshots |
 | Umbenennen ganzer Dateien hinterließ alte Kopien (2. Runde) | Plätze an Ort und Stelle schreiben, mit Journal |
 | Ohne `To`-Prüfung ließ sich eine signierte Mail umleiten (2. Runde) | `To` muss den Token enthalten, signiert wenn in `h=` |
 | Zustellgrenzen pro Domain mit wenigen Domains zu umgehen (2. Runde) | pro MX-IP, 16 gesamt, Mindesttempo |
