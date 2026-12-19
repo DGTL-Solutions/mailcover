@@ -30,7 +30,7 @@
   .hero .ok { color: #3fb950; }
   .hero .real span { display: inline-block; }
   .hero.gone .flow i, .hero.gone .real span { opacity: 0; filter: blur(4px); transform: translate(var(--x), var(--y)); transition: opacity .7s var(--d), filter .7s var(--d), transform .9s var(--d) ease-out; }
-  .hero .note { position: absolute; inset: 0; color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing: .12em; opacity: 0; }
+  .hero .note { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing: .12em; opacity: 0; }
   .hero.gone .note { animation: flash 1.6s .8s; }
   @keyframes flash { 25%, 60% { opacity: .7; } }
   .hero.reset, .hero.reset * { transition: none !important; }
