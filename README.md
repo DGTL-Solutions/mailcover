@@ -110,6 +110,13 @@ ssh mcuser@mx.mailcover.de "new sie@example.org"     # → neuer Alias
 ssh mcuser@mx.mailcover.de "off <alias>"
 ```
 
+Fertiger iPhone-Kurzbefehl: `deploy/ios/neue-tarn-adresse.shortcut.plist`. Am Mac mit iCloud signieren und per
+AirDrop schicken; beim Import fragt er nach der echten Adresse.
+
+```sh
+shortcuts sign --mode anyone --input deploy/ios/neue-tarn-adresse.shortcut.plist --output "Neue Tarn-Adresse.shortcut"
+```
+
 Preis dafür: Wer die Platte stiehlt, kann mit diesem Key ablesen, wie viele Aliasse belegt sind. Ziele und
 Aliasse bleiben geheim. Zugang entziehen: Schlüssel austragen und `mc owner off <platz>`; die Aliasse der
 Person leiten weiter. Bis zu 8 Owner-Plätze, leere sehen aus wie Zufall.
