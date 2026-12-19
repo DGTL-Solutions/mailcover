@@ -402,3 +402,32 @@ func TestSTSMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestRateLimit(t *testing.T) {
+	dir, key := newTestTable(t)
+	var alias string
+	if err := update(dir, func(tb *Table) (err error) {
+		alias, err = tb.NewAlias(key, "x@example.org", "")
+		return
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tb, err := loadTable(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Domain: "mailcover.test", PerHour: 3}
+	s.init()
+	s.SetTable(tb)
+	for i := 0; i < 3; i++ {
+		if _, _, _, ok := s.route(alias + "@mailcover.test"); !ok {
+			t.Fatalf("Mail %d abgelehnt", i+1)
+		}
+	}
+	if code, _, _, ok := s.route(alias + "@mailcover.test"); ok || code != 451 {
+		t.Fatalf("Mail 4: ok=%v code=%d, erwartet 451", ok, code)
+	}
+	if !s.allow("anderer") {
+		t.Fatal("Limit gilt nicht pro Alias")
+	}
+}

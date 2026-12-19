@@ -44,6 +44,7 @@ ginge nicht mehr.
 
 1. Annahme nur nach `STARTTLS`, sonst `530`.
 2. `RCPT TO` wird sofort geprüft. Unbekannt oder gelöscht ergibt immer `550`. Ein Empfänger pro Zustellung.
+   Höchstens 50 Mails pro Alias und Stunde, darüber `451`. Der Zähler steht nur im RAM und verfällt stündlich.
 3. Die Mail liegt nur im RAM, höchstens 25 MB.
 4. Noch während der Verbindung geht sie an den MX des Ziels, nur mit TLS und gültigem Zertifikat, bei
    MTA-STS nur an erlaubte MX. Der Absender bekommt `250` erst, wenn das Ziel `250` sagt. Sonst `550` oder

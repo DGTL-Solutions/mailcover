@@ -6,6 +6,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ type Server struct {
 	MaxConns int
 	MaxPerIP int
 	Inflight int // gleichzeitige Weiterleitungen (RAM-Bedarf: Inflight × MaxSize)
+	PerHour  int // Mails pro Alias und Stunde, darüber 451 (Zähler nur im RAM)
 	TLS      *tls.Config
 	Relay    interface {
 		Deliver(context.Context, string, []byte) error
@@ -37,6 +39,8 @@ type Server struct {
 	inflight  chan struct{}
 	mu        sync.Mutex
 	perIP     map[string]int
+	hour      int64
+	perAlias  map[[32]byte]int
 	cmdTimout time.Duration
 }
 
@@ -53,12 +57,33 @@ func (s *Server) init() {
 	if s.MaxSize == 0 {
 		s.MaxSize = 25 << 20
 	}
+	if s.PerHour == 0 {
+		s.PerHour = 50
+	}
 	if s.cmdTimout == 0 {
 		s.cmdTimout = 5 * time.Minute
 	}
 	s.conns = make(chan struct{}, s.MaxConns)
 	s.inflight = make(chan struct{}, s.Inflight)
 	s.perIP = map[string]int{}
+	s.perAlias = map[[32]byte]int{}
+}
+
+// allow zählt eine Mail für den Alias. Der Zähler steht nur im RAM, unter einem Hash statt dem Alias,
+// und wird jede volle Stunde komplett verworfen.
+func (s *Server) allow(alias string) bool {
+	h := time.Now().Unix() / 3600
+	k := sha256.Sum256([]byte(alias))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if h != s.hour {
+		s.hour, s.perAlias = h, map[[32]byte]int{}
+	}
+	if s.perAlias[k] >= s.PerHour {
+		return false
+	}
+	s.perAlias[k]++
+	return true
 }
 
 func (s *Server) SetTable(t *Table) { s.table.Store(t) }
@@ -331,6 +356,9 @@ func (s *Server) route(addr string) (code int, text, target string, ok bool) {
 	target, found := t.Lookup(a)
 	if !found {
 		return 550, "5.1.1 User unknown", "", false
+	}
+	if !s.allow(a) {
+		return 451, "4.7.0 Too many messages for this address, try again later", "", false
 	}
 	return 0, "", target, true
 }
