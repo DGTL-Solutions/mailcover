@@ -275,6 +275,12 @@ func (ss *session) run() {
 			ss.reply(354, "End data with <CR><LF>.<CR><LF>")
 			ss.conn.SetReadDeadline(time.Now().Add(10 * time.Minute))
 			buf := &capped{max: ss.s.MaxSize}
+			if a, ok := normalizeAlias(ss.rcpt); ok && ss.target != "" {
+				// Die einzige Änderung an der Mail: oben eine Kopfzeile mit dem Alias, damit der Empfänger
+				// immer sieht, worüber sie kam (auch bei BCC und Listen). Neue Kopfzeilen sind nicht
+				// DKIM-signiert, die Signatur des Absenders bleibt gültig.
+				buf.b = []byte("X-Mailcover-Alias: " + a + "@" + ss.s.Domain + "\n")
+			}
 			if _, err := io.Copy(buf, textproto.NewReader(ss.br).DotReader()); err != nil {
 				return
 			}

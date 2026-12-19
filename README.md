@@ -48,7 +48,9 @@ ginge nicht mehr.
 4. Noch während der Verbindung geht sie an den MX des Ziels, nur mit TLS und gültigem Zertifikat, bei
    MTA-STS nur an erlaubte MX. Der Absender bekommt `250` erst, wenn das Ziel `250` sagt. Sonst `550` oder
    `451`, dann versucht er es selbst erneut.
-5. Die Mail wird nicht verändert, die DKIM-Signatur des Absenders bleibt gültig. Bounces an den
+5. Die Mail wird nicht verändert, bis auf eine Kopfzeile ganz oben: `X-Mailcover-Alias: <alias>@domain`.
+   So sieht man immer, über welchen Alias sie kam, auch bei BCC und Mailinglisten, und kann danach filtern.
+   Die DKIM-Signatur des Absenders bleibt gültig, weil neue Kopfzeilen nicht signiert sind. Bounces an den
    Envelope-Absender `b-…@domain` und an `postmaster@` werden angenommen und verworfen.
 
 ## Installation (Fedora CoreOS auf Proxmox)

@@ -82,7 +82,8 @@ storage:
           KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,curve25519-sha256
     - path: /etc/sudoers.d/10-mailcoveradmin
       mode: 0440
-      contents: { inline: "mailcoveradmin ALL=(ALL) NOPASSWD: ALL\n" }
+      # !syslog: sudo würde sonst jeden Befehl samt Argumenten ins Journal schreiben, also Alias und Ziel.
+      contents: { inline: "mailcoveradmin ALL=(ALL) NOPASSWD: ALL\nDefaults:mailcoveradmin !syslog, !log_allowed, !log_denied\n" }
     # Rein nur 25 (alle) und 22 (nur @SSH_FROM@). Raus nur 25, DNS, 80/443 (MTA-STS, Updates), NTP.
     - path: /etc/sysconfig/nftables.conf
       mode: 0600

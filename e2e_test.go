@@ -248,8 +248,8 @@ func TestForwardUnchanged(t *testing.T) {
 	if !strings.HasPrefix(r.mx.from, "<b-") || !strings.Contains(r.mx.from, "@mailcover.test>") {
 		t.Fatalf("Envelope-Absender: %q", r.mx.from)
 	}
-	// Inhalt bitgleich (bis auf Zeilenenden, die SMTP ohnehin normalisiert)
-	want := strings.ReplaceAll(message, "\r\n", "\n")
+	// Inhalt bitgleich (bis auf Zeilenenden, die SMTP ohnehin normalisiert), nur die Alias-Zeile kommt oben dazu
+	want := "X-Mailcover-Alias: " + r.alias + "@mailcover.test\n" + strings.ReplaceAll(message, "\r\n", "\n")
 	if r.mx.body != want {
 		t.Fatalf("Mail verändert:\n%q\n%q", r.mx.body, want)
 	}
