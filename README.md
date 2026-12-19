@@ -154,7 +154,7 @@ Weboberfläche, Konten, Bitwarden-API, Antworten unter dem Alias, Spamfilter, St
 * Homelab ohne öffentliche IP: blindes Gateway über WireGuard.
 * Eigener DNS-Resolver mit DNSSEC (Unbound).
 * SPF/DMARC eingehend prüfen, gefälschte Absender ablehnen.
-* Vor einem öffentlichen Angebot: mehr Fächer (z. B. 65.536, 21 MB), Konten mit Obergrenze pro Nutzer.
+* Öffentliche Version mit Selbstbedienung über SSH und Bezahlung mit Monero: [docs/v2-plan.md](docs/v2-plan.md).
 
 ## Für Nicht-Informatiker
 
