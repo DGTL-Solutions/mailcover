@@ -52,7 +52,7 @@ ginge nicht mehr.
 5. Die Mail wird nicht verändert, bis auf eine Kopfzeile ganz oben: `X-Mailcover-Alias: <alias>@domain`.
    So sieht man immer, über welchen Alias sie kam, auch bei BCC und Mailinglisten, und kann danach filtern.
    Die DKIM-Signatur des Absenders bleibt gültig, weil neue Kopfzeilen nicht signiert sind. Bounces an den
-   Envelope-Absender `b-…@domain` und an `postmaster@` werden angenommen und verworfen.
+   Envelope-Absender `b-…@domain`, an `postmaster@` und `abuse@` werden angenommen und verworfen.
 
 ## Installation (Fedora CoreOS auf Proxmox)
 
@@ -106,22 +106,23 @@ in `/etc/mailcover/owner-mcuser` (nur root), weil ein iPhone keinen Key ableiten
 
 ```bash
 mc owner add    # zeigt Platz und neuen Key einmal an; Key in /etc/mailcover/owner-mcuser in der VM legen
-# öffentlichen SSH-Schlüssel der Person in /var/home/mcuser/.ssh/authorized_keys eintragen
+# öffentlichen SSH-Schlüssel der Person mit "restrict " davor in /var/home/mcuser/.ssh/authorized_keys eintragen
 ssh mcuser@mx.mailcover.de "new sie@example.org"     # → neuer Alias
 ssh mcuser@mx.mailcover.de "off <alias>"
 ```
 
+Preis dafür: Wer die Platte stiehlt, kann mit diesem Key ablesen, wie viele Aliasse belegt sind. Ziele und
+Aliasse bleiben geheim. Einer Person den Zugang entziehen: ihre Zeile aus `authorized_keys` löschen.
+Den ganzen SSH-Zugang abschalten: zusätzlich `mc owner off <platz>`. Bestehende Aliasse leiten weiter. Bis zu 8 Owner-Plätze, leere sehen aus wie Zufall.
+
 Fertiger iPhone-Kurzbefehl: `deploy/ios/neue-tarn-adresse.shortcut.plist`. Am Mac mit iCloud signieren und per
 AirDrop schicken; beim Import fragt er nach der echten Adresse.
+Danach im Schritt „Skript über SSH ausführen“ den öffentlichen Schlüssel teilen und wie oben eintragen.
 
 ```sh
 cp deploy/ios/neue-tarn-adresse.shortcut.plist k.shortcut   # sign liest nur Dateien mit Endung .shortcut
 shortcuts sign --mode anyone --input k.shortcut --output "Neue Tarn-Adresse.shortcut"
 ```
-
-Preis dafür: Wer die Platte stiehlt, kann mit diesem Key ablesen, wie viele Aliasse belegt sind. Ziele und
-Aliasse bleiben geheim. Zugang entziehen: Schlüssel austragen und `mc owner off <platz>`; die Aliasse der
-Person leiten weiter. Bis zu 8 Owner-Plätze, leere sehen aus wie Zufall.
 
 **Neue VM, alte weg:** Es gibt keine Backups. Neue VM aufsetzen, `init`, dann jeden Alias aus Bitwarden
 wieder eintragen: `mc new --to du@gmail.com <alias>`. Ohne `deploy/mc` würfelt `init` einen Owner-Key und
@@ -144,6 +145,12 @@ Weboberfläche, Konten, Bitwarden-API, Antworten unter dem Alias, Spamfilter, St
 * DANE ausgehend: Ziele, die nur per DANE erreichbar sind, bekommen derzeit `451`.
 * Homelab ohne öffentliche IP: blindes Gateway über WireGuard.
 * Eigener DNS-Resolver mit DNSSEC (Unbound).
+* SPF/DMARC eingehend prüfen, gefälschte Absender ablehnen.
+* Vor einem öffentlichen Angebot: mehr Fächer (z. B. 65.536, 21 MB), Konten mit Obergrenze pro Nutzer.
+
+## Für Nicht-Informatiker
+
+[docs/mailcover-einfach-erklaert.excalidraw](docs/mailcover-einfach-erklaert.excalidraw), in [excalidraw.com](https://excalidraw.com) öffnen.
 
 ## Entwicklung
 
