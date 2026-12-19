@@ -30,9 +30,9 @@
   .hero .ok { color: #3fb950; }
   .hero .real span { display: inline-block; }
   .hero.gone .flow i, .hero.gone .real span { opacity: 0; filter: blur(4px); transform: translate(var(--x), var(--y)); transition: opacity .7s var(--d), filter .7s var(--d), transform .9s var(--d) ease-out; }
-  .hero .note { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing: .12em; opacity: 0; }
+  .hero .note { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); font-weight: 400; font-size: 1.2em; opacity: 0; }
   .hero.gone .note { animation: flash 1.6s .8s; }
-  @keyframes flash { 25%, 60% { opacity: .7; } }
+  @keyframes flash { 0% { transform: translateY(6px); } 25%, 60% { opacity: .9; } 100% { transform: translateY(-10px); } }
   .hero.reset, .hero.reset * { transition: none !important; }
   @media (prefers-reduced-motion: reduce) { .hero * { transition: none !important; } }
   .term { display: flex; align-items: center; gap: 12px; margin-top: 6px; padding: 10px 10px 10px 14px; border-radius: 8px; background: #16161a; border: 1px solid #2a2a30; }
@@ -52,7 +52,7 @@
   <div class="hero go" role="img" aria-label="A random alias forwards to your real address">
     <div class="alias"><span id="alias">k3p7x2qvmd4l7wjt5n2bh6rcza</span><span class="dim">@mailcover.de</span></div>
     <div class="flow"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-    <div class="real"><span class="t">you@example.com</span> <span class="ok">✓</span><b class="note">no traces</b></div>
+    <div class="real"><span class="t">you@example.com</span> <span class="ok">✓</span><b class="note" aria-hidden="true">👻</b></div>
   </div>
 
   <h2>We don't know</h2>
