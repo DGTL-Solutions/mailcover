@@ -1,8 +1,8 @@
 # mailcover v2: Selbstbedienung über SSH, bezahlt mit Monero
 
-Stand: 20.12.2026, Fassung 4. Fassung 1 wurde von zwei unabhängigen Prüfern angegriffen (Sicherheit und
+Stand: 20.12.2026, Fassung 5. Fassung 1 wurde von zwei unabhängigen Prüfern angegriffen (Sicherheit und
 Datenschutz, technische Machbarkeit), Fassung 2 vom Sicherheitsprüfer ein zweites Mal. Alle Befunde sind
-eingearbeitet, Abschnitt 15 listet sie auf.
+eingearbeitet, Abschnitt 16 listet sie auf.
 Oberste Priorität ist Zero Knowledge.
 
 ## 1. Ziel
@@ -307,11 +307,60 @@ weiterleiten darf, wirkt das wie eine Konto-Grenze.
   `GOMEMLIMIT=400MiB`, je Wallet 768 MB.
 - **Firewall rein:** 25 und 22 offen, 2222 nur vom Proxmox-Host.
 - **Firewall raus:** wie heute, dazu die zwei Node-Adressen nur für `monero`, DNS nur für Unbound.
+  Der Benutzer `tor` darf TCP nach außen zu beliebigen Ports (Tor-Relays), sonst nichts.
 - **Kein Backup**, wie bisher. Folge: Geht die Platte verloren, sind Aliasse und Guthaben weg. Das steht in den
   Bedingungen. Wer will, kann später verschlüsselte Kopien ergänzen.
 - Updates: Zincati wie heute, mailcover per `scp`, Container-Images versioniert.
 
-## 13. Bauabschnitte
+## 13. Vertrauen
+
+Niemand kann von außen sehen, was auf einem Server läuft. Ganz beweisen lässt sich das nur mit Remote
+Attestation in einer vertraulichen VM, die der Hetzner-Server nicht kann. Der Plan macht deshalb alles andere
+überprüfbar und begrenzt, was wir selbst wissen können.
+
+### 13.1 Offener, reproduzierbarer Code
+
+- **Repo öffentlich** unter AGPL, spätestens zum Start. Vorher die ganze Git-Historie auf Geheimnisse prüfen
+  (gitleaks und von Hand).
+- **Reproduzierbarer Build:** feste Go-Version (`toolchain` in go.mod), Module über go.sum festgelegt,
+  `CGO_ENABLED=0 -trimpath -buildvcs=false -ldflags="-s -w -buildid="`. Ein Skript `deploy/release.sh`
+  baut und gibt den SHA-256 aus. Jeder kann es nachbauen und muss denselben Hash bekommen.
+- **Zwei unabhängige Builds pro Version:** GitHub Actions und lokal auf dem Mac. Nur wenn beide Hashes
+  gleich sind, gibt es ein Release. Ein manipulierter Build-Rechner fällt so auf.
+- **Öffentliches Log:** GitHub Actions signiert das Release ohne eigenen Schlüssel über Sigstore (Zertifikat
+  mit Workflow und Commit) und trägt es in das öffentliche Log Rekor ein. Dort steht für immer, welcher Hash
+  aus welchem Commit gebaut wurde.
+- **Ausrollen nur mit Logeintrag:** Das Installationsskript auf der VM prüft vor dem Einspielen mit
+  `cosign verify-blob` Signatur, Workflow, Commit und Rekor-Eintrag. Ohne gültigen Eintrag wird nichts
+  installiert, auch nicht vom Admin.
+- **`ssh ssh.mailcover.de version`** zeigt Commit und SHA-256 des laufenden Programms. Das ist eine Angabe
+  des Servers selbst, kein Beweis. Zusammen mit dem Log fällt aber jede Abweichung auf, die wir zugeben
+  müssten.
+- Die Actions-Workflows sind festgelegt (Actions über Commit-Hash eingebunden, minimale Rechte,
+  `id-token: write` nur für das Signieren).
+
+### 13.2 Weniger wissen
+
+- **Tor:** ein Onion-Dienst (v3) für SSH. Tor läuft als rootless Container und leitet auf einen eigenen
+  Port von mailcover (127.0.0.1). Über Tor sehen wir keine IP-Adresse. Weil dort alle Verbindungen von
+  127.0.0.1 kommen, gelten für diesen Port eigene Grenzen pro Schlüssel und gesamt, dazu Tors
+  Proof-of-Work-Schutz gegen Überlastung (`HiddenServicePoWDefensesEnabled`). Der Onion-Schlüssel liegt nur
+  auf der VM.
+- **Selbst betreiben:** Die Website verweist deutlich darauf. Die Anleitung im Repo bleibt aktuell.
+
+### 13.3 Was wir offen sagen
+
+Auf der Website steht ausdrücklich: Um eine Mail weiterzuleiten, muss der Server ihr Ziel lesen. Das gilt für
+jeden Weiterleitungsdienst. Die Mail liegt nur im Arbeitsspeicher, während sie weitergeleitet wird,
+meistens wenige Sekunden, und wird nie auf die Platte geschrieben.
+
+### 13.4 Später
+
+- Externer Audit mit veröffentlichtem Bericht
+- Transparenzbericht und Warrant Canary
+- Remote Attestation, sobald sie bezahlbar ist
+
+## 14. Bauabschnitte
 
 1. **Vorab-Tests (je ein Tag):**
    - Mini-SSH-Server in Go gegen iPhone-Kurzbefehle: Schlüsseltausch, Host-Schlüssel, Verhalten bei Exit 1
@@ -324,18 +373,20 @@ weiterleiten darf, wirkt das wie eine Konto-Grenze.
 5. **DKIM-Prüfung**, `verify`, `forget`, `stop-…@`, Unbound.
 6. **Rechtliches klären**, bevor Geld angenommen wird: Gewerbe, Steuern, TKG, Impressum, Bedingungen.
 7. **Monero:** zwei Wallets an zwei Nodes, `buy` und `redeem`, alles erst im Stagenet.
-8. **Website und Kurzbefehle.**
-9. **Unabhängige Prüfung** des fertigen Codes, Fuzzing, dann Start.
+8. **Vertrauen:** reproduzierbarer Build, zwei Builds, Sigstore und Rekor, geprüftes Ausrollen,
+   `version`, Tor-Onion-Dienst.
+9. **Website und Kurzbefehle.**
+10. **Historie prüfen, Repo öffentlich,** unabhängige Prüfung des fertigen Codes, Fuzzing, dann Start.
 
 Jeder Abschnitt: Tests, `go vet`, staticcheck, govulncheck, Race-Detector.
 
-## 14. Offen
+## 15. Offen
 
 - Welche zwei Nodes (bekannte Betreiber, TLS, in verschiedenen Ländern)
 - Ob iPhone-Kurzbefehle mit Exit-Status 1 die Ausgabe noch zeigen
 - Ob Cake Wallet auf dem iPhone `monero:`-Links öffnet
 
-## 15. Was die Prüfung geändert hat
+## 16. Was die Prüfung geändert hat
 
 | Befund | Änderung |
 |---|---|
