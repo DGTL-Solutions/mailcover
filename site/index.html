@@ -20,9 +20,9 @@
   footer { margin-top: 64px; font-size: 14px; color: var(--dim); }
   a { color: inherit; }
   .steps li { margin-bottom: 14px; }
-  .hero { margin: 40px 0 8px; font: clamp(12px, 3.4vw, 15px)/1.5 ui-monospace, Menlo, monospace; color: CanvasText; }
+  .hero { margin: 40px 0 8px; text-align: center; font: clamp(12px, 3.4vw, 15px)/1.5 ui-monospace, Menlo, monospace; color: CanvasText; }
   .hero .dim { color: var(--dim); }
-  .hero .flow { position: relative; width: 1px; height: 32px; margin: 8px 0 8px 1ch; background: color-mix(in srgb, CanvasText 18%, Canvas); }
+  .hero .flow { position: relative; width: 1px; height: 32px; margin: 8px auto; background: color-mix(in srgb, CanvasText 18%, Canvas); }
   .hero .flow::after { content: ""; position: absolute; left: -2px; top: 0; width: 5px; height: 5px; border-radius: 50%; background: CanvasText; opacity: 0; }
   .hero.go .flow::after { animation: drop .6s ease-in forwards; }
   .hero .real { opacity: 0; transition: opacity .4s .55s; }
