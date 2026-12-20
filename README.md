@@ -14,8 +14,8 @@ Your SSH key is your account. Pay with Monero. No email, no password, no logs.
 
 ## Get started
 
-Make a key just for mailcover and use only that one here. Otherwise your SSH client shows us all your keys,
-and the one you use for GitHub says who you are.
+Make a key just for mailcover and use only that one here. Otherwise your SSH client logs in with your usual
+key, and if that key is also on GitHub or your servers, it says who you are.
 
 ```bash
 ssh-keygen -t ed25519 -f ~/.ssh/mailcover

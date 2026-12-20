@@ -236,7 +236,9 @@ func (d *SSHD) wizard(ch ssh.Channel, extend func(time.Duration), pub []byte, li
 		}
 		switch {
 		case a == nil:
-			err = d.wizBuy(t, pub, "No account for this key yet. Pick a package:")
+			if err = d.wizKeyCheck(t); err == nil {
+				err = d.wizBuy(t, pub, "No account for this key yet. Pick a package:")
+			}
 		case a.PullUntil == 0 && addrCount(a) == 0 && !skipVerify:
 			if err = d.wizVerify(t, pub, s.Acct); err == nil {
 				err = d.wizNew(t, pub, limitKey)
@@ -250,6 +252,30 @@ func (d *SSHD) wizard(ch ssh.Channel, extend func(time.Duration), pub []byte, li
 			return
 		}
 	}
+}
+
+// keySetup is what a new user runs to get a key that is used for mailcover only.
+const keySetup = `  ssh-keygen -t ed25519 -f ~/.ssh/mailcover
+  printf 'Host %s\n  IdentityFile ~/.ssh/mailcover\n  IdentitiesOnly yes\n' >> ~/.ssh/config
+`
+
+// wizKeyCheck asks before the first purchase whether this key is used for mailcover only. The
+// account is the key: one that is also on GitHub or on servers can tie the account to a person.
+// The server cannot tell, so it asks. Nothing is stored.
+func (d *SSHD) wizKeyCheck(t *tty) error {
+	t.say("Your SSH key is your account. Use a key you use nowhere else: a key that is also\n" +
+		"on GitHub or on your servers can tie this account to you. To make one:\n\n" +
+		fmt.Sprintf(keySetup, d.Host) + "\nThen connect again.\n\n")
+	c, err := t.ask("Is this key only for mailcover? [y/N] ")
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(strings.ToLower(c), "y") {
+		t.say(fmt.Sprintf("\nMake one with the two commands above, then run: ssh %s\n", d.Host))
+		return errAbort
+	}
+	t.say("\n")
+	return nil
 }
 
 func addrCount(a *store.Account) int {

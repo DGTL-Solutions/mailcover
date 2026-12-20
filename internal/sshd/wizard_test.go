@@ -71,6 +71,9 @@ func TestWizard(t *testing.T) {
 	}
 	key := func(s string) { io.WriteString(in, s) }
 
+	// New account: asked about the key first
+	scr.expect(t, "Is this key only for mailcover?")
+	key("y\r")
 	// Buy: choice, QR, wait, redeemed automatically
 	scr.expect(t, "Pick a package")
 	key("7\r") // invalid, asks again
@@ -327,5 +330,36 @@ func TestWizardRevokedKeyNoNewVerify(t *testing.T) {
 	out = scr.expect(t, "Bye.")
 	if m := reVerify.FindAllStringSubmatch(out, -1); len(m) != 1 {
 		t.Fatalf("new token after revoke:\n%s", out)
+	}
+}
+
+// Without a dedicated key the wizard shows how to make one and stops before selling anything.
+func TestWizardKeyCheck(t *testing.T) {
+	f := newFlow(t)
+	dev := testutil.NewDevice()
+	c, err := ssh.Dial("tcp", f.sshAddr, &ssh.ClientConfig{
+		User: "x", Auth: []ssh.AuthMethod{ssh.PublicKeys(dev.Signer)},
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	s, _ := c.NewSession()
+	scr := &screen{}
+	s.Stdout = scr
+	in, _ := s.StdinPipe()
+	if err := s.RequestPty("xterm", 40, 120, ssh.TerminalModes{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Shell(); err != nil {
+		t.Fatal(err)
+	}
+	scr.expect(t, "Is this key only for mailcover?")
+	io.WriteString(in, "\r")
+	out := scr.expect(t, "Bye.")
+	if !strings.Contains(out, "ssh-keygen -t ed25519 -f ~/.ssh/mailcover") || !strings.Contains(out, "IdentitiesOnly yes") ||
+		strings.Contains(out, "Pick a package") {
+		t.Fatalf("screen:\n%s", out)
 	}
 }
