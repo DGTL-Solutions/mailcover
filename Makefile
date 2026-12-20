@@ -2,7 +2,7 @@
 .PHONY: build test race lint vuln check release verify
 
 build:
-	CGO_ENABLED=0 go build -trimpath -o mailcover .
+	CGO_ENABLED=0 go build -trimpath -o mailcover ./cmd/mailcover
 
 test:
 	go test -count=1 ./...

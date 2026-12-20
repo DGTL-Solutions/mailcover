@@ -1,4 +1,4 @@
-module mailcover
+module github.com/DGTL-Solutions/mailcover
 
 go 1.27
 

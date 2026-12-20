@@ -34,6 +34,6 @@ mkdir -p "$out"
 for t in ${TARGETS:-linux/amd64 linux/arm64 darwin/arm64 darwin/amd64}; do
   GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -buildvcs=false \
     -ldflags="-s -w -buildid= -X main.commit=$commit -X main.release=$tag" \
-    -o "$out/mailcover-${t%/*}-${t#*/}" .
+    -o "$out/mailcover-${t%/*}-${t#*/}" ./cmd/mailcover
 done
 (cd "$out" && sha mailcover-* > SHA256SUMS && cat SHA256SUMS)

@@ -3,8 +3,9 @@ FROM golang:1.27-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
-COPY *.go ./
-RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o /out/mailcover . \
+COPY cmd ./cmd
+COPY internal ./internal
+RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o /out/mailcover ./cmd/mailcover \
  && mkdir -p /out/data && chown 65532:65532 /out/data && chmod 700 /out/data
 
 # Only the binary and the CA certificates. No shell, no package manager, no libc.
