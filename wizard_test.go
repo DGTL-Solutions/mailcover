@@ -137,3 +137,92 @@ func TestShellWithoutPTY(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+// pipeChan ist ein ssh.Channel aus einer Pipe: der Test schreibt in w, der Assistent liest.
+type pipeChan struct {
+	r *io.PipeReader
+	io.Writer
+}
+
+func (p pipeChan) Read(b []byte) (int, error)                     { return p.r.Read(b) }
+func (p pipeChan) Close() error                                   { return p.r.Close() }
+func (p pipeChan) CloseWrite() error                              { return nil }
+func (p pipeChan) SendRequest(string, bool, []byte) (bool, error) { return false, nil }
+func (p pipeChan) Stderr() io.ReadWriter                          { return nil }
+
+// Auch beim Warten auf die Zahlung endet der Assistent nach wizardTime, und die Verbindung wird
+// darüber hinaus nicht verlängert. Vorher hielt ein Warten die Verbindung unbegrenzt offen.
+func TestWizardDeadline(t *testing.T) {
+	r, _ := io.Pipe()
+	var mu sync.Mutex
+	var longest time.Duration
+	ext := func(d time.Duration) {
+		mu.Lock()
+		longest = max(longest, d)
+		mu.Unlock()
+	}
+	tt := newTTY(pipeChan{r, io.Discard}, ext, time.Now().Add(300*time.Millisecond))
+	defer tt.close()
+	start := time.Now()
+	err := tt.wait(10*time.Millisecond, func() (string, bool) { return "waiting", false })
+	if err != errAbort || time.Since(start) > 2*time.Second {
+		t.Fatalf("wait: %v nach %v", err, time.Since(start))
+	}
+	if _, err := tt.ask("> "); err != errAbort {
+		t.Fatalf("ask nach Ablauf: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if longest > 300*time.Millisecond {
+		t.Fatalf("Verbindung bis %v verlängert, über das Ende hinaus", longest)
+	}
+}
+
+// Schickt der Client nach dem Ende weiter, hängt die Lese-Goroutine nicht fest.
+func TestWizardReaderStops(t *testing.T) {
+	r, w := io.Pipe()
+	tt := newTTY(pipeChan{r, io.Discard}, func(time.Duration) {}, time.Now().Add(time.Hour))
+	tt.close()
+	go w.Write(make([]byte, 4096)) // mehr als der Puffer von t.in
+	defer w.Close()
+	// Die Goroutine gibt auf und schließt t.in: höchstens der Puffer kommt noch an, nicht alles
+	n := 0
+	for deadline := time.After(2 * time.Second); ; n++ {
+		select {
+		case _, ok := <-tt.in:
+			if !ok {
+				if n >= 4096 {
+					t.Fatalf("nach dem Ende noch alles gelesen: %d", n)
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatal("Lese-Goroutine blockiert")
+		}
+	}
+}
+
+func TestWizardSlots(t *testing.T) {
+	var free []func()
+	for range wizardPerKey {
+		f := wizardSlot("ip:a")
+		if f == nil {
+			t.Fatal("kein Platz")
+		}
+		free = append(free, f)
+	}
+	if wizardSlot("ip:a") != nil {
+		t.Fatal("mehr als wizardPerKey je IP")
+	}
+	f := wizardSlot("ip:b")
+	if f == nil {
+		t.Fatal("andere IP abgewiesen")
+	}
+	f()
+	for _, f := range free {
+		f()
+	}
+	if wizards.Load() != 0 || len(wizardsBy) != 0 {
+		t.Fatalf("Plätze nicht frei: %d %v", wizards.Load(), wizardsBy)
+	}
+}

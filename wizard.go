@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -17,10 +18,10 @@ import (
 )
 
 const (
-	wizardMax  = 30               // gleichzeitige Assistenten
-	wizardTime = time.Hour        // länger läuft keiner
-	wizardIdle = 15 * time.Minute // ohne Eingabe oder Fortschritt
-
+	wizardMax    = 30               // gleichzeitige Assistenten, deutlich unter MaxConns
+	wizardPerKey = 2                // gleichzeitige Assistenten je IP (über Tor: je Schlüssel)
+	wizardTime   = time.Hour        // länger läuft keiner, auch nicht beim Warten auf die Zahlung
+	wizardIdle   = 15 * time.Minute // ohne Eingabe oder Fortschritt
 )
 
 var errAbort = errors.New("abgebrochen")
@@ -30,21 +31,33 @@ var wizardPayPoll = 15 * time.Second
 
 // tty ist ein Kanal mit Pseudo-Terminal beim Client. Der Client schickt dann jede Taste einzeln
 // und zeigt nichts selbst an: Echo, Löschen und Zeilenenden macht der Server.
+// Nach end bricht jede Eingabe und jedes Warten ab, und die Verbindung wird nicht mehr verlängert.
 type tty struct {
-	ch     ssh.Channel
-	in     chan byte
-	extend func(time.Duration)
+	ch   ssh.Channel
+	in   chan byte
+	done chan struct{} // zu, wenn der Assistent fertig ist: der Lese-Goroutine nicht mehr blockieren
+	end  time.Time
+	ext  func(time.Duration)
 }
 
-func newTTY(ch ssh.Channel, extend func(time.Duration)) *tty {
-	t := &tty{ch: ch, in: make(chan byte, 256), extend: extend}
+func newTTY(ch ssh.Channel, extend func(time.Duration), end time.Time) *tty {
+	t := &tty{ch: ch, in: make(chan byte, 256), done: make(chan struct{}), end: end, ext: extend}
 	go func() {
 		defer close(t.in)
 		buf := make([]byte, 256)
 		for {
 			n, err := ch.Read(buf)
 			for _, b := range buf[:n] {
-				t.in <- b
+				select {
+				case <-t.done:
+					return
+				default:
+				}
+				select {
+				case t.in <- b:
+				case <-t.done:
+					return
+				}
 			}
 			if err != nil {
 				return
@@ -53,6 +66,14 @@ func newTTY(ch ssh.Channel, extend func(time.Duration)) *tty {
 	}()
 	return t
 }
+
+// close beendet die Lese-Goroutine, auch wenn der Client weiter schickt.
+func (t *tty) close() { close(t.done) }
+
+// extend verlängert die Verbindung, höchstens bis end.
+func (t *tty) extend(d time.Duration) { t.ext(min(d, time.Until(t.end))) }
+
+func (t *tty) expired() bool { return !time.Now().Before(t.end) }
 
 // say schreibt Text, Zeilenenden als CRLF.
 func (t *tty) say(s string) {
@@ -66,6 +87,10 @@ func (t *tty) ask(prompt string) (string, error) {
 	idle := time.NewTimer(wizardIdle)
 	defer idle.Stop()
 	for {
+		if t.expired() {
+			t.say("\n")
+			return "", errAbort
+		}
 		select {
 		case <-idle.C:
 			return "", errAbort
@@ -120,6 +145,10 @@ func (t *tty) wait(every time.Duration, poll func() (label string, done bool)) e
 	next := time.Now().Add(every)
 	start := time.Now()
 	for i := 0; !done; i++ {
+		if t.expired() {
+			t.say("\r\x1b[K")
+			return errAbort
+		}
 		el := time.Since(start).Round(time.Second)
 		t.say(fmt.Sprintf("\r\x1b[K%s %s  %s", frames[i%len(frames)], label, el))
 		select {
@@ -150,20 +179,48 @@ const (
 func okLine(s string) string  { return ansiGreen + "✓" + ansiReset + " " + s + "\n" }
 func badLine(s string) string { return ansiRed + "✗" + ansiReset + " " + s + "\n" }
 
-var wizards atomic.Int32
+var (
+	wizards   atomic.Int32
+	wizMu     sync.Mutex
+	wizardsBy = map[string]int{}
+)
 
-// wizard führt durch Kauf, Bestätigung und den ersten Alias und zeigt danach ein Menü.
-func (d *SSHD) wizard(t *tty, pub []byte, limitKey string) {
+// wizardSlot belegt einen Platz, global und je limitKey. Die Rückgabe gibt ihn frei, nil: kein Platz.
+func wizardSlot(limitKey string) func() {
 	if wizards.Add(1) > wizardMax {
 		wizards.Add(-1)
+		return nil
+	}
+	wizMu.Lock()
+	defer wizMu.Unlock()
+	if wizardsBy[limitKey] >= wizardPerKey {
+		wizards.Add(-1)
+		return nil
+	}
+	wizardsBy[limitKey]++
+	return func() {
+		wizMu.Lock()
+		if wizardsBy[limitKey]--; wizardsBy[limitKey] <= 0 {
+			delete(wizardsBy, limitKey)
+		}
+		wizMu.Unlock()
+		wizards.Add(-1)
+	}
+}
+
+// wizard führt durch Kauf, Bestätigung und den ersten Alias und zeigt danach ein Menü.
+func (d *SSHD) wizard(ch ssh.Channel, extend func(time.Duration), pub []byte, limitKey string) {
+	t := newTTY(ch, extend, time.Now().Add(wizardTime))
+	defer t.close()
+	free := wizardSlot(limitKey)
+	if free == nil {
 		t.say("Busy right now. The commands still work:\n\n" + d.help())
 		return
 	}
-	defer wizards.Add(-1)
-	end := time.Now().Add(wizardTime)
+	defer free()
 	t.say("\n" + ansiBold + "mailcover" + ansiReset + "  email aliases we know nothing about\n\n")
 	skipVerify := false
-	for time.Now().Before(end) {
+	for !t.expired() {
 		s, err := d.DB.Whoami(pub)
 		if err != nil {
 			t.say(badLine(err.Error()))
