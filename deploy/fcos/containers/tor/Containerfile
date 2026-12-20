@@ -1,0 +1,5 @@
+# Onion-Dienst für den SSH-Zugang. Pakete aus Fedora, gebaut auf der VM selbst.
+FROM registry.fedoraproject.org/fedora-minimal:42
+RUN microdnf -y install tor && microdnf clean all
+COPY torrc /etc/tor/torrc
+ENTRYPOINT ["/usr/bin/tor", "-f", "/etc/tor/torrc"]

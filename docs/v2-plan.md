@@ -29,6 +29,7 @@ Mail-Adresse, Statistiken, Logs, Spamfilter mit Inhaltsprüfung.
 | Bestätigung | Der Nutzer schickt eine Mail an mailcover, geprüft per DKIM. mailcover verschickt nie eigene Mails |
 | Ziele | Ein Alias leitet nur an eine bestätigte Adresse seines Kontos, höchstens 3 pro Konto |
 | Monero | Zwei Wallets nur zum Ansehen an zwei unabhängigen fremden Nodes, rootless Podman-Container in der VM. Eine Zahlung zählt nur, wenn beide sie sehen. Kein eigener Node |
+| Pull | Wahlweise: Mails an Pull-Aliasse gehen nicht weiter, sondern werden beim Empfang an den Ed25519-Schlüssel verschlüsselt (age) und 72 h zum Abholen gehalten. 30 € im Jahr, 20 Aliasse inklusive, ohne Zieladresse. Abschnitt 17 |
 | Abhängigkeiten | Go-Standardbibliothek und `golang.org/x/crypto`. Sonst nichts im Go-Code |
 
 ## 3. Bedrohungsmodell
@@ -68,6 +69,24 @@ an Ort und Stelle, statt neue Kopien der Datei anzulegen.
   Aliasse oft aus einer Beschwerde. Geschützt ist die Gesamtheit, nicht der einzelne bekannte Alias.
 - Wer Datei und öffentlichen Schlüssel hat, kann mit einem Versuch prüfen, ob eine vermutete Adresse zum
   Konto gehört. Argon2id schützt nur gegen das Auslesen aller Adressen.
+- Wer zwei Backups (oder Snapshots) vergleicht, sieht, welche Plätze sich zusammen geändert haben, etwa
+  zwei Aliasse, die in derselben Minute entstanden. Das Schreiben an Ort und Stelle begrenzt das auf die
+  geänderten Plätze, verhindert es nicht.
+- Wer das Ziel-Postfach mitliest (geteiltes Postfach, Familie, Firma), kann über `stop-…@` Aliasse dorthin
+  löschen. Gewollt: Das Ziel entscheidet, ob es Post will.
+- Der lokale Teil wird klein geschrieben verglichen (`Abc@` = `abc@`), wie bei fast allen Anbietern.
+- Alle Pull-Aliasse eines Kontos zeigen auf dasselbe Postfach. Wer Datei und zwei Pull-Aliasse hat, sieht,
+  dass sie zusammengehören, wie bei zwei Weiterleitungen an dieselbe Adresse.
+- Grenzen je Alias und Ziel werden bei `RCPT` geprüft und nach `DATA` gezählt. Gleichzeitige Verbindungen
+  können sie um wenige Mails überschreiten.
+- Verbrauchte Gutscheine werden nach 5 Monaten vergessen, bezahlbar sind sie 90 Tage nach Blockhöhe. Nur
+  wenn Blöcke über Monate deutlich langsamer kämen, könnte ein Gutschein zweimal zählen.
+- `mc migrate` vor dem Start laufen lassen, nicht während Nutzer schon Aliasse löschen: Ein fortgesetzter Lauf
+  holt einen in der Zwischenzeit gelöschten v1-Alias zurück.
+- Eine zwischengespeicherte MTA-STS-Policy gilt bis `max_age`, auch wenn der Empfänger vorher eine neue
+  veröffentlicht. Folge wäre eine verzögerte Zustellung, nie eine ungeschützte.
+- DKIM-Prüfung nimmt RSA-Schlüssel ab 1024 Bit an, weil manche große Absender noch solche nutzen. Ein
+  1024-Bit-Schlüssel ist für Staaten knackbar; der Schaden wäre eine fremd bestätigte Zieladresse.
 
 ## 4. Ablauf für Nutzer
 
@@ -212,9 +231,17 @@ id(32) ‖ nonce(24) ‖ XChaCha20-Poly1305(k, Klartext, AD = id). Freie Plätze
 
 - **Kein eigener Node.** Er bräuchte etwa 100 GB und viel RAM, für Beträge von 5 bis 15 €.
 - **Zwei Wallets** (`monero-wallet-rpc`, nur zum Ansehen) in zwei Containern, jede an einem anderen
-  bekannten fremden Node, verbunden per TLS mit festgelegtem Zertifikats-Fingerprint
-  (`--daemon-ssl-allowed-fingerprints`). Eine Zahlung zählt nur, wenn beide Wallets sie mit gleicher
+  bekannten fremden Node. TLS macht nicht die Wallet, sondern `mailcover nodeproxy` auf 127.0.0.1: Er
+  verbindet nur zur festen IP des Nodes und prüft Zertifikat und Hostnamen gegen die System-CAs. Grund
+  (im Stagenet und Mainnet getestet): Ein fester Fingerprint bricht bei jeder Erneuerung der
+  Let's-Encrypt-Zertifikate, und mit CA-Datei prüft die Wallet den Hostnamen nicht, dann reicht jedes
+  gültige Zertifikat. Die Wallet-Container selbst dürfen gar nicht ins Netz. Eine Zahlung zählt nur, wenn beide Wallets sie mit gleicher
   Transaktion, gleichem Betrag und gleicher Höhe melden. Ein einzelner böser Node kann so nichts vortäuschen.
+- **Nodes**, festgelegt 2026-12-20 (beide Mainnet, gültiges TLS, verschiedene Betreiber und Länder):
+  `NODE1=node.monerodevs.org:18089:192.99.8.110` (monerodevs, OVH Kanada) und
+  `NODE2=xmr.cryptostorm.is:18081:190.211.255.227` (cryptostorm, Panama). Ändert ein Betreiber die IP, stockt
+  die Zahlungsprüfung, bis die Firewall angepasst ist (sicherer Fehler, keine falsche Zahlung).
+  Cake Wallet verworfen: DNS-TTL 10 s, die IP wechselt wohl.
 - Fremde Nodes sehen nur, dass Blöcke abgerufen werden. Welche Zahlung zu wem gehört, sehen sie nicht.
 - Wallet-Cache auf der Platte, damit nach einem Neustart nicht die ganze Kette neu gelesen wird.
   `--log-file /dev/null`. Vor jeder Antwort „nicht bezahlt“ prüfen, ob beide Wallets synchron sind.
@@ -274,7 +301,9 @@ nur ihn über 127.0.0.1:53. Kein zentraler Resolver sieht so, welche Domains mai
 - **Opfer-Notbremse:**
   - `abuse@` und `postmaster@` gehen an die Adresse des Admins.
   - `stop-<alias>@mailcover.de`: Eine Mail vom Ziel dieses Alias, mit denselben Regeln wie in Abschnitt 8
-    (`To` enthält die stop-Adresse, Betreff `mailcover stop`), löscht den Alias. `X-Mailcover-Alias` zeigt jedem Empfänger den Alias.
+    (`To` enthält die stop-Adresse, Betreff `mailcover stop <alias>`), löscht den Alias. Der Alias im Betreff
+    bindet die Signatur an diesen Alias, auch wenn der Anbieter `To` nicht signiert. Weitergeleitete Mails
+    tragen dafür `X-Mailcover-Stop` mit fertigem mailto-Link. `X-Mailcover-Alias` zeigt jedem Empfänger den Alias.
   - Admin kann jeden Alias löschen, den er kennt.
 - **Grenzen, nur im RAM:**
 
@@ -395,7 +424,7 @@ Gelöschte Aliasse stehen bis zu 7 Tage in verschlüsselten Backups.
 7. **Monero:** zwei Wallets an zwei Nodes, `buy` und `redeem`, alles erst im Stagenet.
 8. **Vertrauen:** reproduzierbarer Build, zwei Builds, Sigstore und Rekor, geprüftes Ausrollen,
    `version`, Tor-Onion-Dienst.
-9. **Website und Kurzbefehle.**
+9. **Website und Kurzbefehle.** Pull (Abschnitt 17) ist gebaut, kommt mit derselben Freigabe.
 10. **Historie prüfen, Repo öffentlich,** Fuzzing.
 11. **Unabhängige Prüfung als Tor zum Start:** mindestens ein Prüfer, der den Plan nicht geschrieben hat,
     liest den ganzen v2-Code (SSH-Server, Speicher, DKIM, Zahlung) und versucht, ihn zu brechen. Start erst,
@@ -405,7 +434,6 @@ Jeder Abschnitt: Tests, `go vet`, staticcheck, govulncheck, Race-Detector.
 
 ## 15. Offen
 
-- Welche zwei Nodes (bekannte Betreiber, TLS, in verschiedenen Ländern)
 - Ob iPhone-Kurzbefehle mit Exit-Status 1 die Ausgabe noch zeigen
 - Ob Cake Wallet auf dem iPhone `monero:`-Links öffnet
 
@@ -446,3 +474,82 @@ Jeder Abschnitt: Tests, `go vet`, staticcheck, govulncheck, Race-Detector.
 | Wallet auf tmpfs hätte nach jedem Neustart stundenlang gelesen | Cache auf der verschlüsselten Platte |
 | Port 2222 von SELinux blockiert | CIL-Modul |
 | RSA ab 3072 hätte gängige Schlüssel ausgesperrt | RSA ab 2048, ECDSA P-256 erlaubt |
+| Ab 54 Gutscheinen im Monat wäre Einlösen am Journal gescheitert (3. Runde) | höchstens 16 Plätze je Vorgang freigeben, Migration in Schritten |
+| Zwei Gutscheine mit gleicher Zahl-ID hätten eine Zahlung doppelt gezählt (3. Runde) | auch die Zahl-ID wird als verbraucht vermerkt |
+| Paket ohne Preis ließ sich ohne Zahlung einlösen (3. Runde) | Preis 0 heißt: nicht im Verkauf |
+| Admin-Gutscheine hatten vier Schreibweisen (3. Runde) | nur die kanonische Base32-Form, höchstens 90 Tage |
+| Gesperrtes Gerät behielt den Pull-Schlüssel (3. Runde) | `revoke` nimmt ihn weg, Post wartet beim Absender bis `pullkey` |
+| `pull` lud ein Postfach ganz in den Speicher (3. Runde) | eine Mail nach der anderen, je Postfach ein Abruf, 4 gesamt |
+| DKIM-Falten quadratisch, Journal eines anderen Prozesses nicht eingespielt (3. Runde) | linear, Journal vor jedem Vorgang prüfen |
+| Groß- und Kleinschreibung umging Grenzen, stop-Mail für fremden Alias wiederverwendbar (3. Runde) | Adresse kanonisch, Alias im stop-Betreff |
+| MX und MTA-STS konnten auf interne Adressen zeigen (3. Runde) | nur öffentliche Adressen, Policy streng nach RFC 8461 |
+| `sync` löschte vor fsync, Schleife ohne Fortschritt (3. Runde) | erst fsync, dann ack; Schluss ohne Fortschritt |
+| Dienste liefen auch ohne Firewall (3. Runde) | `Requires=nftables.service` |
+| Pull konnte über 512 MiB kommen (4. Runde) | Speicher für Pull doppelt gezählt, Budget 160 MiB, 2 Abrufe gleichzeitig |
+| revoke und pullkey gleichzeitig: alter Schlüssel konnte bleiben (4. Runde) | Postfach immer aus frischem Konto, unter Sperre; Gerät im Vorgang geprüft |
+| 250 vor fsync des Ordners, sync-Client mit festem Zwischennamen (4. Runde) | Fehler beim Ordner-fsync heißt 4xx, eindeutige Namen, neue Ordner gesynct |
+| Sweep konnte ein Postfach dauerhaft sperren (4. Runde) | Zustände bleiben, nur neu gezählt, reservierte Mails zählen mit |
+| Fehler beim Neuladen ließ RAM mit verworfenen Änderungen (4. Runde) | Datei gilt dann als veraltet, nächster Vorgang lädt zuerst; halbe Journale werden gelöscht |
+| Adressfilter und MTA-STS zu lax (4. Runde) | alle IANA-Sonderbereiche, leeres `mx` und zu lange Policy abgelehnt |
+| Updater: Tag-Name nur im Ref, Abbruch zwischen Tausch und Prüfung (4. Runde) | Name aus dem signierten Objekt, Sperre, `pending` mit Rückweg auch für Container |
+
+## 17. Pull
+
+Für alle, denen schon die Weiterleitung zu viel ist: kein Ziel, keine Adresse beim Anbieter, kein
+Klartext auf der Platte. Der Server sieht die Mail nur im Speicher, während er sie verschlüsselt.
+
+**Ablauf**
+
+```
+ssh ssh.mailcover.de buy pull          Gutschein p-…, 0.09 XMR (30 €), ein Jahr, 20 Aliasse
+ssh ssh.mailcover.de redeem p-…        Konto entsteht, der Schlüssel dieser Sitzung wird Pull-Schlüssel
+ssh ssh.mailcover.de new --pull        Pull-Alias, kostet einen Punkt
+mailcover sync ~/Mail                  holen, lokal entschlüsseln, in den Maildir, auf dem Server löschen
+```
+
+Roh geht es auch ohne unser Programm: `ssh … pull` gibt ein tar mit `<id>.age`, entschlüsseln mit
+`age -d -i ~/.ssh/mailcover`, löschen mit `ssh … ack <id> …`.
+
+**Technik**
+
+- Pull-Alias: derselbe Alias-Satz, Ziel `pull:<Postfach>`. Das Postfach ist eine zufällig wirkende ID, aus
+  der Konto-ID abgeleitet. Mit bekanntem Alias und der Datei erfährt man nur sie, weder Schlüssel noch Konto.
+- Verschlüsselung: age v1 mit `ssh-ed25519`-Empfänger (X25519 aus dem Ed25519-Schlüssel, ChaCha20-Poly1305,
+  64-KiB-Blöcke). Eigene Umsetzung in `age.go`, nur `x/crypto`; gegen filippo.io/age in beide Richtungen
+  geprüft. Die `X-Mailcover-Alias`-Kopfzeile ist mitverschlüsselt.
+- Postfach: Ordner `HMAC(dk, Postfach)`, darin `until` (bezahlt bis), `key` (öffentlicher Pull-Schlüssel)
+  und `<zufällige id>.age`. `until` und `key` folgen dem Konto bei jedem Einlösen und jedem Befehl. Geschrieben
+  über Zwischendatei und rename, nie halb.
+- **Gegen Vollspammen der Pull-Platte** (alle Ablehnungen vorübergehend, 4xx, der Absender versucht später):
+  - Je Postfach höchstens 200 MB.
+  - Jedes bezahlte Postfach hat 30 MB garantiert, genug für eine Mail in voller Größe (25 MB). Darüber wächst
+    es nur aus dem gemeinsamen Rest, und nur solange allen anderen bezahlten Postfächern ihre 30 MB frei
+    bleiben. Wer viele Postfächer flutet, füllt höchstens den Rest, kein anderes fällt unter seinen Boden.
+  - Kapazität: Plattengröße minus 2 GB, die immer frei bleiben. Bei 20 GB also rund 18 GB.
+  - Verkauft wird Pull nur, solange alle garantierten Böden zusammen höchstens die halbe Kapazität belegen
+    (bei 20 GB rund 300 Postfächer). Die andere Hälfte ist der gemeinsame Puffer. Mehr Kunden: Platte vergrößern.
+  - Je Absender-IP (IPv6 je /64) höchstens 100 MB Pull-Mail pro Stunde, je Postfach wie bei Weiterleitungen
+    höchstens 300 Mails pro Stunde und je Alias 50.
+  - Der Stand wird im Speicher mitgezählt und beim Start und alle 10 Minuten von der Platte neu gelesen.
+- Abgelaufen oder nie bezahlt: 550 wie unbekannt. Nach 72 h löscht der Server jede Mail, abgeholt oder nicht.
+  Postfächer 30 Tage nach Ablauf ganz.
+- Pull-Platte: eigene virtuelle Platte (scsi1, `backup=0`), sonst läge Chiffretext 7 Tage im PBS-Backup.
+- Konto-Satz: `PullUntil` (Tag), `PullKey` (32 B) und das Etikett des Geräts, dem er gehört, im bisher
+  freien Rest, alte Sätze lesen sich weiter.
+- Jedes Gerät des Kontos kann abholen und löschen, entschlüsseln nur der Pull-Schlüssel. Wer auf mehreren
+  Rechnern lesen will, kopiert diesen Schlüssel. `pullkey` macht das aktuelle Gerät zum Pull-Schlüssel
+  (gilt für neue Post). `revoke` des Geräts mit dem Pull-Schlüssel nimmt ihn weg: Neue Post bekommt dann
+  450 und wartet beim Absender, bis ein Gerät `pullkey` ausführt.
+- `pull` liefert alles Wartende als tar, eine Mail nach der anderen von der Platte. Je Postfach läuft ein
+  Abruf, insgesamt vier. `mailcover sync` bestätigt erst nach fsync von Datei und Ordner.
+- Pull braucht einen Ed25519-Schlüssel. RSA und ECDSA bekommen beim Einlösen eine klare Meldung, bevor die
+  Zahlung geprüft wird, der Gutschein bleibt gültig.
+
+**Was bleibt sichtbar:** Zahl der Pull-Postfächer, ihre Laufzeit, Zahl und Größe der wartenden Mails und
+ihre Ankunftszeit, und dass ein Konto zu einer bestimmten Zeit abholt. Wer die Platte hat, sieht im Ordner
+den öffentlichen Pull-Schlüssel; mit dem öffentlichen SSH-Schlüssel eines Verdächtigen kann er so prüfen,
+ob dessen Postfach dabei ist. Inhalt, Absender und Betreff nicht.
+
+**Später:** IMAP-Server im Client (`mailcover sync --imap`), damit Mail-Programme direkt lesen. Bis dahin:
+Maildir, das mutt, aerc, neomutt und Dovecot lokal lesen.
+

@@ -1,0 +1,41 @@
+# Website: bei jedem Push auf main, der site/ ändert, als Cloudflare Worker ausrollen.
+# Braucht die Geheimnisse CF_API_TOKEN (nur Workers Scripts: Edit) und CF_ACCOUNT_ID.
+name: site
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", ".github/workflows/site.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: site
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment: site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Worker bauen
+        run: |
+          python3 -I site/build-worker.py > worker.js
+          echo '{"main_module":"worker.js","compatibility_date":"2026-12-01","observability":{"enabled":false},"logpush":false}' > meta.json
+      - name: Ausrollen
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+        run: |
+          curl -fsS -X PUT "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers/scripts/mailcover-site" \
+            -H "Authorization: Bearer $CF_API_TOKEN" \
+            -F "metadata=@meta.json;type=application/json" \
+            -F "worker.js=@worker.js;type=application/javascript+module" | python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(0 if r.get("success") else 1)'
+      - name: Live prüfen
+        run: |
+          want=$(grep -o "sha256-[A-Za-z0-9+/=]*" worker.js | head -1)
+          for i in 1 2 3 4 5 6; do
+            got=$(curl -fsSI https://mailcover.de/ | grep -io "sha256-[A-Za-z0-9+/=]*" | head -1 || true)
+            [ "$got" = "$want" ] && { echo "live: $got"; exit 0; }
+            sleep 10
+          done
+          echo "CSP-Hash live ($got) passt nicht zu $want" >&2; exit 1

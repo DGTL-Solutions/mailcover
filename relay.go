@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -13,12 +14,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/smtp"
 	"net/textproto"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -42,20 +45,29 @@ type Relay struct {
 	RootCAs  *x509.CertPool // nil = Systemzertifikate
 	LookupMX func(ctx context.Context, domain string) ([]*net.MX, error)
 	Dial     func(ctx context.Context, network, addr string) (net.Conn, error)
-	STS      *STSCache // nil = keine MTA-STS-Prüfung
-	Timeout  time.Duration
+	STS      *STSCache     // nil = keine MTA-STS-Prüfung
+	Timeout  time.Duration // pro MX
+	MinRate  int           // Byte pro Sekunde, die ein Ziel nach den ersten 30 s mindestens annehmen muss
+
+	mu   sync.Mutex
+	busy map[string]bool // MX-IPs mit laufender Zustellung, höchstens eine je IP
 }
 
-func NewRelay(hostname, domain string) *Relay {
-	d := &net.Dialer{Timeout: 30 * time.Second}
+// NewRelay nutzt res für alle Namen (MX, A, MTA-STS). nil = Standard des Systems.
+func NewRelay(hostname, domain string, res *net.Resolver) *Relay {
+	if res == nil {
+		res = net.DefaultResolver
+	}
+	d := &net.Dialer{Timeout: 30 * time.Second, Resolver: res, Control: publicOnly}
 	return &Relay{
 		Hostname: hostname,
 		Domain:   domain,
 		Port:     "25",
-		LookupMX: net.DefaultResolver.LookupMX,
+		LookupMX: res.LookupMX,
 		Dial:     d.DialContext,
-		STS:      NewSTSCache(),
-		Timeout:  5 * time.Minute,
+		STS:      NewSTSCache(res),
+		Timeout:  2 * time.Minute,
+		MinRate:  1024,
 	}
 }
 
@@ -121,9 +133,15 @@ func (r *Relay) try(ctx context.Context, host, target string, msg []byte) error 
 		return temp("verbindung zu %s fehlgeschlagen", host)
 	}
 	defer conn.Close()
-	if dl, ok := ctx.Deadline(); ok {
-		conn.SetDeadline(dl)
+	// Eine Zustellung je MX-IP: Ein langsames Ziel bindet so nur einen Platz
+	ip, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
+	if !r.claim(ip) {
+		return temp("%s ist gerade belegt", host)
 	}
+	defer r.release(ip)
+	dl, _ := ctx.Deadline()
+	conn = &paced{Conn: conn, start: time.Now(), rate: r.MinRate, end: dl}
+	conn.SetDeadline(dl)
 	c, err := smtp.NewClient(conn, host)
 	if err != nil {
 		return classify(err)
@@ -157,6 +175,47 @@ func (r *Relay) try(ctx context.Context, host, target string, msg []byte) error 
 	}
 	c.Quit()
 	return nil
+}
+
+func (r *Relay) claim(ip string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.busy == nil {
+		r.busy = map[string]bool{}
+	}
+	if r.busy[ip] {
+		return false
+	}
+	r.busy[ip] = true
+	return true
+}
+
+func (r *Relay) release(ip string) {
+	r.mu.Lock()
+	delete(r.busy, ip)
+	r.mu.Unlock()
+}
+
+// paced bricht ab, wenn das Ziel nach 30 s weniger als rate Byte pro Sekunde annimmt.
+type paced struct {
+	net.Conn
+	start   time.Time
+	end     time.Time
+	rate    int
+	written int
+}
+
+func (p *paced) Write(b []byte) (int, error) {
+	if p.rate > 0 {
+		dl := p.start.Add(30*time.Second + time.Duration(p.written+len(b))*time.Second/time.Duration(p.rate))
+		if !p.end.IsZero() && dl.After(p.end) {
+			dl = p.end
+		}
+		p.Conn.SetWriteDeadline(dl)
+	}
+	n, err := p.Conn.Write(b)
+	p.written += n
+	return n, err
 }
 
 // Envelope-Absender. Bounces an b-…@ nimmt mailcover an und verwirft sie.
@@ -203,15 +262,61 @@ type STSCache struct {
 	TXT    func(ctx context.Context, name string) ([]string, error)
 }
 
-func NewSTSCache() *STSCache {
+func NewSTSCache(res *net.Resolver) *STSCache {
+	if res == nil {
+		res = net.DefaultResolver
+	}
+	d := &net.Dialer{Timeout: 15 * time.Second, Resolver: res, Control: publicOnly}
 	return &STSCache{
 		m: map[string]*STSPolicy{},
 		Client: &http.Client{
 			Timeout:       15 * time.Second,
+			Transport:     &http.Transport{DialContext: d.DialContext, TLSHandshakeTimeout: 10 * time.Second},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		TXT: net.DefaultResolver.LookupTXT,
+		TXT: res.LookupTXT,
 	}
+}
+
+// publicOnly verhindert Verbindungen zu eigenen oder privaten Adressen. MX- und A-Einträge bestimmt
+// der Absender-Empfänger, sie dürfen nicht auf 127.0.0.1, das LAN oder den Hoster zeigen.
+func publicOnly(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return err
+	}
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+		return fmt.Errorf("%s ist keine öffentliche Adresse", ip)
+	}
+	for _, p := range specialNets {
+		if p.Contains(ip) {
+			return fmt.Errorf("%s ist keine öffentliche Adresse", ip)
+		}
+	}
+	return nil
+}
+
+// specialNets: nicht global erreichbar nach den IANA-Registern für besondere Adressen.
+var specialNets = func() (out []netip.Prefix) {
+	for _, s := range []string{"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15",
+		"198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "::/128", "64:ff9b:1::/48", "100::/64",
+		"2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20", "5f00::/16", "fc00::/7", "fec0::/10"} {
+		out = append(out, netip.MustParsePrefix(s))
+	}
+	return
+}()
+
+// localResolver fragt nur den eigenen Resolver unter addr (z. B. Unbound auf 127.0.0.1:5353).
+func localResolver(addr string) *net.Resolver {
+	return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, network, addr)
+	}}
 }
 
 func (s *STSCache) Get(ctx context.Context, domain string) *STSPolicy {
@@ -258,22 +363,39 @@ func (s *STSCache) fetch(ctx context.Context, domain string) *STSPolicy {
 	if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/plain") {
 		return nil
 	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, 64*1024+1))
+	if err != nil || len(body) > 64*1024 {
+		return nil // zu groß oder abgebrochen: nicht als vollständig nehmen
+	}
+	return parseSTS(bytes.NewReader(body), time.Now())
+}
+
+// parseSTS liest eine Policy nach RFC 8461 3.2. Unvollständig oder doppelt: nil.
+func parseSTS(r io.Reader, now time.Time) *STSPolicy {
 	p := &STSPolicy{}
-	version := false
-	maxAge := int64(86400) // ohne max_age: ein Tag
-	sc := bufio.NewScanner(io.LimitReader(res.Body, 64*1024))
+	version, mode, maxAge := false, "", int64(-1)
+	seen := map[string]bool{}
+	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		k, v, ok := strings.Cut(sc.Text(), ":")
 		if !ok {
 			continue
 		}
 		v = strings.TrimSpace(v)
-		switch strings.TrimSpace(k) {
+		k = strings.TrimSpace(k)
+		if k != "mx" && seen[k] {
+			return nil // doppelte Felder: lieber die alte Policy behalten
+		}
+		seen[k] = true
+		switch k {
 		case "version":
 			version = v == "STSv1"
 		case "mode":
-			p.Enforce = v == "enforce"
+			mode = v
 		case "mx":
+			if v == "" || strings.ContainsAny(v, " \t/@:") {
+				return nil
+			}
 			p.MX = append(p.MX, v)
 		case "max_age":
 			if n, err := strconv.ParseInt(v, 10, 64); err == nil && n >= 0 && n <= 31557600 {
@@ -281,9 +403,13 @@ func (s *STSCache) fetch(ctx context.Context, domain string) *STSPolicy {
 			}
 		}
 	}
-	if !version {
+	// RFC 8461 3.2: version, mode, max_age Pflicht, mx bei enforce und testing. Eine unvollständige
+	// (etwa abgeschnittene) Policy ersetzt die bisherige nicht.
+	if sc.Err() != nil || !version || maxAge < 0 ||
+		(mode != "enforce" && mode != "testing" && mode != "none") || (mode != "none" && len(p.MX) == 0) {
 		return nil
 	}
-	p.Expires = time.Now().Add(time.Duration(maxAge) * time.Second)
+	p.Enforce = mode == "enforce"
+	p.Expires = now.Add(time.Duration(maxAge) * time.Second)
 	return p
 }

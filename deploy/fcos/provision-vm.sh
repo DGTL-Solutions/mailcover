@@ -5,7 +5,7 @@
 #
 # Das Abbild ist die Proxmox-Variante von Fedora CoreOS (stable):
 # https://fedoraproject.org/coreos/download?stream=stable  ("Proxmox VE", qcow2.xz, entpacken).
-# Kein Backup, keine Replikation: Die Tabelle soll nirgends sonst liegen.
+# Keine Replikation. Backup nur der Systemplatte (scsi0), die Pull-Platte (scsi1) nie.
 set -Eeuo pipefail
 halt() { echo "ABBRUCH: $*" >&2; exit 1; }
 [ $# -ge 4 ] || halt "Aufruf: provision-vm.sh <vmid> <mac> <mailcover.ign> <fcos.qcow2> [storage] [bridge]"
@@ -25,6 +25,8 @@ qm create "$VMID" --name mailcover --ostype l26 --cores 1 --cpu host --memory 10
   --description "mailcover (Zero-Knowledge-Mailaliasse), Fedora CoreOS. Ignition: local:snippets/mailcover$VMID.ign (nur Erstboot). Backup verschlüsselt, kurz aufbewahrt."
 qm set "$VMID" --scsi0 "$STORE:0,import-from=$QCOW,discard=on,ssd=1,iothread=1,replicate=0"
 qm disk resize "$VMID" scsi0 10G
+# Pull-Postfächer auf eigener Platte ohne Backup: Chiffretext soll nach 72 h weg sein, nicht 7 Tage im Backup liegen
+qm set "$VMID" --scsi1 "$STORE:20,discard=on,ssd=1,iothread=1,replicate=0,backup=0"
 qm set "$VMID" --ide2 "$STORE:cloudinit" --boot order=scsi0 --cicustom "vendor=local:snippets/mailcover$VMID.ign" --ciupgrade 0
 qm set "$VMID" --allow-ksm 0 >/dev/null 2>&1 || true
 qm start "$VMID"

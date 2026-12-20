@@ -58,7 +58,7 @@ const (
 var (
 	b32 = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
-	ErrUnknown  = errors.New("unbekannter Alias")
+	ErrUnknown  = errors.New("unknown alias")
 	ErrFull     = errors.New("alle 4096 Plätze sind belegt")
 	ErrOwnerKey = errors.New("falscher Owner-Key")
 	ErrExists   = errors.New("dieser Alias ist schon eingetragen")

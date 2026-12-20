@@ -1,0 +1,12 @@
+# Nur ein Onion-Dienst: Port 22 der .onion-Adresse geht an mailcover auf 127.0.0.1:2223.
+# Kein SOCKS, kein Relay, keine Logs.
+SocksPort 0
+DataDirectory /var/lib/tor
+Log err file /dev/null
+AvoidDiskWrites 1
+HiddenServiceDir /var/lib/tor/mailcover
+HiddenServiceVersion 3
+HiddenServicePort 22 127.0.0.1:2223
+HiddenServicePoWDefensesEnabled 1
+HiddenServiceMaxStreams 50
+HiddenServiceMaxStreamsCloseCircuit 1

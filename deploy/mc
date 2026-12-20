@@ -1,21 +1,35 @@
 #!/usr/bin/env bash
-# mc: mailcover vom eigenen Rechner aus bedienen.
+# mc: mailcover v2 vom eigenen Rechner aus verwalten (Admin). Nutzer brauchen das nicht, die nehmen ssh.
 #
-#   mc new --to du@gmail.com      neuer Alias
-#   mc off <alias>                Alias löschen
-#   mc to <alias> --to neu@x.de   Ziel ändern
-#   mc check <alias>              Ziel anzeigen
-#   mc init                       neue Tabelle (nur bei einer neuen VM)
-#   mc owner add | owner off <n>  weiteren Owner-Key anlegen bzw. entfernen
+#   mc new --to du@gmail.com [alias]   Alias an beliebiges Ziel, ohne Konto
+#   mc off <alias>                     Alias löschen
+#   mc to <alias> --to neu@x.de        Ziel ändern
+#   mc check <alias>                   Ziel anzeigen
+#   mc account "<ssh-key>" <adr> <n>   Konto mit bestätigter Adresse und n Guthaben anlegen
+#   mc stats                           belegte Plätze, offenes Guthaben
+#   mc migrate                         Aliasse aus v1 (aliases.bin) übernehmen, einmalig
+#   mc init                            neue Datei (nur bei einer neuen VM)
+#   mc owner add | owner off <n>       weiteren Owner-Key anlegen bzw. entfernen
+#   mc version                         laufendes Programm
+#   mc update [tag] | --status | --rollback    Releases (sonst automatisch alle 15 Minuten)
+#   mc voucher <n> <tage>              Admin-Gutschein über n Aliasse (lokal signiert)
+#
+# Verbindung: Host "mailcover" aus ~/.ssh/config, Port 2222, Benutzer mailcoveradmin, über den Proxmox-Host, z. B.
+#   Host mailcover
+#     HostName <ip der VM>
+#     Port 2222
+#     User mailcoveradmin
+#     ProxyJump proxmox
 #
 # Der Owner-Key wird bei jedem Aufruf aus deinem SSH-Schlüssel abgeleitet: Der Schlüssel unterschreibt einen
 # festen Text, der SHA-256 der Unterschrift ist der Key. RSA- und Ed25519-Unterschriften sind deterministisch,
 # es kommt also immer derselbe Key heraus. Gespeichert wird er nirgends, er geht nur per stdin an die VM.
 # FIDO- und ECDSA-Schlüssel gehen nicht, deren Unterschriften ändern sich bei jedem Mal.
 set -euo pipefail
-HOST="${MAILCOVER_SSH:-mailcover}"                  # Host aus ~/.ssh/config
+HOST="${MAILCOVER_SSH:-mailcover}"
 KEY="${MAILCOVER_SSH_KEY:-$HOME/.ssh/id_rsa}"
 DOMAIN="${MAILCOVER_DOMAIN:-mailcover.de}"
+VOUCHER_KEY="${MAILCOVER_VOUCHER_KEY:-$HOME/.config/mailcover/voucher.key}"
 
 ownerkey() {
   printf 'mailcover owner key v1 %s' "$DOMAIN" \
@@ -23,13 +37,18 @@ ownerkey() {
     | openssl dgst -sha256 -binary | base64
 }
 # Argumente einzeln maskieren, damit die Shell auf der VM nichts davon ausführt
-remote() { command ssh "$HOST" sudo mc "$(printf '%q ' "$@")"; }
+remote() { local cmd=$1; shift; command ssh "$HOST" sudo "$cmd" "$(printf '%q ' "$@")"; }
 
 case "${1:-}" in
   init)
     [ "$(ownerkey)" = "$(ownerkey)" ] || { echo "Dieser SSH-Schlüssel unterschreibt nicht deterministisch." >&2; exit 1; }
-    ownerkey | remote "$@" ;;
-  new|off|to|owner) ownerkey | remote "$@" ;;
-  "") sed -n '3,9p' "$0" | cut -c3- ;;
-  *) remote "$@" < /dev/null ;;
+    ownerkey | remote mc "$@" ;;
+  new|off|to|owner|account|stats|migrate) ownerkey | remote mc "$@" ;;
+  update) shift; remote mc-update "$@" < /dev/null ;;
+  voucher)
+    shift
+    command -v mailcover >/dev/null || { echo "mailcover fehlt lokal (Release herunterladen, siehe README)" >&2; exit 1; }
+    mailcover voucher "$VOUCHER_KEY" "$@" ;;
+  ""|-h|help) sed -n '3,16p' "$0" | cut -c3- ;;
+  *) remote mc "$@" < /dev/null ;;
 esac
