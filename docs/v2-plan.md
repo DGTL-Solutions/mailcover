@@ -239,9 +239,11 @@ id(32) ‖ nonce(24) ‖ XChaCha20-Poly1305(k, Klartext, AD = id). Freie Plätze
   Transaktion, gleichem Betrag und gleicher Höhe melden. Ein einzelner böser Node kann so nichts vortäuschen.
 - **Nodes**, festgelegt 2026-12-20 (beide Mainnet, gültiges TLS, verschiedene Betreiber und Länder):
   `NODE1=node.monerodevs.org:18089:192.99.8.110` (monerodevs, OVH Kanada) und
-  `NODE2=xmr.cryptostorm.is:18081:190.211.255.227` (cryptostorm, Panama). Ändert ein Betreiber die IP, stockt
+  `NODE2=monero.stackwallet.com:18081:15.204.197.8` (Stack Wallet, OVH USA). Ändert ein Betreiber die IP, stockt
   die Zahlungsprüfung, bis die Firewall angepasst ist (sicherer Fehler, keine falsche Zahlung).
+  Bis 2026-12-20 war NODE2 xmr.cryptostorm.is, der Node fiel am ersten Verkaufstag aus (502).
   Cake Wallet verworfen: DNS-TTL 10 s, die IP wechselt wohl.
+  Offen: mehrere Nodes je Wallet zum Ausweichen, damit ein Ausfall den Verkauf nicht anhält.
 - Fremde Nodes sehen nur, dass Blöcke abgerufen werden. Welche Zahlung zu wem gehört, sehen sie nicht.
 - Wallet-Cache auf der Platte, damit nach einem Neustart nicht die ganze Kette neu gelesen wird.
   `--log-file /dev/null`. Vor jeder Antwort „nicht bezahlt“ prüfen, ob beide Wallets synchron sind.
