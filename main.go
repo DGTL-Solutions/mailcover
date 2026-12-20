@@ -28,8 +28,8 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// commit wird beim Release gesetzt: -ldflags "-X main.commit=<hash>"
-var commit = "dev"
+// commit und release setzt deploy/release.sh: -ldflags "-X main.commit=<hash> -X main.release=<tag>"
+var commit, release = "dev", "dev"
 
 type config struct {
 	Domain    string
@@ -184,7 +184,7 @@ func version() string {
 			sum = hex.EncodeToString(h.Sum(nil))
 		}
 	}
-	return "commit " + commit + "\nsha256 " + sum
+	return "release " + release + "\ncommit " + commit + "\nsha256 " + sum
 }
 
 // ---------- serve ----------

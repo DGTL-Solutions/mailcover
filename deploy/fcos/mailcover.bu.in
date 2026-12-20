@@ -83,6 +83,29 @@ storage:
           export MAILCOVER_OWNER_KEY="${MAILCOVER_OWNER_KEY:--}"
           runuser -u mailcover -- /usr/local/bin/mailcover "$@"
           if [ "${1:-}" = init ]; then systemctl start mailcover.service; fi
+    # Updates: nur vom Owner signierte Tags, Sigstore-geprüft und auf der VM nachgebaut (siehe mc-update).
+    - path: /usr/local/sbin/mc-update
+      mode: 0700
+      contents: { local: mc-update }
+    - path: /etc/mailcover/release-fpr
+      mode: 0644
+      contents: { inline: "@RELEASE_FPR@" }
+    - path: /etc/mailcover/release-key.asc
+      mode: 0644
+      contents: { local: release-key.asc }
+    - path: /usr/local/sbin/mc-images
+      mode: 0700
+      contents:
+        inline: |
+          #!/usr/bin/bash
+          # Container-Images bauen. Neu gebaut wird nur, wenn sich das Rezept geändert hat (Hash als Label).
+          set -euo pipefail
+          for n in unbound tor monero; do
+            d=/etc/mailcover/containers/$n
+            h=$(cd "$d" && find . -type f -exec sha256sum {} + | sort | sha256sum | cut -c1-16)
+            have=$(podman image inspect localhost/mc-$n:latest --format '{{index .Labels "mc.hash"}}' 2>/dev/null || true)
+            [ "$have" = "$h" ] || podman build --network host --label "mc.hash=$h" -t localhost/mc-$n:latest "$d"
+          done
     - path: /usr/local/sbin/mc-wallet-setup
       mode: 0700
       contents:
@@ -341,6 +364,30 @@ storage:
 
 systemd:
   units:
+    - name: mc-update.service
+      contents: |
+        [Unit]
+        Description=mailcover: neues Release prüfen und einspielen
+        Wants=network-online.target
+        After=network-online.target nftables.service mailcover-images.service
+
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/mc-update
+        TimeoutStartSec=30min
+    - name: mc-update.timer
+      enabled: true
+      contents: |
+        [Unit]
+        Description=mailcover: alle 15 Minuten nach Releases sehen
+
+        [Timer]
+        OnBootSec=3min
+        OnUnitActiveSec=15min
+        RandomizedDelaySec=2min
+
+        [Install]
+        WantedBy=timers.target
     - name: nftables.service
       enabled: true
     - name: auditd.service
@@ -369,7 +416,7 @@ systemd:
         [Service]
         Type=oneshot
         RemainAfterExit=yes
-        ExecStart=/usr/bin/bash -c 'for n in unbound tor monero; do podman image exists localhost/mc-$n:latest || podman build --network host -t localhost/mc-$n:latest /etc/mailcover/containers/$n || exit 1; done'
+        ExecStart=/usr/local/sbin/mc-images
         TimeoutStartSec=30min
         [Install]
         WantedBy=multi-user.target

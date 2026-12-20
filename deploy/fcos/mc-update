@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# mc-update: holt das neueste Release und spielt es ein, nur wenn alles stimmt. Läuft als root per Timer.
+#
+#   mc-update               neuestes Release prüfen und einspielen (Timer, alle 15 Minuten)
+#   mc-update <tag>         genau dieses Release (nur neuer als das installierte, außer mit --force)
+#   mc-update --rollback    zurück auf das vorige Programm
+#   mc-update --status      installiert, vorher, abgelehnt
+#
+# Bedingungen, alle müssen erfüllt sein:
+#   1. Der Tag ist vom Owner signiert (GPG, Fingerprint fest in /etc/mailcover/release-fpr).
+#   2. SHA256SUMS des GitHub-Releases ist über Sigstore signiert, und zwar vom Release-Workflow genau
+#      dieses Tags in genau diesem Repo; der Eintrag steht im öffentlichen Log Rekor.
+#   3. Die VM baut selbst aus dem signierten Tag, mit fester Go-Version im festen Container, und bekommt
+#      denselben SHA-256 wie im Release.
+# Danach: Programm tauschen, Dienst neu starten, Banner auf 25 und 22 prüfen. Kommt er nicht hoch, geht es
+# automatisch zurück auf das vorige Programm, und der Tag wird nie wieder versucht.
+# Ein kompromittiertes CI allein bringt so nichts auf den Server (Punkt 1 und 3), ein gestohlener
+# GitHub-Zugang auch nicht (Punkt 1), und alles, was läuft, steht öffentlich im Log (Punkt 2).
+set -Eeuo pipefail
+REPO=$(cat /etc/mailcover/release-repo 2>/dev/null || echo DGTL-Solutions/mailcover)
+FPR=$(tr -d ' \n' </etc/mailcover/release-fpr)
+GOIMG=docker.io/library/golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+COSIGN=ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d
+ST=/var/lib/mc-update
+BIN=/usr/local/bin/mailcover
+mkdir -p "$ST"
+chmod 700 "$ST"
+touch "$ST/bad"
+log() { echo "mc-update: $*" >&2; }
+installed() { cat "$ST/installed" 2>/dev/null || echo none; }
+
+case "${1:-}" in
+  --status)
+    echo "installiert: $(installed)"; echo "vorher:      $(cat "$ST/previous" 2>/dev/null || echo none)"
+    echo "abgelehnt:   $(tr '\n' ' ' <"$ST/bad")"; exit 0 ;;
+  --rollback)
+    [ -x "$BIN.prev" ] || { log "kein voriges Programm"; exit 1; }
+    cp -p "$BIN" "$BIN.rollback" && mv -f "$BIN.prev" "$BIN" && mv -f "$BIN.rollback" "$BIN.prev"
+    a=$(installed); b=$(cat "$ST/previous" 2>/dev/null || echo none)
+    echo "$b" >"$ST/installed"; echo "$a" >"$ST/previous"; echo "$a" >>"$ST/bad"
+    systemctl restart mailcover.service || true
+    log "zurück auf $b, $a gesperrt"; exit 0 ;;
+esac
+
+force=0
+[ "${2:-}" = --force ] && force=1
+# In einem Container mit fester Go-Version, git und gpg. Netz des Hosts (Firewall: root darf 443).
+in_go() { podman run --rm --network host --pull=missing -v "$ST/w:/w:Z" -w /w -e HOME=/w/home "$GOIMG" bash -euo pipefail -c "$1"; }
+mkdir -p "$ST/w/home"
+install -m 0644 /etc/mailcover/release-key.asc "$ST/w/release-key.asc"
+
+if [ -n "${1:-}" ]; then
+  tag=$1
+else
+  tag=$(in_go "git ls-remote --tags --refs https://github.com/$REPO 'v*' | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1" || true)
+  [ -n "$tag" ] || { log "kein Release gefunden"; exit 0; }
+fi
+[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { log "kein gültiger Tag: $tag"; exit 1; }
+cur=$(installed)
+[ "$tag" = "$cur" ] && exit 0
+grep -qxF "$tag" "$ST/bad" && [ $force = 0 ] && { log "$tag ist gesperrt"; exit 0; }
+if [ "$cur" != none ] && [ $force = 0 ] && [ "$(printf '%s\n%s\n' "$cur" "$tag" | sort -V | tail -1)" != "$tag" ]; then
+  log "$tag ist nicht neuer als $cur"; exit 0
+fi
+
+# Das Release muss es schon geben (der Workflow braucht ein paar Minuten nach dem Tag)
+rel="$ST/w/rel-$tag"
+rm -rf "$rel" && mkdir -p "$rel"
+for f in SHA256SUMS SHA256SUMS.sigstore.json; do
+  curl -fsSL --proto '=https' -o "$rel/$f" "https://github.com/$REPO/releases/download/$tag/$f" || { log "$tag: Release noch nicht fertig"; exit 0; }
+done
+log "$tag: prüfen"
+
+# 1 und 3: Tag-Signatur prüfen, dann selbst bauen
+in_go "
+  rm -rf src-$tag out-$tag gnupg && mkdir -m 700 gnupg && export GNUPGHOME=/w/gnupg
+  gpg -q --batch --import /w/release-key.asc
+  git init -q src-$tag && cd src-$tag
+  git fetch -q --depth 1 https://github.com/$REPO refs/tags/$tag:refs/tags/$tag
+  # VALIDSIG endet mit dem Fingerprint des Hauptschlüssels, auch wenn ein Unterschlüssel signiert hat
+  git -c gpg.program=gpg verify-tag --raw $tag 2>&1 | grep -q '^\[GNUPG:\] VALIDSIG .* $FPR\$' || { echo 'Tag nicht vom Owner signiert' >&2; exit 1; }
+  git -c advice.detachedHead=false checkout -q $tag
+  TARGETS=linux/amd64 deploy/release.sh /w/out-$tag >/dev/null
+" || { log "$tag: Tag-Signatur oder Build fehlgeschlagen, nächster Versuch beim nächsten Lauf"; exit 1; }
+built=$(sha256sum "$ST/w/out-$tag/mailcover-linux-amd64" | cut -d' ' -f1)
+
+# 2: Sigstore, nur der Release-Workflow dieses Tags in diesem Repo
+podman run --rm --network host --pull=missing -v "$rel:/r:Z,ro" "$COSIGN" verify-blob \
+  --bundle /r/SHA256SUMS.sigstore.json \
+  --certificate-identity "https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$tag" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  /r/SHA256SUMS >/dev/null 2>&1 || { log "$tag: Sigstore-Prüfung fehlgeschlagen, nächster Versuch beim nächsten Lauf"; exit 1; }
+want=$(awk '$2=="mailcover-linux-amd64"{print $1}' "$rel/SHA256SUMS")
+[ -n "$want" ] && [ "$built" = "$want" ] || { log "$tag: eigener Build $built, Release $want"; echo "$tag" >>"$ST/bad"; exit 1; }
+log "$tag: Signaturen gültig, eigener Build gleich dem Release ($built)"
+
+# Container-Rezepte aus dem geprüften Tag übernehmen, wenn sie sich geändert haben
+src="$ST/w/src-$tag/deploy/fcos/containers"
+if ! diff -qr "$src" /etc/mailcover/containers >/dev/null 2>&1; then
+  rm -rf /etc/mailcover/containers.new && cp -r "$src" /etc/mailcover/containers.new
+  rm -rf /etc/mailcover/containers.old && mv /etc/mailcover/containers /etc/mailcover/containers.old
+  mv /etc/mailcover/containers.new /etc/mailcover/containers
+  if systemctl restart mailcover-images.service; then
+    systemctl try-restart mc-unbound.service mc-tor.service mc-wallet1.service mc-wallet2.service || true
+  else
+    rm -rf /etc/mailcover/containers && mv /etc/mailcover/containers.old /etc/mailcover/containers
+    systemctl restart mailcover-images.service || true
+    log "$tag: Container bauen fehlgeschlagen, alte Rezepte bleiben"; echo "$tag" >>"$ST/bad"; exit 1
+  fi
+fi
+
+# Einspielen mit Rückweg
+install -m 0755 "$ST/w/out-$tag/mailcover-linux-amd64" "$BIN.new"
+[ -x "$BIN" ] && cp -p "$BIN" "$BIN.prev"
+mv -f "$BIN.new" "$BIN"
+restorecon "$BIN" 2>/dev/null || true
+echo "$cur" >"$ST/previous"
+echo "$tag" >"$ST/installed"
+
+healthy() {
+  [ -f /var/lib/mailcover/mailcover.bin ] || return 0 # vor "mc init" läuft der Dienst noch nicht
+  for _ in $(seq 30); do
+    if systemctl is-active -q mailcover.service &&
+       timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/25; head -c 3 <&3' 2>/dev/null | grep -q 220 &&
+       timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/22; head -c 17 <&3' 2>/dev/null | grep -q SSH-2.0-mailcover; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+systemctl restart mailcover.service || true
+if ! healthy; then
+  log "$tag: Dienst kommt nicht hoch, zurück auf $cur"
+  [ -x "$BIN.prev" ] && mv -f "$BIN.prev" "$BIN"
+  echo "$cur" >"$ST/installed"
+  echo "$tag" >>"$ST/bad"
+  systemctl restart mailcover.service || true
+  exit 1
+fi
+rm -rf "$ST/w/src-$tag" "$ST/w/out-$tag" "$rel"
+log "$tag installiert (vorher $cur)"

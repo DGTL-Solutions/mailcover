@@ -1,0 +1,33 @@
+# Release aus einem Tag v*: testen, reproduzierbar bauen, SHA256SUMS über Sigstore signieren (Eintrag im
+# öffentlichen Log Rekor), als GitHub-Release veröffentlichen. Dieser Workflow hat keinen Zugang zum Server.
+# Die VM holt sich das Release selbst, prüft die Tag-Signatur des Owners und diese Sigstore-Signatur und
+# baut aus dem Quelltext nach. Nur wenn ihr Build byte-gleich ist, spielt sie ihn ein (deploy/fcos/mc-update).
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions: {}
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # Release anlegen
+      id-token: write # Sigstore ohne eigenen Schlüssel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go vet ./... && go test -count=1 ./...
+      - run: deploy/release.sh dist
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes "Commit $GITHUB_SHA. Prüfen: siehe README, Abschnitt Releases."
