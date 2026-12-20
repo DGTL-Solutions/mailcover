@@ -238,7 +238,7 @@ func TestFlowNewUser(t *testing.T) {
 		t.Fatal(out)
 	}
 	f.fails(me, "redeem "+voucher, "not paid")
-	f.pay(voucher, 15_000_000_000, 995) // nur 5 Bestätigungen
+	f.pay(voucher, 15_000_000_000, 998) // nur 2 Bestätigungen
 	f.fails(me, "redeem "+voucher, "not paid")
 	f.pay(voucher, 10_000_000_000, 980)
 	f.fails(me, "redeem "+voucher, "pay the rest")

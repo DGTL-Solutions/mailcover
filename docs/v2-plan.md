@@ -92,7 +92,7 @@ an Ort und Stelle, statt neue Kopien der Datei anzulegen.
 
 ```
 ssh ssh.mailcover.de buy 20             # Zahladresse, Betrag, Gutschein g20-…
-                                        # zahlen, nach 10 Bestätigungen (ca. 20 Min.) gültig
+                                        # zahlen, nach 3 Bestätigungen (ca. 6 Min.) gültig
 ssh ssh.mailcover.de redeem <gutschein> # Konto entsteht, 20 Guthaben
 ssh ssh.mailcover.de verify             # zeigt v-…@mailcover.de und einen Betreff-Code
                                         # dorthin eine Mail von der echten Adresse, Betreff genau der Code
@@ -212,7 +212,7 @@ id(32) ‖ nonce(24) ‖ XChaCha20-Poly1305(k, Klartext, AD = id). Freie Plätze
 - Antwort: Adresse, Betrag, Gutschein, `monero:<adresse>?tx_amount=…`. Gespeichert wird beim Kauf nichts.
 - `redeem`:
   1. Wallet synchron? Sonst „noch nicht bereit“, nie „nicht bezahlt“.
-  2. Zahlungen zur Zahl-ID mit mindestens 10 Bestätigungen und `unlock_time = 0`, je Ausgabeschlüssel
+  2. Zahlungen zur Zahl-ID mit mindestens 3 Bestätigungen (bis 2026-12-20: 10) und `unlock_time = 0`, je Ausgabeschlüssel
      (Output Public Key) einmal gezählt, damit der „Burning Bug“ nichts doppelt zählt. Welche RPC-Antwort die
      Ausgabeschlüssel liefert, wird im Stagenet geklärt.
   3. Gutgeschrieben wird das Paket, sobald die Summe den Preis erreicht. Maßgeblich ist der niedrigere von

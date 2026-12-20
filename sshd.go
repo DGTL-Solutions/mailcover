@@ -518,7 +518,7 @@ wallet:   %s
 %s
 Save the voucher somewhere safe now. It is the only proof of payment: we do not
 store it before you redeem it, so we cannot show it to you again. After paying, wait about
-20 minutes (10 confirmations), then:
+6 minutes (3 confirmations), then:
 
   ssh %s redeem %s
 

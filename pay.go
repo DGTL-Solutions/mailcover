@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	minConf      = 10
+	minConf      = 3 // reicht bei diesen Beträgen: ein Doppelausgeben bräuchte einen gezielten Reorg
 	blocksPerDay = 720
 	redeemDays   = 90
 )
@@ -29,7 +29,7 @@ const pkgPull uint32 = 1
 
 var (
 	errNotReady = errors.New("payments are not checked right now, try again in a few minutes")
-	errNotPaid  = errors.New("not paid yet (payments count after 10 confirmations, about 20 minutes)")
+	errNotPaid  = errors.New("not paid yet (payments count after 3 confirmations, about 6 minutes)")
 	errExpired  = errors.New("this voucher has expired (90 days after payment)")
 	errVoucher  = errors.New("not a valid voucher")
 )
