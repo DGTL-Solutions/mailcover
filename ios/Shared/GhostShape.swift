@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The website's ghost: a rounded head with a wavy hem (viewBox 20×24).
+/// The mailcover ghost, as on the website and the app icon: a rounded head, a wavy hem and an envelope's flap across
+/// the body (viewBox 20×24).
 struct GhostShape: Shape {
     func path(in rect: CGRect) -> Path {
         let sx = rect.width / 20, sy = rect.height / 24
@@ -16,8 +17,12 @@ struct GhostShape: Shape {
         path.addLine(to: p(7.67, 22))
         path.addLine(to: p(5.33, 20))
         path.closeSubpath()
-        path.addEllipse(in: CGRect(origin: p(7.2, 9.7), size: CGSize(width: 0.6 * sx, height: 0.6 * sy)))
-        path.addEllipse(in: CGRect(origin: p(12.2, 9.7), size: CGSize(width: 0.6 * sx, height: 0.6 * sy)))
+        // The flap
+        path.move(to: p(3.3, 10.8))
+        path.addLine(to: p(10, 15.4))
+        path.addLine(to: p(16.7, 10.8))
+        path.addEllipse(in: CGRect(origin: p(7.0, 7.5), size: CGSize(width: 0.7 * sx, height: 0.7 * sy)))
+        path.addEllipse(in: CGRect(origin: p(12.3, 7.5), size: CGSize(width: 0.7 * sx, height: 0.7 * sy)))
         return path
     }
 }

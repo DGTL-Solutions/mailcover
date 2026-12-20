@@ -1,5 +1,5 @@
 // Draws the app icon: xcrun swift Scripts/GenerateIcon.swift (from ios/)
-// The website's ghost, white on black. Own drawing, no SF Symbols (their license excludes app icons).
+// The mailcover ghost with the envelope's flap, white on black, as on the website. Own drawing, no SF Symbols (their license excludes app icons).
 // No alpha channel: the App Store refuses one.
 import AppKit
 
@@ -29,9 +29,17 @@ ghost.lineWidth = 34
 ghost.lineJoinStyle = .round
 NSColor.white.setStroke()
 ghost.stroke()
+let flap = NSBezierPath()
+flap.move(to: p(3.3, 10.8))
+flap.line(to: p(10, 15.4))
+flap.line(to: p(16.7, 10.8))
+flap.lineWidth = 30
+flap.lineJoinStyle = .round
+flap.lineCapStyle = .round
+flap.stroke()
 NSColor.white.setFill()
-for x in [7.5, 12.5] as [CGFloat] {
-    let c = p(x, 10)
+for x in [7.35, 12.65] as [CGFloat] {
+    let c = p(x, 7.85)
     NSBezierPath(ovalIn: NSRect(x: c.x - 26, y: c.y - 26, width: 52, height: 52)).fill()
 }
 
