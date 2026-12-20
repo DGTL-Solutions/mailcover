@@ -55,14 +55,15 @@ func (a *Account) IsToken(n int) bool {
 }
 
 // NewToken creates an API token for a confirmed address of the account. It is shown once and never stored.
-func (db *DB) NewToken(acct [32]byte, addr string) (string, error) {
+func (db *DB) NewToken(acct [32]byte, issuer [4]byte, addr string) (string, error) {
 	h := addrHash(acct, addr)
 	secret := make([]byte, tokenSecret)
 	rand.Read(secret)
 	pub := tokenPub(secret)
 	err := db.tx(func(t *txn) error {
 		a, ok := db.account(acct)
-		if !ok {
+		// The SSH device may have been revoked while the address was hashed.
+		if !ok || !a.hasLabel(issuer) || a.isTokenLabel(issuer) {
 			return ErrNoAccount
 		}
 		if a.hashIndex(h) < 0 {
@@ -162,6 +163,10 @@ func (db *DB) NewForToken(ctx context.Context, token string) (string, [32]byte, 
 	}
 	var alias string
 	err = db.tx(func(t *txn) error {
+		// Acquiring the database and file locks can block after the first check.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if now, ok := db.tokenRec(pub); !ok || now != acct {
 			return ErrBadToken
 		}

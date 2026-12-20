@@ -428,10 +428,9 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 		if d.Boxes == nil {
 			return "pull is not available", 1
 		}
-		if !d.perDay.Take("new:"+string(s.Acct[:]), 20) {
-			return "20 new aliases per day, try again tomorrow", 1
-		}
-		alias, err := d.DB.NewPullForAccount(s.Acct, time.Now())
+		alias, err := d.perDay.NewAlias(limits.SSH, s.Acct, func() (string, error) {
+			return d.DB.NewPullForAccount(s.Acct, time.Now())
+		})
 		if err != nil {
 			return fail(err)
 		}
@@ -459,10 +458,9 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 		if !ok || strings.HasSuffix(addr, "@"+d.Domain) {
 			return "not a valid address", 1
 		}
-		if !d.perDay.Take("new:"+string(s.Acct[:]), 20) {
-			return "20 new aliases per day, try again tomorrow", 1
-		}
-		alias, err := d.DB.NewForAccount(s.Acct, addr)
+		alias, err := d.perDay.NewAlias(limits.SSH, s.Acct, func() (string, error) {
+			return d.DB.NewForAccount(s.Acct, addr)
+		})
 		if err != nil {
 			return fail(err)
 		}
@@ -503,7 +501,7 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 		if !d.perDay.Take("token:"+string(s.Acct[:]), 5) {
 			return "5 new tokens per day, try again tomorrow", 1
 		}
-		tok, err := d.DB.NewToken(s.Acct, addr)
+		tok, err := d.DB.NewToken(s.Acct, s.Label, addr)
 		if err != nil {
 			return fail(err)
 		}

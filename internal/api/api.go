@@ -35,8 +35,6 @@ const (
 	maxHeader  = 16 << 10
 	reqPerMin  = 30  // every request per IP (IPv6 per /64)
 	badPerHour = 200 // wrong tokens per IP; high, a token cannot be guessed, this only stops a flood
-	newPerDay  = 20  // per account, the same counter as over SSH
-	tryPerDay  = 60  // requests with a valid token per account, made or not: bounds Argon2id for a leaked token
 )
 
 // Server answers the API. DB, Domain and PerDay must be set; Host, if set, is the only Host header accepted.
@@ -51,11 +49,10 @@ type Server struct {
 	once    sync.Once
 	perMin  *limits.Window
 	perHour *limits.Window
-	tries   *limits.Window
 }
 
 func (s *Server) init() {
-	s.perMin, s.perHour, s.tries = limits.NewWindow(time.Minute), limits.NewWindow(time.Hour), limits.NewWindow(24*time.Hour)
+	s.perMin, s.perHour = limits.NewWindow(time.Minute), limits.NewWindow(time.Hour)
 	if s.PerDay == nil {
 		s.PerDay = limits.NewWindow(24 * time.Hour)
 	}
@@ -150,17 +147,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, path, http.StatusUnauthorized, "invalid API token")
 		return
 	}
-	day := "new:" + string(acct[:])
-	if !s.tries.Take("try:"+string(acct[:]), tryPerDay) || !s.PerDay.Take(day, newPerDay) {
-		reply(w, path, http.StatusTooManyRequests, "20 new aliases per day, try again tomorrow")
-		return
-	}
-	alias, _, err := s.DB.NewForToken(r.Context(), tok)
-	if err != nil {
-		s.PerDay.Add(day, -1) // only made aliases count against the day
-	}
+	alias, err := s.PerDay.NewAlias(limits.API, acct, func() (string, error) {
+		alias, _, err := s.DB.NewForToken(r.Context(), tok)
+		return alias, err
+	})
 	switch {
 	case err == nil:
+	case errors.Is(err, limits.ErrAliasLimit), errors.Is(err, limits.ErrAttemptLimit):
+		reply(w, path, http.StatusTooManyRequests, err.Error())
+		return
 	case errors.Is(err, store.ErrNoCredit):
 		reply(w, path, http.StatusPaymentRequired, "no credits left, buy more in the mailcover app or over SSH")
 		return

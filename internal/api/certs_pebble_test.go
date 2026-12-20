@@ -50,7 +50,7 @@ func TestPebble(t *testing.T) {
 		t.Fatalf("fresh certificate is due: %s to %s", c.cert.Leaf.NotBefore, c.cert.Leaf.NotAfter)
 	}
 	// Saved, and a restart loads it without asking the CA again
-	again, err := loadCert(c.Dir+"/"+certFile, "localhost")
+	again, err := loadCert(c.cacheDir()+"/"+certFile, "localhost")
 	if err != nil || !again.Leaf.Equal(c.cert.Leaf) {
 		t.Fatalf("reload: %v", err)
 	}

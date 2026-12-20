@@ -521,3 +521,24 @@ func TestFlowToken(t *testing.T) {
 		t.Fatal("help without token")
 	}
 }
+
+func TestFailedNewDoesNotSpendDailyQuota(t *testing.T) {
+	f := newFlow(t)
+	me := testutil.NewDevice()
+	a, err := f.db.Redeem(me.Signer.PublicKey().Marshal(), "g20-day", 20, 1, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.db.AddAddress(a.ID, "me@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		f.fails(me, "new typo@example.org", "not confirmed")
+		f.fails(me, "new --pull", store.ErrNoPull.Error())
+	}
+	f.must(me, "new me@example.org")
+	after, _ := f.db.Account(a.ID)
+	if after.Credits != 19 {
+		t.Fatalf("credits: %d", after.Credits)
+	}
+}

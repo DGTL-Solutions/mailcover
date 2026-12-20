@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -176,4 +177,43 @@ func hasACMEExt(c *x509.Certificate) bool {
 		}
 	}
 	return false
+}
+
+func TestACMEDirectoryIsolation(t *testing.T) {
+	dir := t.TempDir()
+	stage := &Certs{Host: "api.example.test", Dir: dir, Directory: "https://stage.example.test/dir"}
+	prod := &Certs{Host: stage.Host, Dir: dir}
+	explicit := &Certs{Host: stage.Host, Dir: dir, Directory: acme.LetsEncryptURL}
+	if prod.cacheDir() != explicit.cacheDir() {
+		t.Fatal("production cache depends on explicit default")
+	}
+	for _, c := range []*Certs{stage, prod} {
+		if err := os.MkdirAll(c.cacheDir(), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sk, err := loadOrCreateKey(filepath.Join(stage.cacheDir(), accountFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pk, err := loadOrCreateKey(filepath.Join(prod.cacheDir(), accountFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sk.Equal(pk) {
+		t.Fatal("staging account reused")
+	}
+	der, key := selfSigned(t, stage.Host, time.Now().Add(90*24*time.Hour))
+	for _, path := range []string{stage.cacheDir(), dir} {
+		if err := saveCert(filepath.Join(path, certFile), der, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	stage.Run(ctx)
+	prod.Run(ctx)
+	if stage.cert == nil || prod.cert != nil || !prod.due(time.Now()) {
+		t.Fatal("staging or unscoped certificate reused in production")
+	}
 }

@@ -344,7 +344,7 @@ only it via 127.0.0.1:53. This way no central resolver sees which domains mailco
 | new API tokens per account | 5 per day |
 | API requests per IP | 30 per minute (every request), 8 connections, 2,048 in total, idle connections closed after 5 s |
 | wrong API tokens per IP | 200 per hour, then all its requests wait for the next hour |
-| API requests with a valid token per account | 60 per day; refused ones do not count against the 20 new aliases |
+| Alias creation attempts per account | 60 per day over HTTPS with a valid token and 60 over SSH (including Tor). Only successful creations count toward the shared 20. |
 
 No limit depends on the target address, neither a counter nor a slot: a sender who knows two aliases
 would otherwise see from a rejection or the reply time whether they have the same target. Mails to the same
@@ -633,10 +633,12 @@ clients do not follow redirects.
 - The address travels in the token, sealed with a key from `dk`: the server stores it nowhere, and whoever holds only
   the token cannot read it. The alias is made by the same `NewForAccount` as over SSH: the address must still be
   confirmed (`forget` stops every token for it, until it is confirmed again), one credit, 20 new aliases a day per
-  account, counted together with both SSH listeners. Only made aliases count; refused requests count against a
-  separate 60 a day, which bounds the Argon2id work a leaked token can cause.
+  account, counted together with both SSH listeners. Only successful creations count toward the 20. Separate attempt limits for SSH and HTTPS
+  bound Argon2id work without letting failed API requests exhaust the SSH attempt budget.
 - The token is checked twice: before Argon2id, and again inside the transaction that makes the alias, so a `revoke`
-  that lands meanwhile still stops it. If the client has gone while Argon2id ran, nothing is made or spent.
+  that lands meanwhile still stops it. Cancellation is checked after hashing
+  and again after acquiring the transaction locks, before spending a credit. The issuing SSH device must still
+  be present in the account when a new token is created.
 
 **Server**
 
@@ -649,7 +651,7 @@ clients do not follow redirects.
   gains nothing from the browser of a user. Preflights are answered for the two paths.
 - Only the configured host name gets a certificate and an answer (421 otherwise).
 - Certificate: own small ACME client on `golang.org/x/crypto/acme` (autocert would add `golang.org/x/net`). Account key
-  and certificate in `acme/` in the data directory, 0600. Renewed when a third of its lifetime is left, checked every
+  and certificate in `acme/<SHA-256 of directory URL>/` in the data directory, 0600. Renewed when a third of its lifetime is left, checked every
   hour, failures retried after 2 minutes, doubling up to 1 hour (Let's Encrypt allows 5 failed validations per hour).
   A new certificate is used before it is saved, so a disk that refuses does not turn into an order every few minutes.
   ACME failures go to the journal (they name the host and the CA, never a client). Tested against Pebble

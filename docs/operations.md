@@ -35,6 +35,10 @@ PTR record pointing to the MX name, DNSSEC for the domain.
 API for password managers (optional, `MAILCOVER_API_LISTEN=:443` in `/etc/mailcover.env`): an A record for
 `api.<domain>` (not proxied, `mc dns` prints it) and port 443 open. The certificate comes from Let's Encrypt over
 TLS-ALPN-01 on that port and is renewed by mailcover itself; nothing else listens on 80 or 443.
+For a staging run set `MAILCOVER_ACME_DIRECTORY` to the staging directory URL and restart the service.
+Remove the setting and restart to switch to production. Each directory URL has its own account key and
+certificate cache. Unscoped files in the root of `acme/` are ignored. Check the trusted HTTPS response
+before distributing tokens.
 
 ## Admin
 

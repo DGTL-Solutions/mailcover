@@ -36,7 +36,7 @@ func newFixture(t *testing.T) *fixture {
 	if err := db.AddAddress(a.ID, "me@example.org"); err != nil {
 		t.Fatal(err)
 	}
-	tok, err := db.NewToken(a.ID, "me@example.org")
+	tok, err := db.NewToken(a.ID, a.Labels[0], "me@example.org")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestBodyLimit(t *testing.T) {
 func TestAccountStates(t *testing.T) {
 	f := newFixture(t)
 	// The daily limit is the one the SSH server counts on
-	for range newPerDay {
+	for range 20 {
 		f.srv.PerDay.Add("new:"+string(f.acct[:]), 1)
 	}
 	if res, j := f.addy(f.token); res.StatusCode != 429 || !strings.Contains(fmt.Sprint(j["message"]), "per day") {
@@ -256,7 +256,7 @@ func TestNoCredits(t *testing.T) {
 	db, _ := testutil.NewTestDB(t)
 	a, _ := db.Redeem(testutil.NewDevice().Signer.PublicKey().Marshal(), "g1-api", 1, 1, time.Now())
 	db.AddAddress(a.ID, "me@example.org")
-	tok, _ := db.NewToken(a.ID, "me@example.org")
+	tok, _ := db.NewToken(a.ID, a.Labels[0], "me@example.org")
 	hs := httptest.NewServer(&Server{DB: db, Domain: "mailcover.test"})
 	defer hs.Close()
 	f := &fixture{t: t, db: db, url: hs.URL}

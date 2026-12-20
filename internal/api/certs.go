@@ -9,6 +9,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -45,6 +46,19 @@ type Certs struct {
 	chal *tls.Certificate // TLS-ALPN-01 answer while an authorization is open
 }
 
+// Keep both credentials scoped to the CA. Never import an unscoped certificate:
+// it may have been issued by a staging CA for the same host.
+func (c *Certs) directoryURL() string {
+	if c.Directory == "" {
+		return acme.LetsEncryptURL
+	}
+	return c.Directory
+}
+
+func (c *Certs) cacheDir() string {
+	return filepath.Join(c.Dir, fmt.Sprintf("%x", sha256.Sum256([]byte(c.directoryURL()))))
+}
+
 // TLSConfig serves the certificate, and the challenge certificate to the CA.
 func (c *Certs) TLSConfig() *tls.Config {
 	return &tls.Config{
@@ -76,7 +90,7 @@ func (c *Certs) getCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, er
 // A third, not a fixed number of days: Let's Encrypt is shortening the lifetime of its certificates.
 // Failures are retried with a growing pause, at most an hour.
 func (c *Certs) Run(ctx context.Context) {
-	if cert, err := loadCert(filepath.Join(c.Dir, certFile), c.Host); err == nil {
+	if cert, err := loadCert(filepath.Join(c.cacheDir(), certFile), c.Host); err == nil {
 		c.set(cert)
 	}
 	wait := time.Minute
@@ -121,17 +135,14 @@ func (c *Certs) due(now time.Time) bool {
 }
 
 func (c *Certs) obtain(ctx context.Context) error {
-	if err := os.MkdirAll(c.Dir, 0o700); err != nil {
+	if err := os.MkdirAll(c.cacheDir(), 0o700); err != nil {
 		return err
 	}
-	key, err := loadOrCreateKey(filepath.Join(c.Dir, accountFile))
+	key, err := loadOrCreateKey(filepath.Join(c.cacheDir(), accountFile))
 	if err != nil {
 		return err
 	}
-	cl := &acme.Client{Key: key, DirectoryURL: c.Directory, HTTPClient: c.Client, UserAgent: "mailcover"}
-	if cl.DirectoryURL == "" {
-		cl.DirectoryURL = acme.LetsEncryptURL
-	}
+	cl := &acme.Client{Key: key, DirectoryURL: c.directoryURL(), HTTPClient: c.Client, UserAgent: "mailcover"}
 	if _, err := cl.Register(ctx, &acme.Account{}, acme.AcceptTOS); err != nil && !errors.Is(err, acme.ErrAccountAlreadyExists) {
 		return fmt.Errorf("acme account: %w", err)
 	}
@@ -170,7 +181,7 @@ func (c *Certs) obtain(ctx context.Context) error {
 	// Use it before saving: if the disk refuses, it still serves, and the next try is a renewal at a third of its
 	// lifetime, not a new order every few minutes against the CA's weekly limit.
 	c.set(cert)
-	return saveCert(filepath.Join(c.Dir, certFile), der, certKey)
+	return saveCert(filepath.Join(c.cacheDir(), certFile), der, certKey)
 }
 
 func (c *Certs) authorize(ctx context.Context, cl *acme.Client, u string) error {

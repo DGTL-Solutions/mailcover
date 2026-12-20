@@ -41,13 +41,13 @@ func tokenIndex(t *testing.T, db *DB, acct [32]byte) int {
 
 func TestTokenFlow(t *testing.T) {
 	db, a, pub := tokenAccount(t)
-	if _, err := db.NewToken(a.ID, "other@example.org"); !errors.Is(err, ErrNotVerified) {
+	if _, err := db.NewToken(a.ID, a.Labels[0], "other@example.org"); !errors.Is(err, ErrNotVerified) {
 		t.Fatalf("token for an unconfirmed address: %v", err)
 	}
-	if _, err := db.NewToken([32]byte{1}, "me@example.org"); !errors.Is(err, ErrNoAccount) {
+	if _, err := db.NewToken([32]byte{1}, a.Labels[0], "me@example.org"); !errors.Is(err, ErrNoAccount) {
 		t.Fatalf("token without account: %v", err)
 	}
-	tok, err := db.NewToken(a.ID, "me@example.org")
+	tok, err := db.NewToken(a.ID, a.Labels[0], "me@example.org")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestTokenFlow(t *testing.T) {
 
 func TestTokenRejects(t *testing.T) {
 	db, a, _ := tokenAccount(t)
-	tok, err := db.NewToken(a.ID, "me@example.org")
+	tok, err := db.NewToken(a.ID, a.Labels[0], "me@example.org")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestTokenRejects(t *testing.T) {
 		}
 	}
 	// The sealed address is bound to its record: a token's tail under another token's secret fails
-	tok2, _ := db.NewToken(a.ID, "me@example.org")
+	tok2, _ := db.NewToken(a.ID, a.Labels[0], "me@example.org")
 	raw2, _ := base64.RawURLEncoding.DecodeString(tok2[5:])
 	mixed := append(bytes.Clone(raw2[:tokenSecret]), raw[tokenSecret:]...)
 	if _, _, err := db.TokenAccount("mct1_" + base64.RawURLEncoding.EncodeToString(mixed)); !errors.Is(err, ErrBadToken) {
@@ -127,7 +127,7 @@ func TestTokenRejects(t *testing.T) {
 
 func TestTokenRevokeAndForget(t *testing.T) {
 	db, a, pub := tokenAccount(t)
-	tok, _ := db.NewToken(a.ID, "me@example.org")
+	tok, _ := db.NewToken(a.ID, a.Labels[0], "me@example.org")
 	n := tokenIndex(t, db, a.ID)
 	used := db.count(areaAcct)
 
@@ -181,11 +181,11 @@ func TestTokenRevokeAndForget(t *testing.T) {
 func TestTokenDeviceLimit(t *testing.T) {
 	db, a, _ := tokenAccount(t)
 	for range MaxDev - 1 {
-		if _, err := db.NewToken(a.ID, "me@example.org"); err != nil {
+		if _, err := db.NewToken(a.ID, a.Labels[0], "me@example.org"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.NewToken(a.ID, "me@example.org"); err == nil || !strings.Contains(err.Error(), "5 devices") {
+	if _, err := db.NewToken(a.ID, a.Labels[0], "me@example.org"); err == nil || !strings.Contains(err.Error(), "5 devices") {
 		t.Fatalf("sixth device: %v", err)
 	}
 	// All four tokens can go, the SSH key stays
@@ -203,7 +203,7 @@ func TestTokenDeviceLimit(t *testing.T) {
 // Neither the address nor the secret is on disk. The token record looks like any key record.
 func TestTokenNothingOnDisk(t *testing.T) {
 	db, a, _ := tokenAccount(t)
-	tok, _ := db.NewToken(a.ID, "me@example.org")
+	tok, _ := db.NewToken(a.ID, a.Labels[0], "me@example.org")
 	raw, _ := base64.RawURLEncoding.DecodeString(tok[5:])
 	b, err := os.ReadFile(filepath.Join(db.Dir, DBFile))
 	if err != nil {
@@ -250,8 +250,8 @@ func TestTokenLength(t *testing.T) {
 	if err := db.AddAddress(a.ID, long); err != nil {
 		t.Fatal(err)
 	}
-	t1, _ := db.NewToken(a.ID, "me@example.org")
-	t2, err := db.NewToken(a.ID, long)
+	t1, _ := db.NewToken(a.ID, a.Labels[0], "me@example.org")
+	t2, err := db.NewToken(a.ID, a.Labels[0], long)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestTokenLength(t *testing.T) {
 
 func TestNewForToken(t *testing.T) {
 	db, a, _ := tokenAccount(t)
-	tok, _ := db.NewToken(a.ID, "me@example.org")
+	tok, _ := db.NewToken(a.ID, a.Labels[0], "me@example.org")
 	alias, acct, err := db.NewForToken(context.Background(), tok)
 	if err != nil || acct != a.ID {
 		t.Fatal(err)
@@ -288,5 +288,65 @@ func TestNewForToken(t *testing.T) {
 	}
 	if _, _, err := db.NewForToken(context.Background(), tok); !errors.Is(err, ErrBadToken) {
 		t.Fatalf("revoked: %v", err)
+	}
+}
+
+func TestTokenIssuerRevoked(t *testing.T) {
+	db, a, _ := tokenAccount(t)
+	if err := db.LinkKey(a.ID, a.Labels[0], testPub()); err != nil {
+		t.Fatal(err)
+	}
+	linked, _ := db.Account(a.ID)
+	if err := db.Revoke(a.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	// The SSH session still has the old label. Even a reused slot must not authorize it.
+	if _, err := db.NewToken(a.ID, linked.Labels[1], "me@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	cur, _ := db.Account(a.ID)
+	for _, issuer := range [][4]byte{a.Labels[0], cur.Labels[0]} {
+		if tok, err := db.NewToken(a.ID, issuer, "me@example.org"); !errors.Is(err, ErrNoAccount) || tok != "" {
+			t.Fatalf("invalid issuer accepted: %v", err)
+		}
+	}
+	after, _ := db.Account(a.ID)
+	if *after != *cur {
+		t.Fatal("failed issuance changed account")
+	}
+}
+
+func TestCancelWhileWaitingForFileLock(t *testing.T) {
+	db, a, _ := tokenAccount(t)
+	tok, err := db.NewToken(a.ID, a.Labels[0], "me@example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	err = db.locked(func() error {
+		go func() { _, _, e := db.NewForToken(ctx, tok); done <- e }()
+		// tx takes the write lock after hashing, then waits for our file lock.
+		end := time.Now().Add(15 * time.Second)
+		for db.mu.TryRLock() {
+			db.mu.RUnlock()
+			if time.Now().After(end) {
+				return errors.New("transaction did not start")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		cancel()
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled transaction: %v", err)
+	}
+	after, _ := db.Account(a.ID)
+	if after.Credits != a.Credits || db.count(areaAlias) != 0 {
+		t.Fatal("cancelled request spent credit or created alias")
 	}
 }
