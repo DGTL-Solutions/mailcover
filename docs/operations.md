@@ -67,7 +67,7 @@ to the previous binary, and the tag is never tried again. The data file is kept 
 A compromised CI or a stolen GitHub login alone therefore gets nothing onto the server. If the newest tag
 fails, the VM takes the next older valid one, so an unsigned tag (such as `v999.0.0`) cannot hold up
 updates. Once its signature check has failed, it is not fetched again (`mc-update --status` lists it under
-"unsigniert", unsigned).
+"unsigned").
 
 To check that a release matches the source code: `./deploy/release.sh --check v2.0.5`.
 
