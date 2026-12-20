@@ -4,3 +4,7 @@
 /deploy/fcos/out
 deploy/fcos/out/
 /dist
+
+# iOS app: the Xcode project is generated from ios/project.yml
+/ios/.build
+/ios/Mailcover.xcodeproj

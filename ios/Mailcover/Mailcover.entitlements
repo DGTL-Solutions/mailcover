@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The keychain group the account key lives in (Identity): unlike the team's keychain group it moves along with
+	     an app transfer to another developer account, so the account stays on the phone. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$(MAILCOVER_BUNDLE_ID)</string>
+	</array>
+</dict>
+</plist>

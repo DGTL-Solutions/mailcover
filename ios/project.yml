@@ -1,0 +1,64 @@
+name: Mailcover
+options:
+  bundleIdPrefix: de.mailcover
+  developmentLanguage: en
+  deploymentTarget:
+    iOS: '26.1'
+settings:
+  base:
+    SWIFT_VERSION: '5.0'
+    MARKETING_VERSION: '1.0'
+    CURRENT_PROJECT_VERSION: '1'
+    # The one place the bundle ID lives. App group and keychain derive from it, so a move to another developer
+    # account changes nothing here.
+    MAILCOVER_BUNDLE_ID: de.mailcover.app
+    SWIFT_EMIT_LOC_STRINGS: YES
+    LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+targets:
+  Mailcover:
+    type: application
+    platform: iOS
+    sources: [Mailcover]
+    settings:
+      base:
+        PRODUCT_NAME: Mailcover
+        PRODUCT_BUNDLE_IDENTIFIER: $(MAILCOVER_BUNDLE_ID)
+        CODE_SIGN_ENTITLEMENTS: Mailcover/Mailcover.entitlements
+        TARGETED_DEVICE_FAMILY: '1,2'
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: mailcover
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+    info:
+      path: Mailcover/Info.plist
+      properties:
+        # The SSH connection uses only CryptoKit, which is part of iOS: no encryption of its own.
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleDevelopmentRegion: en
+        # The app group the account key lives in (Identity.appGroup): it moves along with an app transfer.
+        MailcoverAppGroup: group.$(MAILCOVER_BUNDLE_ID)
+        # "Open wallet" asks iOS whether a Monero wallet is installed.
+        LSApplicationQueriesSchemes: [monero]
+  MailcoverTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [MailcoverTests]
+    dependencies:
+      - target: Mailcover
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: $(MAILCOVER_BUNDLE_ID).tests
+schemes:
+  Mailcover:
+    build:
+      targets:
+        Mailcover: all
+        MailcoverTests: [test]
+    test:
+      targets: [MailcoverTests]

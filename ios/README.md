@@ -1,0 +1,21 @@
+# mailcover for iPhone and iPad
+
+The same service as `ssh ssh.mailcover.de`, as an app. SwiftUI only, no third-party packages, iOS and iPadOS 26.1 and later.
+
+- **Its own SSH client** ([`Core/SSH`](Mailcover/Core/SSH)), made of Network.framework and CryptoKit: post-quantum key exchange (`mlkem768x25519-sha256`, falling back to `curve25519-sha256`), `aes256-gcm@openssh.com`, and a pinned `ssh-ed25519` host key. A server with a different key never receives anything.
+- **The key is the account.** It is generated on first launch and stored in this device's keychain only. It never goes to iCloud Keychain or a backup. A new phone joins with a link code.
+- **The aliases list lives only on the phone.** The server has no list. The app writes down every alias it makes, every address it confirms and every voucher it buys, in one file that is kept out of backups. You can export it as text.
+- **New Alias** is also an App Intent, so it works with Siri, Spotlight, the Action button and the Shortcuts app.
+
+## Build
+
+```sh
+cd ios
+xcodegen generate                     # after every change to project.yml
+open Mailcover.xcodeproj              # scheme Mailcover
+xcrun swift Scripts/GenerateIcon.swift  # redraws the app icon
+```
+
+Tests: `xcodebuild -project Mailcover.xcodeproj -scheme Mailcover -destination 'platform=iOS Simulator,name=iPhone 17' test`.
+
+The bundle ID is set only in `project.yml` (`MAILCOVER_BUNDLE_ID`). The account key is kept in the app group `group.<bundle ID>`, so it survives a transfer of the app to another developer account.
