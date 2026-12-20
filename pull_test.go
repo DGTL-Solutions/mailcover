@@ -377,9 +377,10 @@ func waitRunning(t *testing.T, b *Boxes, n int) {
 }
 
 func shortPull(t *testing.T, idle, max time.Duration) {
-	oi, om := pullIdle, pullMax
-	pullIdle, pullMax = idle, max
-	t.Cleanup(func() { pullIdle, pullMax = oi, om })
+	oi, om := pullIdle.Load(), pullMax.Load()
+	pullIdle.Store(int64(idle))
+	pullMax.Store(int64(max))
+	t.Cleanup(func() { pullIdle.Store(oi); pullMax.Store(om) })
 }
 
 // Wer nicht liest, hält keinen der gemeinsamen Abruf-Plätze: Nach pullIdle ohne Fortschritt ist

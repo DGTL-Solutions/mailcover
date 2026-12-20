@@ -642,8 +642,8 @@ func (d *SSHD) syncBox(a *Account) error {
 // rückt nach jedem geschriebenen Stück um pullIdle vor, höchstens bis pullMax: Wer nicht liest, hält
 // keinen der pullPulls Plätze.
 func (d *SSHD) pull(ch ssh.Channel, pub []byte, extend func(time.Duration)) (string, int) {
-	end := time.Now().Add(pullMax)
-	alive := func() { extend(min(pullIdle, time.Until(end))) }
+	idle, end := time.Duration(pullIdle.Load()), time.Now().Add(time.Duration(pullMax.Load()))
+	alive := func() { extend(min(idle, time.Until(end))) }
 	alive()
 	if d.Boxes == nil {
 		return "pull is not available", 1

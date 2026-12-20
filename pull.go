@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -48,11 +49,14 @@ const (
 	pullPulls   = 2         // gleichzeitige pull-Abrufe insgesamt, je Postfach einer
 )
 
-// Frist für pull: Ohne Fortschritt nach pullIdle Schluss, sonst nach pullMax. Variablen für Tests.
-var (
-	pullIdle = time.Minute
-	pullMax  = 10 * time.Minute
-)
+// Frist für pull: Ohne Fortschritt nach pullIdle Schluss, sonst nach pullMax. Atomar, weil Tests sie
+// kürzer stellen und Server-Goroutinen einen Test überdauern können.
+var pullIdle, pullMax atomic.Int64 // Nanosekunden
+
+func init() {
+	pullIdle.Store(int64(time.Minute))
+	pullMax.Store(int64(10 * time.Minute))
+}
 
 var (
 	errNeedEd25519 = errors.New("pull needs an ed25519 key: ssh-keygen -t ed25519 -f ~/.ssh/mailcover")
