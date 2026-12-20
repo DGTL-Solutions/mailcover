@@ -455,7 +455,7 @@ func (d *SSHD) buy(arg string) (string, int) {
 	if n == uint64(pkgPull) {
 		credits = pullCredits
 	}
-	if !d.DB.CanSell(credits) {
+	if !d.DB.CanSell(credits) || n == uint64(pkgPull) && !d.Boxes.CanSell(time.Now()) {
 		return "sold out for now, please try again later", 1
 	}
 	v, addr, amount, err := d.Pay.Quote(uint32(n))

@@ -33,6 +33,7 @@ type Server struct {
 	Codes     *Codes
 	TXT       TXTLookup
 	Boxes     *Boxes // Pull-Postfächer, nil = Pull aus
+	PullPerIP int64  // Pull-Bytes je Absender-IP und Stunde, 0 = pullPerIP
 	Relay     interface {
 		Deliver(context.Context, string, []byte) error
 	}
@@ -43,6 +44,7 @@ type Server struct {
 	mu        sync.Mutex
 	perIP     map[string]int
 	hourly    *window
+	pullBytes *window // Pull-Bytes je Absender-IP und Stunde
 	cmdTimout time.Duration
 }
 
@@ -71,6 +73,9 @@ func (s *Server) init() {
 	if s.PerHour == 0 {
 		s.PerHour = 50
 	}
+	if s.PullPerIP == 0 {
+		s.PullPerIP = pullPerIP
+	}
 	if s.cmdTimout == 0 {
 		s.cmdTimout = 5 * time.Minute
 	}
@@ -78,6 +83,7 @@ func (s *Server) init() {
 	s.inflight = make(chan struct{}, s.Inflight)
 	s.perIP = map[string]int{}
 	s.hourly = newWindow(time.Hour)
+	s.pullBytes = newWindow(time.Hour)
 	s.mem.free = s.Budget
 }
 
@@ -137,7 +143,7 @@ func (s *Server) accept(c net.Conn) {
 	}()
 	end := time.Now().Add(30 * time.Minute) // harte Obergrenze pro Sitzung
 	c.SetWriteDeadline(end)
-	(&session{s: s, conn: c, end: end}).run()
+	(&session{s: s, conn: c, end: end, ip: ipKey(c.RemoteAddr())}).run()
 }
 
 type session struct {
@@ -156,6 +162,7 @@ type session struct {
 	hasRcpt  bool
 	errCount int
 	end      time.Time // Ende der Sitzung, gilt für jede Lese-Frist
+	ip       string    // Absender, IPv6 je /64
 	err      error     // Schreibfehler: Sitzung beenden
 }
 
@@ -397,7 +404,7 @@ func (ss *session) data() {
 		var code int
 		var text string
 		if isPull(ss.target) {
-			code, text = s.store(ss.target, buf.b)
+			code, text = s.store(ss.ip, ss.target, buf.b)
 		} else {
 			code, text = s.deliver(ss.target, buf.b)
 		}
@@ -540,12 +547,23 @@ func (s *Server) route(addr string) (code int, text string, kind int, target str
 }
 
 // store legt eine Pull-Mail verschlüsselt ab. Abgelaufen sieht aus wie unbekannt.
-func (s *Server) store(target string, msg []byte) (int, string) {
+func (s *Server) store(ip, target string, msg []byte) (int, string) {
 	k, ok := pullKeyFromTarget(target)
 	if !ok {
+		clear(msg)
 		return 451, "4.3.0 Try again later"
 	}
-	switch err := s.Boxes.Store(k, msg, time.Now()); {
+	// Ein Absender füllt in der Stunde höchstens pullPerIP, gezählt in KB
+	kb := len(msg)>>10 + 1
+	if int64(s.pullBytes.add(ip, 0)+kb) > s.PullPerIP>>10 {
+		clear(msg)
+		return 451, "4.7.0 Too much mail from you, try again later"
+	}
+	err := s.Boxes.Store(k, msg, time.Now())
+	if err == nil {
+		s.pullBytes.add(ip, kb)
+	}
+	switch {
 	case err == nil:
 		return 250, "2.0.0 OK"
 	case errors.Is(err, errBoxExpired):
@@ -553,7 +571,7 @@ func (s *Server) store(target string, msg []byte) (int, string) {
 	case errors.Is(err, errBoxFull):
 		return 452, "4.2.2 Mailbox full"
 	case errors.Is(err, errDiskFull):
-		return 452, "4.3.1 Insufficient system storage"
+		return 452, "4.3.1 Insufficient system storage, try again later"
 	default:
 		return 451, "4.3.0 Try again later"
 	}

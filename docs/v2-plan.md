@@ -473,7 +473,18 @@ Roh geht es auch ohne unser Programm: `ssh … pull` gibt ein tar mit `<id>.age`
   64-KiB-Blöcke). Eigene Umsetzung in `age.go`, nur `x/crypto`; gegen filippo.io/age in beide Richtungen
   geprüft. Die `X-Mailcover-Alias`-Kopfzeile ist mitverschlüsselt.
 - Postfach: Ordner `HMAC(dk, Schlüssel)`, darin `until` (bezahlt bis) und `<zufällige id>.age`. Geschrieben
-  über Zwischendatei und rename, nie halb. Höchstens 200 MB je Postfach (452, Absender versucht später).
+  über Zwischendatei und rename, nie halb.
+- **Gegen Vollspammen der Pull-Platte** (alle Ablehnungen vorübergehend, 4xx, der Absender versucht später):
+  - Je Postfach höchstens 200 MB.
+  - Jedes bezahlte Postfach hat 30 MB garantiert, genug für eine Mail in voller Größe (25 MB). Darüber wächst
+    es nur aus dem gemeinsamen Rest, und nur solange allen anderen bezahlten Postfächern ihre 30 MB frei
+    bleiben. Wer viele Postfächer flutet, füllt höchstens den Rest, kein anderes fällt unter seinen Boden.
+  - Kapazität: Plattengröße minus 2 GB, die immer frei bleiben. Bei 20 GB also rund 18 GB.
+  - Verkauft wird Pull nur, solange alle garantierten Böden zusammen höchstens die halbe Kapazität belegen
+    (bei 20 GB rund 300 Postfächer). Die andere Hälfte ist der gemeinsame Puffer. Mehr Kunden: Platte vergrößern.
+  - Je Absender-IP (IPv6 je /64) höchstens 100 MB Pull-Mail pro Stunde, je Postfach wie bei Weiterleitungen
+    höchstens 300 Mails pro Stunde und je Alias 50.
+  - Der Stand wird im Speicher mitgezählt und beim Start und alle 10 Minuten von der Platte neu gelesen.
 - Abgelaufen oder nie bezahlt: 550 wie unbekannt. Nach 72 h löscht der Server jede Mail, abgeholt oder nicht.
   Postfächer 30 Tage nach Ablauf ganz.
 - Pull-Platte: eigene virtuelle Platte (scsi1, `backup=0`), sonst läge Chiffretext 7 Tage im PBS-Backup.

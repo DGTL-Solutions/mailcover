@@ -34,7 +34,9 @@ const (
 	pullBatch   = 64 << 20  // höchstens so viel je pull
 	pullCredits = 20        // im Pull-Jahr enthaltene Aliasse
 	pullDays    = 365
-	pullReserve = 2 << 30 // so viel bleibt auf der Pull-Platte immer frei
+	pullReserve = 2 << 30   // so viel bleibt auf der Pull-Platte immer frei, gehört zu keinem Postfach
+	pullFloor   = 30 << 20  // eine Mail in voller Größe (25 MB) passt immer; so viel bekommt jedes bezahlte Postfach immer, egal was andere tun
+	pullPerIP   = 100 << 20 // je Absender-IP (IPv6 je /64) und Stunde in Pull-Postfächer
 )
 
 var (
@@ -93,14 +95,90 @@ func (db *DB) BoxID(k [32]byte) string {
 }
 
 // Boxes verwaltet die Postfächer unter Dir.
+//
+// Gegen Vollspammen: Jedes bezahlte Postfach hat einen garantierten Boden (pullFloor). Darüber
+// wächst es bis Quota nur aus dem gemeinsamen Rest, und nur solange allen anderen bezahlten
+// Postfächern ihr Boden frei bleibt. Wer viele Postfächer flutet, füllt also höchstens den Rest;
+// kein Postfach fällt dadurch unter seinen Boden. Verkauft wird Pull nur, solange die Böden
+// aller Postfächer zusammen höchstens die halbe Kapazität belegen (CanSell).
 type Boxes struct {
 	Dir   string
 	DB    *DB
 	Quota int64 // je Postfach, 0 = pullQuota
+	Floor int64 // garantiert je Postfach, 0 = pullFloor
+	Cap   int64 // für Pull nutzbar, 0 = Plattengröße minus pullReserve
 	mu    sync.Mutex
+	idx   map[string]*boxState // Ordnername -> Stand, beim ersten Zugriff von der Platte gelesen
+	total int64
+}
+
+type boxState struct {
+	used  int64
+	until uint32
 }
 
 func (b *Boxes) dir(k [32]byte) string { return filepath.Join(b.Dir, b.DB.BoxID(k)) }
+
+func (b *Boxes) limits() (quota, floor int64) {
+	quota, floor = b.Quota, b.Floor
+	if quota == 0 {
+		quota = pullQuota
+	}
+	if floor == 0 {
+		floor = pullFloor
+	}
+	return
+}
+
+// load liest den Stand aller Postfächer. Nur unter b.mu.
+func (b *Boxes) load() {
+	if b.idx != nil {
+		return
+	}
+	b.idx, b.total = map[string]*boxState{}, 0
+	if b.Cap == 0 {
+		if size, err := diskSize(b.Dir); err == nil && size > pullReserve {
+			b.Cap = int64(size - pullReserve)
+		}
+	}
+	boxes, _ := os.ReadDir(b.Dir)
+	for _, bx := range boxes {
+		if !bx.IsDir() {
+			continue
+		}
+		d := filepath.Join(b.Dir, bx.Name())
+		st := &boxState{until: readUntil(d)}
+		ents, _ := os.ReadDir(d)
+		for _, e := range ents {
+			if i, err := e.Info(); err == nil && strings.HasSuffix(e.Name(), ".age") {
+				st.used += i.Size()
+			}
+		}
+		b.idx[bx.Name()] = st
+		b.total += st.used
+	}
+}
+
+func (b *Boxes) state(name string) *boxState {
+	b.load()
+	st := b.idx[name]
+	if st == nil {
+		st = &boxState{}
+		b.idx[name] = st
+	}
+	return st
+}
+
+// reservedFor: Böden der anderen bezahlten Postfächer, die noch nicht belegt sind.
+func (b *Boxes) reservedFor(self string, today uint32, floor int64) int64 {
+	var r int64
+	for name, st := range b.idx {
+		if name != self && st.until >= today && st.used < floor {
+			r += floor - st.used
+		}
+	}
+	return r
+}
 
 // Renew setzt das bezahlte Ende eines Postfachs und legt es an.
 func (b *Boxes) Renew(k [32]byte, until uint32) error {
@@ -108,10 +186,33 @@ func (b *Boxes) Renew(k [32]byte, until uint32) error {
 	if err := os.MkdirAll(d, 0o700); err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(d, "until"), []byte(strconv.FormatUint(uint64(until), 10)))
+	if err := writeFileAtomic(filepath.Join(d, "until"), []byte(strconv.FormatUint(uint64(until), 10))); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	b.state(filepath.Base(d)).until = until
+	b.mu.Unlock()
+	return nil
 }
 
-func (b *Boxes) until(d string) uint32 {
+// CanSell sagt, ob noch ein Postfach mit vollem Boden Platz hat: alle Böden zusammen
+// höchstens die halbe Kapazität, der Rest bleibt gemeinsamer Puffer.
+func (b *Boxes) CanSell(now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.load()
+	_, floor := b.limits()
+	today := uint32(now.Unix() / 86400)
+	n := int64(1)
+	for _, st := range b.idx {
+		if st.until >= today {
+			n++
+		}
+	}
+	return b.Cap > 0 && n*floor <= b.Cap/2
+}
+
+func readUntil(d string) uint32 {
 	s, err := os.ReadFile(filepath.Join(d, "until"))
 	if err != nil {
 		return 0
@@ -123,7 +224,13 @@ func (b *Boxes) until(d string) uint32 {
 // Store verschlüsselt msg an k und legt es ab. msg wird danach gelöscht.
 func (b *Boxes) Store(k [32]byte, msg []byte, now time.Time) error {
 	d := b.dir(k)
-	if int64(b.until(d)) < now.Unix()/86400 {
+	name := filepath.Base(d)
+	today := uint32(now.Unix() / 86400)
+	b.mu.Lock()
+	paid := b.state(name).until >= today
+	b.mu.Unlock()
+	if !paid {
+		clear(msg)
 		return errBoxExpired
 	}
 	ct, err := ageEncrypt(sshWire(k), msg)
@@ -131,21 +238,31 @@ func (b *Boxes) Store(k [32]byte, msg []byte, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	n := int64(len(ct))
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	quota := b.Quota
-	if quota == 0 {
-		quota = pullQuota
-	}
-	if used, _ := b.usage(d); used+int64(len(ct)) > quota {
+	st := b.state(name)
+	quota, floor := b.limits()
+	switch {
+	case st.used+n > quota:
 		return errBoxFull
+	case st.used+n <= floor:
+		// garantiert
+	case b.total+n+b.reservedFor(name, today, floor) > b.Cap:
+		return errDiskFull
 	}
-	if free, err := diskFree(b.Dir); err != nil || free < pullReserve+uint64(len(ct)) {
+	// Letzte Sicherung, falls die Platte anders voll ist als gedacht
+	if free, err := diskFree(b.Dir); err != nil || free < uint64(n)+pullReserve/4 {
 		return errDiskFull
 	}
 	id := make([]byte, 16)
 	rand.Read(id)
-	return writeFileAtomic(filepath.Join(d, hex.EncodeToString(id)+".age"), ct)
+	if err := writeFileAtomic(filepath.Join(d, hex.EncodeToString(id)+".age"), ct); err != nil {
+		return err
+	}
+	st.used += n
+	b.total += n
+	return nil
 }
 
 type pulled struct {
@@ -197,6 +314,9 @@ func (b *Boxes) List(k [32]byte) ([]pulled, bool, error) {
 // Ack löscht abgeholte Mails. Unbekannte IDs werden still übergangen.
 func (b *Boxes) Ack(k [32]byte, ids []string) int {
 	d := b.dir(k)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	st := b.state(filepath.Base(d))
 	n := 0
 	for _, id := range ids {
 		if len(id) != 32 {
@@ -205,20 +325,29 @@ func (b *Boxes) Ack(k [32]byte, ids []string) int {
 		if _, err := hex.DecodeString(id); err != nil {
 			continue
 		}
-		if os.Remove(filepath.Join(d, id+".age")) == nil {
+		if b.remove(st, filepath.Join(d, id+".age")) {
 			n++
 		}
 	}
 	return n
 }
 
-// Usage: belegte Bytes und Anzahl Mails.
-func (b *Boxes) Usage(k [32]byte) (int64, int) {
-	return b.usage(b.dir(k))
+// remove löscht eine Datei und zieht ihre Größe ab. Nur unter b.mu.
+func (b *Boxes) remove(st *boxState, path string) bool {
+	i, err := os.Stat(path)
+	if err != nil || os.Remove(path) != nil {
+		return false
+	}
+	if strings.HasSuffix(path, ".age") {
+		st.used -= i.Size()
+		b.total -= i.Size()
+	}
+	return true
 }
 
-func (b *Boxes) usage(d string) (int64, int) {
-	ents, _ := os.ReadDir(d)
+// Usage: belegte Bytes und Anzahl Mails.
+func (b *Boxes) Usage(k [32]byte) (int64, int) {
+	ents, _ := os.ReadDir(b.dir(k))
 	var sum int64
 	n := 0
 	for _, e := range ents {
@@ -231,24 +360,26 @@ func (b *Boxes) usage(d string) (int64, int) {
 }
 
 // Sweep löscht Mails älter als PullTTL und Postfächer, die seit pullGrace Tagen abgelaufen sind.
+// Danach wird der Stand neu von der Platte gelesen, damit sich keine Zählfehler halten.
 func (b *Boxes) Sweep(now time.Time) {
-	boxes, _ := os.ReadDir(b.Dir)
-	for _, bx := range boxes {
-		d := filepath.Join(b.Dir, bx.Name())
-		if !bx.IsDir() {
-			continue
-		}
-		if int64(b.until(d))+pullGrace < now.Unix()/86400 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.load()
+	for name, st := range b.idx {
+		d := filepath.Join(b.Dir, name)
+		if int64(st.until)+pullGrace < now.Unix()/86400 {
 			os.RemoveAll(d)
 			continue
 		}
 		ents, _ := os.ReadDir(d)
 		for _, e := range ents {
 			if i, err := e.Info(); err == nil && e.Name() != "until" && now.Sub(i.ModTime()) > PullTTL {
-				os.Remove(filepath.Join(d, e.Name()))
+				b.remove(st, filepath.Join(d, e.Name()))
 			}
 		}
 	}
+	b.idx = nil
+	b.load()
 }
 
 // diskFree liefert die freien Bytes der Platte unter dir. Eine Variable, damit Tests sie ersetzen können.
@@ -258,6 +389,15 @@ var diskFree = func(dir string) (uint64, error) {
 		return 0, err
 	}
 	return st.Bavail * uint64(st.Bsize), nil
+}
+
+// diskSize liefert die Größe der Platte unter dir.
+var diskSize = func(dir string) (uint64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return 0, err
+	}
+	return st.Blocks * uint64(st.Bsize), nil
 }
 
 // writeFileAtomic schreibt über eine Zwischendatei, damit nie eine halbe Mail sichtbar ist.

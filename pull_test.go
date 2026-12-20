@@ -138,7 +138,7 @@ func TestPullExpiryAndSweep(t *testing.T) {
 	}
 	old := diskFree
 	t.Cleanup(func() { diskFree = old })
-	diskFree = func(string) (uint64, error) { return pullReserve, nil }
+	diskFree = func(string) (uint64, error) { return pullReserve / 4, nil }
 	if err := b.Store(k, []byte("x"), now); err != errDiskFull {
 		t.Fatalf("volle Platte: %v", err)
 	}
@@ -174,5 +174,92 @@ func TestSyncRound(t *testing.T) {
 	got, _ := os.ReadFile(filepath.Join(md, "new", "1700000000."+ids[0]+".mailcover"))
 	if string(got) != "Subject: a\r\n\r\nb\r\n" {
 		t.Fatalf("%q", got)
+	}
+}
+
+func pullKey() [32]byte {
+	var k [32]byte
+	copy(k[:], newDevice().priv.Public().(ed25519.PublicKey))
+	return k
+}
+
+// Wer viele Postfächer flutet, nimmt den anderen nie ihren Boden.
+func TestPullFloorAndPool(t *testing.T) {
+	db, _ := newTestDB(t)
+	now := time.Now()
+	today := uint32(now.Unix() / 86400)
+	ovh, _ := ageEncrypt(sshWire(pullKey()), nil)
+	msg := func() []byte { return make([]byte, 1000-len(ovh)) } // Chiffretext genau 1000 Byte
+	b := &Boxes{Dir: t.TempDir(), DB: db, Floor: 1000, Quota: 5000, Cap: 6000}
+	A, B, C := pullKey(), pullKey(), pullKey()
+	for _, k := range [][32]byte{A, B} {
+		b.Renew(k, today)
+	}
+	if !b.CanSell(now) {
+		t.Fatal("dritter Platz sollte frei sein") // 3 Böden = 3000 = Cap/2
+	}
+	b.Renew(C, today)
+	if b.CanSell(now) {
+		t.Fatal("vierter Platz verkauft")
+	}
+	// A nimmt den ganzen Rest, B und C behalten je 1000
+	for i := range 4 {
+		if err := b.Store(A, msg(), now); err != nil {
+			t.Fatalf("A %d: %v", i, err)
+		}
+	}
+	if err := b.Store(A, msg(), now); err != errDiskFull {
+		t.Fatalf("A über den Rest: %v", err)
+	}
+	if err := b.Store(B, msg(), now); err != nil {
+		t.Fatalf("B im Boden: %v", err)
+	}
+	if err := b.Store(B, msg(), now); err != errDiskFull {
+		t.Fatalf("B über Boden bei vollem Rest: %v", err)
+	}
+	if err := b.Store(C, msg(), now); err != nil {
+		t.Fatalf("C im Boden: %v", err)
+	}
+	// Nach Neustart derselbe Stand
+	b2 := &Boxes{Dir: b.Dir, DB: db, Floor: 1000, Quota: 5000, Cap: 6000}
+	if err := b2.Store(A, msg(), now); err != errDiskFull {
+		t.Fatalf("nach Neustart: %v", err)
+	}
+	// A holt ab, damit ist wieder Platz für B
+	list, _, _ := b2.List(A)
+	var ids []string
+	for _, m := range list {
+		ids = append(ids, m.ID)
+	}
+	if n := b2.Ack(A, ids); n != 4 {
+		t.Fatal(n)
+	}
+	if err := b2.Store(B, msg(), now); err != nil {
+		t.Fatalf("B nach ack: %v", err)
+	}
+	// Abgelaufene Postfächer reservieren nichts mehr
+	b2.Renew(C, today-1)
+	if !b2.CanSell(now) {
+		t.Fatal("Platz von C nicht frei")
+	}
+}
+
+func TestPullPerSender(t *testing.T) {
+	db, _ := newTestDB(t)
+	s := &Server{Boxes: &Boxes{Dir: t.TempDir(), DB: db, Cap: 1 << 30}, PullPerIP: 10 << 10}
+	s.init()
+	k := pullKey()
+	s.Boxes.Renew(k, uint32(time.Now().Unix()/86400))
+	target := pullTarget(k)
+	for i := range 3 {
+		if c, _ := s.store("192.0.2.1", target, make([]byte, 3000)); c != 250 {
+			t.Fatalf("%d: %d", i, c)
+		}
+	}
+	if c, _ := s.store("192.0.2.1", target, make([]byte, 3000)); c != 451 {
+		t.Fatalf("über der Grenze: %d", c)
+	}
+	if c, _ := s.store("198.51.100.1", target, make([]byte, 3000)); c != 250 {
+		t.Fatalf("anderer Absender: %d", c)
 	}
 }
