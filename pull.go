@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -33,12 +34,14 @@ const (
 	pullBatch   = 64 << 20  // höchstens so viel je pull
 	pullCredits = 20        // im Pull-Jahr enthaltene Aliasse
 	pullDays    = 365
+	pullReserve = 2 << 30 // so viel bleibt auf der Pull-Platte immer frei
 )
 
 var (
 	errNeedEd25519 = errors.New("pull needs an ed25519 key: ssh-keygen -t ed25519 -f ~/.ssh/mailcover")
 	errBoxFull     = errors.New("mailbox full, pull first")
 	errBoxExpired  = errors.New("mailbox expired")
+	errDiskFull    = errors.New("pull disk full")
 )
 
 func isPull(target string) bool { return strings.HasPrefix(target, pullPrefix) }
@@ -136,6 +139,9 @@ func (b *Boxes) Store(k [32]byte, msg []byte, now time.Time) error {
 	}
 	if used, _ := b.usage(d); used+int64(len(ct)) > quota {
 		return errBoxFull
+	}
+	if free, err := diskFree(b.Dir); err != nil || free < pullReserve+uint64(len(ct)) {
+		return errDiskFull
 	}
 	id := make([]byte, 16)
 	rand.Read(id)
@@ -245,7 +251,16 @@ func (b *Boxes) Sweep(now time.Time) {
 	}
 }
 
-// writeAtomic schreibt über eine Zwischendatei, damit nie eine halbe Mail sichtbar ist.
+// diskFree liefert die freien Bytes der Platte unter dir. Eine Variable, damit Tests sie ersetzen können.
+var diskFree = func(dir string) (uint64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return 0, err
+	}
+	return st.Bavail * uint64(st.Bsize), nil
+}
+
+// writeFileAtomic schreibt über eine Zwischendatei, damit nie eine halbe Mail sichtbar ist.
 func writeFileAtomic(path string, data []byte) error {
 	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)

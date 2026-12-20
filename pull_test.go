@@ -136,6 +136,12 @@ func TestPullExpiryAndSweep(t *testing.T) {
 	if err := b.Store(k, make([]byte, 4096), now); err != errBoxFull {
 		t.Fatalf("Quote: %v", err)
 	}
+	old := diskFree
+	t.Cleanup(func() { diskFree = old })
+	diskFree = func(string) (uint64, error) { return pullReserve, nil }
+	if err := b.Store(k, []byte("x"), now); err != errDiskFull {
+		t.Fatalf("volle Platte: %v", err)
+	}
 }
 
 // syncRound mit einer tar-Datei statt ssh: entschlüsselt in den Maildir, Fremdes bleibt liegen.

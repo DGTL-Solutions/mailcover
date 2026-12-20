@@ -552,6 +552,8 @@ func (s *Server) store(target string, msg []byte) (int, string) {
 		return 550, "5.1.1 User unknown"
 	case errors.Is(err, errBoxFull):
 		return 452, "4.2.2 Mailbox full"
+	case errors.Is(err, errDiskFull):
+		return 452, "4.3.1 Insufficient system storage"
 	default:
 		return 451, "4.3.0 Try again later"
 	}
