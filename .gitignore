@@ -8,3 +8,4 @@ deploy/fcos/out/
 # iOS app: the Xcode project is generated from ios/project.yml
 /ios/.build
 /ios/Mailcover.xcodeproj
+__pycache__/
