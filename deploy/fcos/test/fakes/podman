@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Fake für podman: Der Go-Container führt sein Skript direkt auf dem Host aus (mit den Fakes für git und
+# gpg), cosign besteht nur für Tags mit dem Merkmal sigstore.
+. "$(dirname "$0")/lib.sh"
+args=("$@"); vol=; img=
+for ((i=0; i<${#args[@]}; i++)); do
+  case "${args[i]}" in -v) vol=${args[i+1]} ;; *golang*) img=go ;; *cosign*) img=cosign ;; esac
+done
+host=${vol%%:*}
+if [ "$img" = go ]; then
+  script=${args[${#args[@]}-1]}
+  echo "GO $(tr '\n' ' ' <<<"$script")" >>"$CALLS"
+  cd "$host" || exit 1
+  exec bash -euo pipefail -c "${script//\/w/$host}"
+fi
+tag=$(basename "$host"); tag=${tag#rel-}
+echo "COSIGN $tag" >>"$CALLS"
+has "$tag" sigstore

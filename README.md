@@ -150,7 +150,10 @@ Prüfsummen über Sigstore. Die VM prüft alle 15 Minuten (`mc-update`) und spie
 
 Danach Neustart und Prüfung von Port 25 und 22. Kommt der Dienst nicht hoch, geht es automatisch zurück
 auf das vorige Programm, und der Tag wird nicht wieder versucht. Die Datei bleibt bei jedem Update erhalten.
-Ein kompromittiertes CI oder ein gestohlener GitHub-Zugang allein bringt so nichts auf den Server.
+Ein kompromittiertes CI oder ein gestohlener GitHub-Zugang allein bringt so nichts auf den Server. Fällt
+der neueste Tag durch, nimmt die VM den nächstälteren gültigen; ein unsignierter Tag (etwa `v999.0.0`)
+hält so keine Updates auf. Ist seine Signaturprüfung einmal fehlgeschlagen, wird er nicht wieder geholt
+(`mc-update --status` zeigt ihn unter „unsigniert“).
 
 Vergleichen, ob ein Release zum Quellcode passt: `./deploy/release.sh --check v2.0.1`.
 

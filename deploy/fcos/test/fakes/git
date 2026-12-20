@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Fake für git: ls-remote liest $FIX, verify-tag gibt VALIDSIG nur für Tags mit dem Merkmal signed aus,
+# checkout legt ein deploy/release.sh an, das einen Build mit festem Inhalt je Tag schreibt.
+. "$(dirname "$0")/lib.sh"
+[ "$1" = -c ] && shift 2
+case $1 in
+  ls-remote) awk '{printf "%s\trefs/tags/%s\n", $2, $1}' "$FIX" ;;
+  init) mkdir -p "$3" ;;
+  fetch) t=${!#}; t=${t##*:refs/tags/}; echo "FETCH $t" >>"$CALLS"; ! has "$t" fetchfail ;;
+  verify-tag) has "$3" signed && echo "[GNUPG:] VALIDSIG aa bb $FPR_EXPECT"; true ;;
+  cat-file) echo "tag $3" ;;
+  checkout)
+    mkdir -p deploy/fcos/containers && echo x >deploy/fcos/containers/x
+    printf '#!/bin/sh\nmkdir -p "$1"; echo bin-%s >"$1/mailcover-linux-amd64"\n' "$3" >deploy/release.sh
+    chmod +x deploy/release.sh ;;
+  *) echo "git-Fake: unbekannt: $*" >&2; exit 1 ;;
+esac
