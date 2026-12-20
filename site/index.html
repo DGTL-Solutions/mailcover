@@ -66,6 +66,7 @@
   <h2>What we can't hide</h2>
   <p>To forward a mail, the server has to read where it goes. That is true for every forwarding service. The mail sits in memory only while it is being forwarded, usually a few seconds, and is never written to disk. Then it is gone.</p>
   <p>Mail is processed entirely in memory. Message contents are never written to disk. Our infrastructure is built on an immutable operating system with no persistent application logs.</p>
+  <p>Still not convinced? <a href="#pull">Try mailcover pull.</a></p>
 
   <h2>Don't trust us</h2>
   <ul>
@@ -99,6 +100,22 @@
     <li><b>Off means off.</b> Deleting an alias overwrites its slot. From then on, mail to it bounces.</li>
     <li><b>Backups forget too.</b> Once a day the server is backed up, encrypted, and kept for a week. After that, a deleted alias is gone from backups as well.</li>
   </ul>
+
+  <h2 id="pull">Still not convinced? Try mailcover pull</h2>
+  <p>Forwarding means we read where your mail goes, for a few seconds. With pull there is nowhere to go: you give us no address at all.</p>
+  <ul>
+    <li><b>Locked on arrival.</b> Mail to a pull alias is encrypted to your SSH key the moment it arrives, in memory. Only then does it touch disk, as ciphertext we cannot open.</li>
+    <li><b>You fetch it.</b> Your computer pulls the encrypted mail over SSH, decrypts it locally and drops it into a Maildir. Then it is deleted on our side.</li>
+    <li><b>Gone after 72 hours.</b> Fetched or not. Pull mail is kept out of backups.</li>
+    <li><b>Plain age.</b> Every mail is a standard age file. You don't need our program to read it: <code>age -d -i ~/.ssh/mailcover</code> does.</li>
+  </ul>
+  <p><b>€30</b> a year, 20 aliases included. Needs an ed25519 key.</p>
+  <ol class="steps">
+    <li>Buy a year of pull<div class="term"><code>ssh ssh.mailcover.de buy pull</code><button type="button">Copy</button></div></li>
+    <li>Redeem it<div class="term"><code>ssh ssh.mailcover.de redeem &lt;voucher&gt;</code><button type="button">Copy</button></div></li>
+    <li>Create a pull alias<div class="term"><code>ssh ssh.mailcover.de new --pull</code><button type="button">Copy</button></div></li>
+    <li>Fetch and decrypt<div class="term"><code>mailcover sync ~/Mail</code><button type="button">Copy</button></div></li>
+  </ol>
 
   <footer><a href="https://dgtl24.net/impressum">Imprint</a> · <a href="/privacy">Privacy</a></footer>
 </main>
