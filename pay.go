@@ -147,31 +147,11 @@ func (p *Pay) Check(ctx context.Context, voucher string, now time.Time) (uint32,
 	if !ok {
 		return 0, 0, errVoucher
 	}
-	var hs [2]uint64
-	var ps [2][]Payment
-	for i, w := range p.Wallets {
-		if w == nil {
-			return 0, 0, errNotReady
-		}
-		h, err := w.Height(ctx)
-		if err != nil {
-			return 0, 0, errNotReady
-		}
-		hs[i] = h
+	hs, ps, err := p.scan(ctx)
+	if err != nil {
+		return 0, 0, err
 	}
 	lo := min(hs[0], hs[1])
-	// Doppelt so weit zurück wie die Frist, damit eine alte erste Zahlung sicher auffällt
-	since := uint64(0)
-	if back := uint64(2 * redeemDays * blocksPerDay); lo > back {
-		since = lo - back
-	}
-	for i, w := range p.Wallets {
-		list, err := w.Payments(ctx, since)
-		if err != nil {
-			return 0, 0, errNotReady
-		}
-		ps[i] = list
-	}
 	sum, first := paidFor(agreed(ps[0], ps[1], hs[0], hs[1], minConf), paymentID(voucher))
 	if sum == 0 {
 		return 0, 0, errNotPaid
@@ -187,6 +167,52 @@ func (p *Pay) Check(ctx context.Context, voucher string, now time.Time) (uint32,
 		return 0, 0, fmt.Errorf("received %s XMR of %s, pay the rest to the same address", fmtXMR(sum), fmtXMR(price))
 	}
 	return pkg, sum, nil
+}
+
+// scan holt Höhe und Zahlungseingänge beider Wallets.
+func (p *Pay) scan(ctx context.Context) (hs [2]uint64, ps [2][]Payment, err error) {
+	for i, w := range p.Wallets {
+		if w == nil {
+			return hs, ps, errNotReady
+		}
+		h, err := w.Height(ctx)
+		if err != nil {
+			return hs, ps, errNotReady
+		}
+		hs[i] = h
+	}
+	lo := min(hs[0], hs[1])
+	// Doppelt so weit zurück wie die Frist, damit eine alte erste Zahlung sicher auffällt
+	since := uint64(0)
+	if back := uint64(2 * redeemDays * blocksPerDay); lo > back {
+		since = lo - back
+	}
+	for i, w := range p.Wallets {
+		list, err := w.Payments(ctx, since)
+		if err != nil {
+			return hs, ps, errNotReady
+		}
+		ps[i] = list
+	}
+	return hs, ps, nil
+}
+
+// Progress sagt, wie weit die Zahlung zu einem Gutschein ist: 0 = noch in keinem Block,
+// sonst die Bestätigungen der jüngsten Zahlung, die beide Wallets gleich sehen. Nur zur Anzeige,
+// gültig wird ein Gutschein allein über Check.
+func (p *Pay) Progress(ctx context.Context, voucher string) (uint64, error) {
+	hs, ps, err := p.scan(ctx)
+	if err != nil {
+		return 0, err
+	}
+	lo, id := min(hs[0], hs[1]), paymentID(voucher)
+	var conf uint64
+	for _, x := range agreed(ps[0], ps[1], hs[0], hs[1], 1) {
+		if x.PaymentID == id && (conf == 0 || lo-x.Height < conf) {
+			conf = lo - x.Height
+		}
+	}
+	return conf, nil
 }
 
 // ---------- Admin-Gutscheine ----------

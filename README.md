@@ -15,6 +15,8 @@ Die ganze Planung mit Bedrohungsmodell und den Ergebnissen der Prüfungen: [docs
 
 ## Benutzen
 
+Ohne Befehl, also nur `ssh ssh.mailcover.de` im Terminal, führt ein Assistent durch alles: Paket wählen, mit QR-Code bezahlen, auf die Bestätigungen warten, Adresse bestätigen, ersten Alias anlegen. Die einzelnen Befehle:
+
 ```
 ssh ssh.mailcover.de buy 20          Gutschein und Monero-Adresse (20 Aliasse 5 €, 100 Aliasse 15 €)
 ssh ssh.mailcover.de redeem <code>   Guthaben aufs Konto, legt es beim ersten Mal an

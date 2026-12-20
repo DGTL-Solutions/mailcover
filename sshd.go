@@ -202,12 +202,35 @@ func (d *SSHD) accept(c net.Conn) {
 	}
 }
 
-// session wartet auf genau ein exec (oder shell, das zeigt die Hilfe). Alles andere: false.
+// session wartet auf genau ein exec oder shell. shell mit Terminal startet den Assistenten,
+// ohne Terminal zeigt es die Hilfe. Alles andere: false.
 func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, limitKey string, extend func(time.Duration)) {
 	defer ch.Close()
+	pty := false
 	for r := range reqs {
 		var cmd string
 		switch r.Type {
+		case "pty-req":
+			pty = true
+			r.Reply(true, nil)
+			continue
+		case "shell":
+			if !pty {
+				cmd = "help"
+				break
+			}
+			r.Reply(true, nil)
+			go func() {
+				for r := range reqs { // etwa window-change, wird nicht gebraucht
+					if r.WantReply {
+						r.Reply(false, nil)
+					}
+				}
+			}()
+			extend(wizardIdle + time.Minute)
+			d.wizard(newTTY(ch, extend), pub, limitKey)
+			ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+			return
 		case "exec":
 			var p struct{ Command string }
 			if ssh.Unmarshal(r.Payload, &p) != nil || len(p.Command) > 4096 || !printable(p.Command) {
@@ -215,8 +238,6 @@ func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, lim
 				continue
 			}
 			cmd = p.Command
-		case "shell":
-			cmd = "help"
 		default:
 			r.Reply(false, nil)
 			continue
@@ -232,6 +253,9 @@ func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, lim
 		}
 		if out != "" && !strings.HasSuffix(out, "\n") {
 			out += "\n"
+		}
+		if pty {
+			out = strings.ReplaceAll(out, "\n", "\r\n") // mit Terminal schreibt der Client CR nicht selbst
 		}
 		if code == 0 {
 			ch.Write([]byte(out))
@@ -366,12 +390,9 @@ func (d *SSHD) run(pub []byte, limitKey, line string) (string, int) {
 		}
 		return out, 0
 	case cmd == "verify" && len(args) == 0:
-		if !d.perDay.take("verify:"+string(s.Acct[:]), 5) {
-			return "too many confirmations today, try again tomorrow", 1
-		}
-		token, code, ok := d.Codes.NewVerify(s.Acct)
-		if !ok {
-			return "two confirmations are already open, finish one or wait 30 minutes", 1
+		token, code, msg := d.startVerify(s.Acct)
+		if token == "" {
+			return msg, 1
 		}
 		return fmt.Sprintf(`Send one email from the address you want to confirm:
 
@@ -481,36 +502,19 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 }
 
 func (d *SSHD) buy(arg string) (string, int) {
-	if d.Pay == nil {
-		return "sales are not open yet", 1
+	q, msg := d.quote(arg)
+	if q == nil {
+		return msg, 1
 	}
-	n, err := strconv.ParseUint(arg, 10, 32)
-	if strings.EqualFold(arg, "pull") && d.Boxes != nil {
-		n, err = uint64(pkgPull), nil
-	}
-	if err != nil || n == uint64(pkgPull) && d.Boxes == nil {
-		return "buy 20 or buy 100", 1
-	}
-	if n == uint64(pkgPull) && d.Pay.Prices.Now[pkgPull] == 0 {
-		return "pull is not on sale yet", 1
-	}
-	credits := int(n)
-	if n == uint64(pkgPull) {
-		credits = pullCredits
-	}
-	if !d.DB.CanSell(credits) || n == uint64(pkgPull) && !d.Boxes.CanSell(time.Now()) {
-		return "sold out for now, please try again later", 1
-	}
-	v, addr, amount, err := d.Pay.Quote(uint32(n))
-	if err != nil {
-		return err.Error(), 1
-	}
-	x := fmtXMR(amount)
-	uri := "monero:" + addr + "?tx_amount=" + x
-	code := ""
-	if q, err := qrEncode([]byte(uri)); err == nil {
-		code = "\n" + q.String()
-	}
+	return q.text(d.Host), 0
+}
+
+// buyQuote ist ein frisch erzeugter Gutschein mit allem, was zum Bezahlen angezeigt wird.
+type buyQuote struct {
+	voucher, addr, xmr, uri, qr string
+}
+
+func (q *buyQuote) text(host string) string {
 	return fmt.Sprintf(`voucher:  %s
 amount:   %s XMR (pay exactly this)
 address:  %s
@@ -522,7 +526,41 @@ store it before you redeem it, so we cannot show it to you again. After paying, 
 
   ssh %s redeem %s
 
-Redeem within 90 days.`, v, x, addr, uri, code, d.Host, v), 0
+Redeem within 90 days.`, q.voucher, q.xmr, q.addr, q.uri, q.qr, host, q.voucher)
+}
+
+// quote prüft das Paket und erzeugt einen Gutschein. nil mit Text, wenn es nicht geht.
+func (d *SSHD) quote(arg string) (*buyQuote, string) {
+	if d.Pay == nil {
+		return nil, "sales are not open yet"
+	}
+	n, err := strconv.ParseUint(arg, 10, 32)
+	if strings.EqualFold(arg, "pull") && d.Boxes != nil {
+		n, err = uint64(pkgPull), nil
+	}
+	if err != nil || n == uint64(pkgPull) && d.Boxes == nil {
+		return nil, "buy 20 or buy 100"
+	}
+	if n == uint64(pkgPull) && d.Pay.Prices.Now[pkgPull] == 0 {
+		return nil, "pull is not on sale yet"
+	}
+	credits := int(n)
+	if n == uint64(pkgPull) {
+		credits = pullCredits
+	}
+	if !d.DB.CanSell(credits) || n == uint64(pkgPull) && !d.Boxes.CanSell(time.Now()) {
+		return nil, "sold out for now, please try again later"
+	}
+	v, addr, amount, err := d.Pay.Quote(uint32(n))
+	if err != nil {
+		return nil, err.Error()
+	}
+	q := &buyQuote{voucher: v, addr: addr, xmr: fmtXMR(amount)}
+	q.uri = "monero:" + addr + "?tx_amount=" + q.xmr
+	if c, err := qrEncode([]byte(q.uri)); err == nil {
+		q.qr = "\n" + c.String()
+	}
+	return q, ""
 }
 
 func (d *SSHD) redeem(pub []byte, v string) (string, int) {
@@ -568,6 +606,18 @@ func (d *SSHD) redeem(pub []byte, v string) (string, int) {
 		return err.Error(), 1
 	}
 	return fmt.Sprintf("credits: %d\nNext, confirm the address aliases should forward to:\n  ssh %s verify", a.Credits, d.Host), 0
+}
+
+// startVerify öffnet eine Bestätigung. Leeres Token mit Text, wenn es gerade nicht geht.
+func (d *SSHD) startVerify(acct [32]byte) (token, code, msg string) {
+	if !d.perDay.take("verify:"+string(acct[:]), 5) {
+		return "", "", "too many confirmations today, try again tomorrow"
+	}
+	token, code, ok := d.Codes.NewVerify(acct)
+	if !ok {
+		return "", "", "two confirmations are already open, finish one or wait 30 minutes"
+	}
+	return token, code, ""
 }
 
 func day(d uint32) string { return time.Unix(int64(d)*86400, 0).UTC().Format("2006-01-02") }
