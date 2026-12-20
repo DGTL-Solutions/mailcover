@@ -79,9 +79,11 @@ func cmdDNS(cfg config, args []string) error {
 	d, h := cfg.Domain, cfg.Hostname
 	fmt.Printf(`; DNS für %[1]s (bei Cloudflare: alles "DNS only", nicht proxied)
 %[2]s.              A      %[3]s
+ssh.%[1]s.            A      %[3]s
 `, d, h, v4)
 	if v6 != "" {
 		fmt.Printf("%s.              AAAA   %s\n", h, v6)
+		fmt.Printf("ssh.%s.            AAAA   %s\n", d, v6)
 	}
 	fmt.Printf(`%[1]s.                MX     10 %[2]s.
 %[1]s.                TXT    "v=spf1 a:%[2]s -all"
