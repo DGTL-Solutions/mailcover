@@ -506,18 +506,23 @@ func (d *SSHD) buy(arg string) (string, int) {
 		return err.Error(), 1
 	}
 	x := fmtXMR(amount)
+	uri := "monero:" + addr + "?tx_amount=" + x
+	code := ""
+	if q, err := qrEncode([]byte(uri)); err == nil {
+		code = "\n" + q.String()
+	}
 	return fmt.Sprintf(`voucher:  %s
-amount:   %s XMR (more is not refunded)
+amount:   %s XMR (pay exactly this)
 address:  %s
-wallet:   monero:%s?tx_amount=%s
-
+wallet:   %s
+%s
 Save the voucher somewhere safe now. It is the only proof of payment: we do not
 store it before you redeem it, so we cannot show it to you again. After paying, wait about
 20 minutes (10 confirmations), then:
 
   ssh %s redeem %s
 
-Redeem within 90 days.`, v, x, addr, addr, x, d.Host, v), 0
+Redeem within 90 days.`, v, x, addr, uri, code, d.Host, v), 0
 }
 
 func (d *SSHD) redeem(pub []byte, v string) (string, int) {
