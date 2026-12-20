@@ -80,46 +80,6 @@ func (b *budget) give(n int64) {
 	b.mu.Unlock()
 }
 
-// busySet erlaubt je Schlüssel nur einen gleichzeitigen Vorgang (z. B. je Zieladresse).
-type busySet struct {
-	mu sync.Mutex
-	m  map[[32]byte]bool
-}
-
-func (b *busySet) claim(key string) bool {
-	k := sha256.Sum256([]byte(key))
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.m == nil {
-		b.m = map[[32]byte]bool{}
-	}
-	if b.m[k] {
-		return false
-	}
-	b.m[k] = true
-	return true
-}
-
-// wait wartet bis zu d auf den Platz. So sieht ein Absender nicht, ob gerade eine andere Mail an
-// dasselbe Ziel unterwegs ist (das würde verraten, dass zwei Aliasse dasselbe Ziel haben).
-func (b *busySet) wait(key string, d time.Duration) bool {
-	end := time.Now().Add(d)
-	for !b.claim(key) {
-		if time.Now().After(end) {
-			return false
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	return true
-}
-
-func (b *busySet) release(key string) {
-	k := sha256.Sum256([]byte(key))
-	b.mu.Lock()
-	delete(b.m, k)
-	b.mu.Unlock()
-}
-
 // ---------- Bestätigung und Geräte ----------
 
 type pending struct {

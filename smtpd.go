@@ -26,7 +26,6 @@ type Server struct {
 	Inflight  int    // gleichzeitige Zustellungen gesamt
 	Budget    int64  // Speicher für Mails in Zustellung, Plätze nach Größe
 	PerHour   int    // zugestellte Mails pro Alias und Stunde
-	PerTarget int    // zugestellte Mails pro Zieladresse und Stunde
 	Admin     string // Ziel für abuse@ und postmaster@, leer = verwerfen
 	TLS       *tls.Config
 	DB        *DB
@@ -40,7 +39,6 @@ type Server struct {
 	conns      chan struct{}
 	inflight   chan struct{}
 	mem        budget
-	busy       busySet // je Zieladresse höchstens eine Zustellung
 	mu         sync.Mutex
 	perIP      map[string]int
 	hourly     *window
@@ -69,9 +67,6 @@ func (s *Server) init() {
 	if s.Budget == 0 {
 		// MemoryMax 512 MiB: Mails 160, dazu 2 Pull-Abrufe (je bis 25 MB), 2 Argon2 (je 64 MiB), Rest Laufzeit
 		s.Budget = 160 << 20
-	}
-	if s.PerTarget == 0 {
-		s.PerTarget = 300
 	}
 	if s.TXT == nil {
 		s.TXT = net.DefaultResolver.LookupTXT
@@ -456,13 +451,8 @@ func (ss *session) data() {
 	default:
 		var code int
 		var text string
-		// Je Ziel eine Zustellung zugleich. Erst nach DATA und mit Warten, damit niemand an einer
-		// schnellen Ablehnung erkennt, dass gerade etwas an dasselbe Ziel geht.
-		if !s.busy.wait(ss.target, 2*time.Minute) {
-			ss.reply(451, "4.3.2 Try again later")
-			return
-		}
-		defer s.busy.release(ss.target)
+		// Nothing here depends on other mail to the same target (no waiting, no per-target counter):
+		// otherwise a sender could tell from the reply or its timing that two aliases share a target.
 		if isPull(ss.target) {
 			code, text = s.store(ss.ip, ss.target, buf.b)
 		} else {
@@ -474,7 +464,6 @@ func (ss *session) data() {
 				key = "a:admin"
 			}
 			s.hourly.add(key, 1)
-			s.hourly.add("t:"+ss.target, 1)
 		}
 		ss.reply(code, text)
 	}
@@ -660,7 +649,7 @@ func (s *Server) route(addr string) (code int, text string, kind int, target, ca
 			return unknown() // abgelaufen sieht aus wie unbekannt
 		}
 	}
-	if s.hourly.peek("a:"+canon) >= s.PerHour || s.hourly.peek("t:"+target) >= s.PerTarget {
+	if s.hourly.peek("a:"+canon) >= s.PerHour {
 		return limited()
 	}
 	return 0, "", kindForward, target, canon, true

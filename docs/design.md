@@ -77,8 +77,17 @@ in place, instead of creating new copies of the file.
 - The local part is compared in lower case (`Abc@` = `abc@`), as with almost all providers.
 - All pull aliases of an account point to the same mailbox. Anyone who has the file and two pull aliases sees
   that they belong together, as with two forwards to the same address.
-- Limits per alias and target are checked at `RCPT` and counted after `DATA`. Concurrent connections
+- Limits per alias are checked at `RCPT` and counted after `DATA`. Concurrent connections
   can exceed them by a few mails.
+- One delivery runs per MX IP. Anyone who knows two aliases and sends a large mail to the first sees, from
+  an immediate 451 after `DATA` for the second, whether both targets currently use the same MX IP (if no
+  other MX of the domain is free either). With large providers this only means "same provider", with an own
+  domain that runs its own MX "same domain". The mailbox itself stays hidden: other addresses of the same
+  domain look the same.
+- Pull aliases of an account share one mailbox. Anyone who fills it up to the quota through one alias sees,
+  from the 452 for another pull alias, that both belong together. With a 200 MB quota and 100 MB per sender
+  IP and hour this takes two IPs or two hours, as long as the owner does not fetch. The quota protects the
+  disk and stays.
 - Used vouchers are forgotten after 5 months, they are payable for 90 days after block height. Only
   if blocks came significantly slower for months could a voucher count twice.
 - Run `mc migrate` before launch, not while users are already deleting aliases: a resumed run
@@ -312,8 +321,7 @@ only it via 127.0.0.1:53. This way no central resolver sees which domains mailco
 | Limit | Value |
 |---|---|
 | delivered mails per alias | 50 per hour |
-| delivered mails per target address | 300 per hour |
-| concurrent deliveries per target address, per MX IP, per sender IP (IPv6 per /64), in total | 1, 1, 2, 16 |
+| concurrent deliveries per MX IP, per sender IP (IPv6 per /64), in total | 1, 2, 16 |
 | memory for mails being delivered | 256 MB, slots allocated by size |
 | delivery deadline per MX, in total | 2 min., 5 min. |
 | abort if the target or the sender (DATA) is too slow | below 1 KB/s after 30 s |
@@ -322,9 +330,11 @@ only it via 127.0.0.1:53. This way no central resolver sees which domains mailco
 | `verify` per account | 5 per day |
 | devices per account | 5 |
 
-The account limits for deliveries need no link from the alias to the account on disk: the server
-does not know the account, it limits per target address. Since an account may only forward to its confirmed addresses,
-this acts like an account limit.
+No limit depends on the target address, neither a counter nor a slot: a sender who knows two aliases
+would otherwise see from a rejection or the reply time whether they have the same target. Mails to the same
+target are therefore delivered at the same time. An account is limited by the number of its aliases (20 new
+per day) times 50 mails per alias and hour. The limit of one delivery per MX IP and 16 in total protects the
+providers; a slow or malicious target still binds only one slot per MX IP.
 
 ## 10. Devices
 
@@ -496,6 +506,7 @@ Each phase: tests, `go vet`, staticcheck, govulncheck, race detector.
 | An error on reload left RAM with discarded changes (round 4) | The file is then considered stale, the next operation loads first; half journals are deleted |
 | Address filter and MTA-STS too lax (round 4) | all IANA special-purpose ranges, empty `mx` and overly long policy rejected |
 | Updater: tag name only in the ref, abort between swap and check (round 4) | Name from the signed object, lock, `pending` with a rollback path, also for containers |
+| Waiting for the slot per target address and the hourly counter per target address told a sender with two aliases whether they have the same target | Deliveries to the same target run at the same time; only limits per alias, per MX IP, per sender IP and in total remain |
 
 ## 17. Pull
 
@@ -532,8 +543,8 @@ It also works raw without our program: `ssh … pull` returns a tar with `<id>.a
   - Capacity: disk size minus 2 GB that always stay free. With 20 GB, about 18 GB.
   - Pull is only sold as long as all guaranteed floors together take up at most half of the capacity
     (with 20 GB, about 300 mailboxes). The other half is the shared buffer. More customers: enlarge the disk.
-  - Per sender IP (IPv6 per /64) at most 100 MB of pull mail per hour, per mailbox, as with forwarding,
-    at most 300 mails per hour and 50 per alias.
+  - Per sender IP (IPv6 per /64) at most 100 MB of pull mail per hour. As with forwarding, at most 50 mails
+    per alias and hour.
   - The state is tracked in memory and re-read from disk at startup and every 10 minutes.
 - Expired or never paid: 550, as for unknown. After 72 h the server deletes every mail, fetched or not.
   Mailboxes are deleted completely 30 days after expiry.
