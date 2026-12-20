@@ -32,6 +32,7 @@ type Server struct {
 	DB        *DB
 	Codes     *Codes
 	TXT       TXTLookup
+	Boxes     *Boxes // Pull-Postfächer, nil = Pull aus
 	Relay     interface {
 		Deliver(context.Context, string, []byte) error
 	}
@@ -393,7 +394,13 @@ func (ss *session) data() {
 	case len(buf.b) > hdr && (buf.b[hdr] == ' ' || buf.b[hdr] == '\t'):
 		ss.reply(550, "5.6.0 Malformed header") // würde in unsere Kopfzeile hineinfalten
 	default:
-		code, text := s.deliver(ss.target, buf.b)
+		var code int
+		var text string
+		if isPull(ss.target) {
+			code, text = s.store(ss.target, buf.b)
+		} else {
+			code, text = s.deliver(ss.target, buf.b)
+		}
 		if code == 250 {
 			s.hourly.add("a:"+strings.ToLower(ss.rcpt), 1)
 			s.hourly.add("t:"+ss.target, 1)
@@ -522,7 +529,7 @@ func (s *Server) route(addr string) (code int, text string, kind int, target str
 		return unknown()
 	}
 	target, found := s.DB.Lookup(a)
-	if !found {
+	if !found || (isPull(target) && s.Boxes == nil) {
 		return unknown()
 	}
 	if s.hourly.add("a:"+local+"@"+strings.ToLower(s.Domain), 0) >= s.PerHour ||
@@ -530,6 +537,24 @@ func (s *Server) route(addr string) (code int, text string, kind int, target str
 		return 451, "4.7.0 Too many messages for this address, try again later", 0, "", false
 	}
 	return 0, "", kindForward, target, true
+}
+
+// store legt eine Pull-Mail verschlüsselt ab. Abgelaufen sieht aus wie unbekannt.
+func (s *Server) store(target string, msg []byte) (int, string) {
+	k, ok := pullKeyFromTarget(target)
+	if !ok {
+		return 451, "4.3.0 Try again later"
+	}
+	switch err := s.Boxes.Store(k, msg, time.Now()); {
+	case err == nil:
+		return 250, "2.0.0 OK"
+	case errors.Is(err, errBoxExpired):
+		return 550, "5.1.1 User unknown"
+	case errors.Is(err, errBoxFull):
+		return 452, "4.2.2 Mailbox full"
+	default:
+		return 451, "4.3.0 Try again later"
+	}
 }
 
 func (s *Server) deliver(target string, msg []byte) (int, string) {

@@ -5,6 +5,7 @@ package main
 // zweites Gerät, Admin-Gutschein, stop-Adresse.
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -33,6 +34,7 @@ type flow struct {
 	mx       *fakeMX
 	wallets  [2]*fakeWallet
 	adminKey ed25519.PrivateKey
+	boxes    *Boxes
 }
 
 func newFlow(t *testing.T) *flow {
@@ -50,15 +52,16 @@ func newFlow(t *testing.T) *flow {
 	}
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	f.adminKey = priv
-	prices, _ := ParsePrices("20:0.015,100:0.045")
+	prices, _ := ParsePrices("20:0.015,100:0.045,pull:0.09")
 	pay := &Pay{Address: testXMR, Net: moneroStagenet, Prices: Prices{Now: prices}, Wallets: ws, AdminPub: pub}
 
 	codes := NewCodes()
+	f.boxes = &Boxes{Dir: t.TempDir(), DB: db}
 	keys, err := LoadHostKeys(db.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &SSHD{DB: db, Pay: pay, Codes: codes, Domain: "mailcover.test", Host: "ssh.mailcover.test", Version: "test", Keys: keys, NewPerMin: 1000}
+	d := &SSHD{DB: db, Pay: pay, Codes: codes, Domain: "mailcover.test", Host: "ssh.mailcover.test", Version: "test", Keys: keys, NewPerMin: 1000, Boxes: f.boxes}
 	sl, _ := net.Listen("tcp", "127.0.0.1:0")
 	t.Cleanup(func() { sl.Close() })
 	go d.Serve(sl)
@@ -77,7 +80,7 @@ func newFlow(t *testing.T) *flow {
 	srv := &Server{
 		Hostname: "mx.mailcover.test", Domain: "mailcover.test", MaxSize: 1 << 20,
 		TLS: &tls.Config{Certificates: []tls.Certificate{cert}}, Relay: relay, DB: db, Codes: codes,
-		TXT: testDNS().lookup,
+		TXT: testDNS().lookup, Boxes: f.boxes,
 	}
 	l, _ := net.Listen("tcp", "127.0.0.1:0")
 	t.Cleanup(func() { l.Close() })
@@ -86,12 +89,36 @@ func newFlow(t *testing.T) *flow {
 	return f
 }
 
-type device struct{ signer ssh.Signer }
+type device struct {
+	signer ssh.Signer
+	priv   ed25519.PrivateKey
+}
 
 func newDevice() device {
 	_, k, _ := ed25519.GenerateKey(rand.Reader)
 	s, _ := ssh.NewSignerFromKey(k)
-	return device{s}
+	return device{s, k}
+}
+
+// raw führt einen Befehl aus und liefert stdout und stderr getrennt, als Bytes.
+func (f *flow) raw(dev device, cmd string) ([]byte, string) {
+	f.t.Helper()
+	c, err := ssh.Dial("tcp", f.sshAddr, &ssh.ClientConfig{
+		User: "egal", Auth: []ssh.AuthMethod{ssh.PublicKeys(dev.signer)},
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		f.t.Fatalf("ssh: %v", err)
+	}
+	defer c.Close()
+	s, _ := c.NewSession()
+	var out bytes.Buffer
+	var errOut strings.Builder
+	s.Stdout, s.Stderr = &out, &errOut
+	if err := s.Run(cmd); err != nil {
+		f.t.Fatalf("%s: %v %s", cmd, err, errOut.String())
+	}
+	return out.Bytes(), errOut.String()
 }
 
 // ssh führt einen Befehl aus und liefert Ausgabe und Exit-Status.

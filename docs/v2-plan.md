@@ -29,6 +29,7 @@ Mail-Adresse, Statistiken, Logs, Spamfilter mit Inhaltsprüfung.
 | Bestätigung | Der Nutzer schickt eine Mail an mailcover, geprüft per DKIM. mailcover verschickt nie eigene Mails |
 | Ziele | Ein Alias leitet nur an eine bestätigte Adresse seines Kontos, höchstens 3 pro Konto |
 | Monero | Zwei Wallets nur zum Ansehen an zwei unabhängigen fremden Nodes, rootless Podman-Container in der VM. Eine Zahlung zählt nur, wenn beide sie sehen. Kein eigener Node |
+| Pull | Wahlweise: Mails an Pull-Aliasse gehen nicht weiter, sondern werden beim Empfang an den Ed25519-Schlüssel verschlüsselt (age) und 72 h zum Abholen gehalten. 30 € im Jahr, 20 Aliasse inklusive, ohne Zieladresse. Abschnitt 17 |
 | Abhängigkeiten | Go-Standardbibliothek und `golang.org/x/crypto`. Sonst nichts im Go-Code |
 
 ## 3. Bedrohungsmodell
@@ -395,7 +396,7 @@ Gelöschte Aliasse stehen bis zu 7 Tage in verschlüsselten Backups.
 7. **Monero:** zwei Wallets an zwei Nodes, `buy` und `redeem`, alles erst im Stagenet.
 8. **Vertrauen:** reproduzierbarer Build, zwei Builds, Sigstore und Rekor, geprüftes Ausrollen,
    `version`, Tor-Onion-Dienst.
-9. **Website und Kurzbefehle.**
+9. **Website und Kurzbefehle.** Pull (Abschnitt 17) ist gebaut, kommt mit derselben Freigabe.
 10. **Historie prüfen, Repo öffentlich,** Fuzzing.
 11. **Unabhängige Prüfung als Tor zum Start:** mindestens ein Prüfer, der den Plan nicht geschrieben hat,
     liest den ganzen v2-Code (SSH-Server, Speicher, DKIM, Zahlung) und versucht, ihn zu brechen. Start erst,
@@ -446,3 +447,46 @@ Jeder Abschnitt: Tests, `go vet`, staticcheck, govulncheck, Race-Detector.
 | Wallet auf tmpfs hätte nach jedem Neustart stundenlang gelesen | Cache auf der verschlüsselten Platte |
 | Port 2222 von SELinux blockiert | CIL-Modul |
 | RSA ab 3072 hätte gängige Schlüssel ausgesperrt | RSA ab 2048, ECDSA P-256 erlaubt |
+
+## 17. Pull
+
+Für alle, denen schon die Weiterleitung zu viel ist: kein Ziel, keine Adresse beim Anbieter, kein
+Klartext auf der Platte. Der Server sieht die Mail nur im Speicher, während er sie verschlüsselt.
+
+**Ablauf**
+
+```
+ssh ssh.mailcover.de buy pull          Gutschein p-…, 0.09 XMR (30 €), ein Jahr, 20 Aliasse
+ssh ssh.mailcover.de redeem p-…        Konto entsteht, der Schlüssel dieser Sitzung wird Pull-Schlüssel
+ssh ssh.mailcover.de new --pull        Pull-Alias, kostet einen Punkt
+mailcover sync ~/Mail                  holen, lokal entschlüsseln, in den Maildir, auf dem Server löschen
+```
+
+Roh geht es auch ohne unser Programm: `ssh … pull` gibt ein tar mit `<id>.age`, entschlüsseln mit
+`age -d -i ~/.ssh/mailcover`, löschen mit `ssh … ack <id> …`.
+
+**Technik**
+
+- Pull-Alias: derselbe Alias-Satz, Ziel `pull:<Ed25519-Schlüssel hex>`. Mit bekanntem Alias und der Datei
+  erfährt man den öffentlichen Schlüssel, nicht mehr (wie bei Weiterleitungen die Adresse).
+- Verschlüsselung: age v1 mit `ssh-ed25519`-Empfänger (X25519 aus dem Ed25519-Schlüssel, ChaCha20-Poly1305,
+  64-KiB-Blöcke). Eigene Umsetzung in `age.go`, nur `x/crypto`; gegen filippo.io/age in beide Richtungen
+  geprüft. Die `X-Mailcover-Alias`-Kopfzeile ist mitverschlüsselt.
+- Postfach: Ordner `HMAC(dk, Schlüssel)`, darin `until` (bezahlt bis) und `<zufällige id>.age`. Geschrieben
+  über Zwischendatei und rename, nie halb. Höchstens 200 MB je Postfach (452, Absender versucht später).
+- Abgelaufen oder nie bezahlt: 550 wie unbekannt. Nach 72 h löscht der Server jede Mail, abgeholt oder nicht.
+  Postfächer 30 Tage nach Ablauf ganz.
+- Pull-Platte: eigene virtuelle Platte (scsi1, `backup=0`), sonst läge Chiffretext 7 Tage im PBS-Backup.
+- Konto-Satz: `PullUntil` (Tag) und `PullKey` (32 B) im bisher freien Rest, alte Sätze lesen sich weiter.
+- Jedes Gerät des Kontos kann abholen und löschen, entschlüsseln nur der Pull-Schlüssel. Wer auf mehreren
+  Rechnern lesen will, kopiert diesen Schlüssel.
+- `pull` liefert höchstens 64 MB je Aufruf, `more` auf stderr sagt, dass noch etwas wartet.
+- Pull braucht einen Ed25519-Schlüssel. RSA und ECDSA bekommen beim Einlösen eine klare Meldung, bevor die
+  Zahlung geprüft wird, der Gutschein bleibt gültig.
+
+**Was bleibt sichtbar:** Zahl der Pull-Postfächer, ihre Laufzeit, Zahl und Größe der wartenden Mails und
+ihre Ankunftszeit, und dass ein Konto zu einer bestimmten Zeit abholt. Inhalt, Absender und Betreff nicht.
+
+**Später:** IMAP-Server im Client (`mailcover sync --imap`), damit Mail-Programme direkt lesen. Bis dahin:
+Maildir, das mutt, aerc, neomutt und Dovecot lokal lesen.
+

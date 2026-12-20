@@ -28,8 +28,19 @@ passwd:
     - { name: mc-tor, uid: 2012, system: true, shell: /usr/sbin/nologin, no_create_home: true }
 
 storage:
+  # Pull-Postfächer: eigene Platte, im Proxmox-Backup ausgenommen (backup=0). Wird nie formatiert,
+  # wenn schon ein Dateisystem drauf ist.
+  filesystems:
+    - device: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1
+      format: xfs
+      label: mcpull
+      path: /var/lib/mailcover-pull
+      wipe_filesystem: false
+      with_mount_unit: true
+      mount_options: [nodev, nosuid, noexec]
   directories:
     - { path: /var/lib/mailcover, user: { id: 2000 }, group: { id: 2000 }, mode: 0700 }
+    - { path: /var/lib/mailcover-pull, user: { id: 2000 }, group: { id: 2000 }, mode: 0700 }
     - { path: /var/lib/mc-wallet1, user: { id: 2010 }, group: { id: 2010 }, mode: 0700 }
     - { path: /var/lib/mc-wallet2, user: { id: 2010 }, group: { id: 2010 }, mode: 0700 }
     - { path: /var/lib/mc-unbound, user: { id: 2011 }, group: { id: 2011 }, mode: 0700 }
@@ -52,8 +63,9 @@ storage:
           MAILCOVER_ADMIN=@ADMIN@
           MAILCOVER_WALLET1=http://127.0.0.1:18083
           MAILCOVER_WALLET2=http://127.0.0.1:18084
+          MAILCOVER_PULL=/var/lib/mailcover-pull
     # Bezahlung: öffentliche Werte, nach dem Start vom Admin eingetragen (siehe README). Ohne sie kein Verkauf.
-    #   MAILCOVER_XMR_ADDRESS=4…   MAILCOVER_XMR_NET=mainnet   MAILCOVER_PRICE=20:0.015,100:0.045
+    #   MAILCOVER_XMR_ADDRESS=4…   MAILCOVER_XMR_NET=mainnet   MAILCOVER_PRICE=20:0.015,100:0.045,pull:0.09
     #   MAILCOVER_VOUCHER_PUB=…    (MAILCOVER_PRICE_PREV=…, MAILCOVER_PRICE_PREV_UNTIL=JJJJ-MM-TT)
     - path: /etc/mailcover-pay.env
       mode: 0644
@@ -365,6 +377,7 @@ systemd:
       enabled: true
       contents: |
         [Unit]
+        RequiresMountsFor=/var/lib/mailcover-pull
         Description=mailcover
         Wants=network-online.target nftables.service mc-unbound.service
         After=network-online.target nftables.service mc-unbound.service
@@ -392,7 +405,7 @@ systemd:
         CapabilityBoundingSet=CAP_NET_BIND_SERVICE
         NoNewPrivileges=yes
         ProtectSystem=strict
-        ReadWritePaths=/var/lib/mailcover
+        ReadWritePaths=/var/lib/mailcover /var/lib/mailcover-pull
         ProtectHome=yes
         PrivateTmp=yes
         PrivateDevices=yes

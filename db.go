@@ -79,6 +79,7 @@ const (
 )
 
 var (
+	errNoPull   = errors.New("pull is not active on this account: buy pull")
 	ErrNoCredit = errors.New("no credits left, buy more: buy 20")
 	ErrNoSpace  = errors.New("no free slots right now, please try again later")
 	ErrUsed     = errors.New("this voucher was already redeemed")
@@ -623,6 +624,20 @@ func sealAlias(alias, target string) []byte {
 	return seal(recLen, id, k, pt)
 }
 
+// putPullAlias legt einen Alias mit Pull-Ziel an (nicht über validTarget, das Ziel ist keine Adresse).
+func (t *txn) putPullAlias(target string) (string, error) {
+	alias := newAliasLocal()
+	for t.db.aliasTaken(alias) {
+		alias = newAliasLocal()
+	}
+	i, err := t.db.randomFreeSlot(areaAlias)
+	if err != nil {
+		return "", err
+	}
+	t.put(areaAlias, i, sealAlias(alias, target))
+	return alias, nil
+}
+
 // putAlias legt einen Alias an. Ist alias leer, wird einer gewürfelt.
 func (t *txn) putAlias(alias, target string) (string, error) {
 	if err := validTarget(target); err != nil {
@@ -703,6 +718,9 @@ type Account struct {
 	Credits uint32
 	Addr    [maxAddr][16]byte // Argon2id der bestätigten Adressen, null = leer
 	Labels  [maxDev][4]byte   // Geräte-Etiketten, null = leer
+	// Pull: bis zu diesem Tag (seit 1970) bezahlt, und der Ed25519-Schlüssel, an den verschlüsselt wird
+	PullUntil uint32
+	PullKey   [32]byte
 }
 
 const (
@@ -719,7 +737,8 @@ func (a *Account) marshal() []byte {
 	for _, l := range a.Labels {
 		p = append(p, l[:]...)
 	}
-	return p
+	p = binary.BigEndian.AppendUint32(p, a.PullUntil)
+	return append(p, a.PullKey[:]...)
 }
 
 func unmarshalAcct(id [32]byte, p []byte) (*Account, bool) {
@@ -735,6 +754,11 @@ func unmarshalAcct(id [32]byte, p []byte) (*Account, bool) {
 	for i := range a.Labels {
 		copy(a.Labels[i][:], p[o:])
 		o += 4
+	}
+	// Ältere Sätze enden hier, der Rest ist Auffüllung mit Nullen
+	if len(p) >= o+4+32 {
+		a.PullUntil = binary.BigEndian.Uint32(p[o:])
+		copy(a.PullKey[:], p[o+4:])
 	}
 	return a, true
 }
@@ -914,6 +938,31 @@ func (db *DB) NewForAccount(acct [32]byte, target string) (string, error) {
 	return alias, err
 }
 
+// NewPullForAccount legt einen Pull-Alias an: Pull muss bezahlt sein, kostet einen Punkt.
+func (db *DB) NewPullForAccount(acct [32]byte, now time.Time) (string, error) {
+	var alias string
+	err := db.tx(func(t *txn) error {
+		a, ok := db.account(acct)
+		if !ok {
+			return errNoAccount
+		}
+		if a.PullKey == ([32]byte{}) || int64(a.PullUntil) < now.Unix()/86400 {
+			return errNoPull
+		}
+		if a.Credits == 0 {
+			return ErrNoCredit
+		}
+		var err error
+		if alias, err = t.putPullAlias(pullTarget(a.PullKey)); err != nil {
+			return err
+		}
+		a.Credits--
+		t.addCredits(-1)
+		return t.putAccount(a)
+	})
+	return alias, err
+}
+
 // OffForAccount löscht einen Alias, wenn sein Ziel eine bestätigte Adresse des Kontos ist.
 func (db *DB) OffForAccount(acct [32]byte, alias string) error {
 	db.mu.RLock()
@@ -922,10 +971,13 @@ func (db *DB) OffForAccount(acct [32]byte, alias string) error {
 	if !ok {
 		return ErrUnknown
 	}
-	h := addrHash(acct, target)
+	var h [16]byte
+	if !isPull(target) {
+		h = addrHash(acct, target)
+	}
 	return db.tx(func(t *txn) error {
 		a, ok := db.account(acct)
-		if !ok || a.hashIndex(h) < 0 {
+		if !ok || (isPull(target) && target != pullTarget(a.PullKey)) || (!isPull(target) && a.hashIndex(h) < 0) {
 			return ErrUnknown
 		}
 		i, now, ok := db.findAlias(alias)
@@ -1065,6 +1117,25 @@ func (t *txn) freeOldVouchers(now time.Time) {
 // Redeem schreibt einen Gutschein gut: legt ihn als verbraucht ab und das Guthaben aufs Konto.
 // Hat der Schlüssel noch kein Konto, entsteht eins.
 func (db *DB) Redeem(pub []byte, voucher string, credits uint32, paid uint64, now time.Time) (*Account, error) {
+	return db.redeem(pub, voucher, credits, paid, now, nil)
+}
+
+// RedeemPull schreibt einen Pull-Gutschein gut: Guthaben und days Tage Pull. Der Schlüssel der
+// Sitzung wird zum Pull-Schlüssel, falls das Konto noch keinen hat; er muss Ed25519 sein.
+func (db *DB) RedeemPull(pub []byte, voucher string, credits, days uint32, paid uint64, now time.Time) (*Account, error) {
+	edPub, err := pullKeyOf(pub)
+	if err != nil {
+		return nil, err
+	}
+	return db.redeem(pub, voucher, credits, paid, now, func(a *Account) {
+		if a.PullKey == ([32]byte{}) {
+			a.PullKey = edPub
+		}
+		a.PullUntil = max(a.PullUntil, uint32(now.Unix()/86400)) + days
+	})
+}
+
+func (db *DB) redeem(pub []byte, voucher string, credits uint32, paid uint64, now time.Time, extra func(*Account)) (*Account, error) {
 	var out *Account
 	err := db.tx(func(t *txn) error {
 		vid, vk := deriveVoucher(voucher)
@@ -1086,12 +1157,14 @@ func (db *DB) Redeem(pub []byte, voucher string, credits uint32, paid uint64, no
 		if ok && a.hasLabel(label) {
 			a.Credits += credits
 			t.addCredits(int64(credits))
-			out = a
-			return t.putAccount(a)
+		} else if a, err = t.createAccount(pub, credits); err != nil {
+			return err
 		}
-		a, err = t.createAccount(pub, credits)
+		if extra != nil {
+			extra(a)
+		}
 		out = a
-		return err
+		return t.putAccount(a)
 	})
 	return out, err
 }

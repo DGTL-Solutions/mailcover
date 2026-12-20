@@ -5,6 +5,7 @@ package main
 // pro Verbindung (exec), die Antwort ist Text, der Exit-Status 0 oder 1.
 
 import (
+	"archive/tar"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -34,7 +35,8 @@ type SSHD struct {
 	Host    string // ssh.mailcover.de, für die Texte
 	Version string
 	Keys    []ssh.Signer
-	Tor     bool // hinter Tor: alle kommen von 127.0.0.1, Grenzen dann je Schlüssel
+	Tor     bool   // hinter Tor: alle kommen von 127.0.0.1, Grenzen dann je Schlüssel
+	Boxes   *Boxes // Pull-Postfächer, nil = Pull aus
 
 	MaxConns, MaxPerIP int
 	NewPerMin          int // neue Verbindungen je IP und Minute
@@ -190,19 +192,20 @@ func (d *SSHD) accept(c net.Conn) {
 		if err != nil {
 			return
 		}
-		go d.session(ch, creqs, pub, limitKey)
+		extend := func(t time.Duration) { c.SetDeadline(time.Now().Add(t)) }
+		go d.session(ch, creqs, pub, limitKey, extend)
 	}
 }
 
 // session wartet auf genau ein exec (oder shell, das zeigt die Hilfe). Alles andere: false.
-func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, limitKey string) {
+func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, limitKey string, extend func(time.Duration)) {
 	defer ch.Close()
 	for r := range reqs {
 		var cmd string
 		switch r.Type {
 		case "exec":
 			var p struct{ Command string }
-			if ssh.Unmarshal(r.Payload, &p) != nil || len(p.Command) > 512 || !printable(p.Command) {
+			if ssh.Unmarshal(r.Payload, &p) != nil || len(p.Command) > 4096 || !printable(p.Command) {
 				r.Reply(false, nil)
 				continue
 			}
@@ -214,7 +217,14 @@ func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, lim
 			continue
 		}
 		r.Reply(true, nil)
-		out, code := d.run(pub, limitKey, cmd)
+		var out string
+		var code int
+		if strings.TrimSpace(cmd) == "pull" {
+			extend(10 * time.Minute)
+			out, code = d.pull(ch, pub)
+		} else {
+			out, code = d.run(pub, limitKey, cmd)
+		}
 		if out != "" && !strings.HasSuffix(out, "\n") {
 			out += "\n"
 		}
@@ -251,6 +261,13 @@ func (d *SSHD) help() string {
   ` + h + ` link [code]         add another device
   ` + h + ` keys | revoke <n>   list or remove devices
   ` + h + ` version             running build
+
+Pull, for mail that never leaves us in plain text (€30 a year, 20 aliases included):
+  ` + h + ` buy pull            voucher for one year of pull
+  ` + h + ` new --pull          new alias, mail is encrypted to your key on arrival
+  ` + h + ` pull | ack <id>..   fetch encrypted mail (tar of .age files), then delete it
+  mailcover sync ~/Mail     does both and decrypts into a Maildir
+  Kept 72 hours at most. Needs an ed25519 key.
 `
 }
 
@@ -314,7 +331,15 @@ func (d *SSHD) run(pub []byte, limitKey, line string) (string, int) {
 				devs++
 			}
 		}
-		return fmt.Sprintf("credits:   %d\naddresses: %d of %d confirmed\ndevices:   %d of %d", a.Credits, addrs, maxAddr, devs, maxDev), 0
+		out := fmt.Sprintf("credits:   %d\naddresses: %d of %d confirmed\ndevices:   %d of %d", a.Credits, addrs, maxAddr, devs, maxDev)
+		if a.PullUntil > 0 {
+			out += "\npull:      until " + time.Unix(int64(a.PullUntil)*86400, 0).UTC().Format("2006-01-02")
+			if d.Boxes != nil {
+				size, n := d.Boxes.Usage(a.PullKey)
+				out += fmt.Sprintf(", %d waiting (%d KB)", n, size>>10)
+			}
+		}
+		return out, 0
 	case cmd == "verify" && len(args) == 0:
 		if !d.perDay.take("verify:"+string(s.Acct[:]), 5) {
 			return "too many confirmations today, try again tomorrow", 1
@@ -329,6 +354,25 @@ func (d *SSHD) run(pub []byte, limitKey, line string) (string, int) {
   subject:  mailcover %s
 
 Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, token, d.Domain, code, d.Host), 0
+	case cmd == "new" && len(args) == 1 && args[0] == "--pull":
+		if d.Boxes == nil {
+			return "pull is not available", 1
+		}
+		if !d.perDay.take("new:"+string(s.Acct[:]), 20) {
+			return "20 new aliases per day, try again tomorrow", 1
+		}
+		alias, err := d.DB.NewPullForAccount(s.Acct, time.Now())
+		if err != nil {
+			d.perDay.add("new:"+string(s.Acct[:]), -1)
+			return fail(err)
+		}
+		return alias + "@" + d.Domain, 0
+	case cmd == "ack" && len(args) > 0 && d.Boxes != nil:
+		a, ok := d.DB.Account(s.Acct)
+		if !ok || a.PullKey == ([32]byte{}) {
+			return fail(errNoPull)
+		}
+		return fmt.Sprintf("deleted %d", d.Boxes.Ack(a.PullKey, args)), 0
 	case cmd == "new" && len(args) == 1:
 		addr, ok := normAddr(args[0])
 		if !ok || strings.HasSuffix(addr, "@"+d.Domain) {
@@ -398,10 +442,20 @@ func (d *SSHD) buy(arg string) (string, int) {
 		return "sales are not open yet", 1
 	}
 	n, err := strconv.ParseUint(arg, 10, 32)
-	if err != nil {
+	if strings.EqualFold(arg, "pull") && d.Boxes != nil {
+		n, err = uint64(pkgPull), nil
+	}
+	if err != nil || n == uint64(pkgPull) && d.Boxes == nil {
 		return "buy 20 or buy 100", 1
 	}
-	if !d.DB.CanSell(int(n)) {
+	if n == uint64(pkgPull) && d.Pay.Prices.Now[pkgPull] == 0 {
+		return "pull is not on sale yet", 1
+	}
+	credits := int(n)
+	if n == uint64(pkgPull) {
+		credits = pullCredits
+	}
+	if !d.DB.CanSell(credits) {
 		return "sold out for now, please try again later", 1
 	}
 	v, addr, amount, err := d.Pay.Quote(uint32(n))
@@ -433,15 +487,71 @@ func (d *SSHD) redeem(pub []byte, v string) (string, int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	now := time.Now()
+	if strings.HasPrefix(v, "p-") {
+		if d.Boxes == nil {
+			return "pull is not available", 1
+		}
+		if _, err := pullKeyOf(pub); err != nil {
+			return err.Error(), 1 // vor der Zahlungsprüfung, damit der Gutschein gültig bleibt
+		}
+	}
 	credits, paid, err := d.Pay.Check(ctx, v, now)
 	if err != nil {
 		return err.Error(), 1
+	}
+	if strings.HasPrefix(v, "p-") {
+		a, err := d.DB.RedeemPull(pub, v, pullCredits, pullDays, paid, now)
+		if err != nil {
+			return err.Error(), 1
+		}
+		if err := d.Boxes.Renew(a.PullKey, a.PullUntil); err != nil {
+			return "try again in a minute", 1
+		}
+		return fmt.Sprintf("credits: %d\npull until %s\nNext: ssh %s new --pull",
+			a.Credits, time.Unix(int64(a.PullUntil)*86400, 0).UTC().Format("2006-01-02"), d.Host), 0
 	}
 	a, err := d.DB.Redeem(pub, v, credits, paid, now)
 	if err != nil {
 		return err.Error(), 1
 	}
 	return fmt.Sprintf("credits: %d\nNext, confirm the address aliases should forward to:\n  ssh %s verify", a.Credits, d.Host), 0
+}
+
+// pull schreibt die wartenden Mails als tar auf stdout: <id>.age, Zeit = Ankunft.
+// Gelöscht wird erst mit ack. Ist mehr da als eine Runde, steht "more" auf stderr.
+func (d *SSHD) pull(ch ssh.Channel, pub []byte) (string, int) {
+	if d.Boxes == nil {
+		return "pull is not available", 1
+	}
+	s, err := d.DB.Whoami(pub)
+	if err != nil || !s.Has {
+		return "no account for this key yet. Start with: ssh " + d.Host + " buy pull", 1
+	}
+	a, ok := d.DB.Account(s.Acct)
+	if !ok || a.PullKey == ([32]byte{}) {
+		return errNoPull.Error(), 1
+	}
+	list, more, err := d.Boxes.List(a.PullKey)
+	if err != nil {
+		return "try again in a minute", 1
+	}
+	tw := tar.NewWriter(ch)
+	for _, m := range list {
+		h := &tar.Header{Name: m.ID + ".age", Mode: 0o600, Size: int64(len(m.Data)), ModTime: m.Time.UTC().Truncate(time.Second), Format: tar.FormatPAX}
+		if tw.WriteHeader(h) != nil {
+			return "", 1
+		}
+		if _, err := tw.Write(m.Data); err != nil {
+			return "", 1
+		}
+	}
+	if tw.Close() != nil {
+		return "", 1
+	}
+	if more {
+		ch.Stderr().Write([]byte("more\n"))
+	}
+	return "", 0
 }
 
 // ---------- Host-Schlüssel ----------

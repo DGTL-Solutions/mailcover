@@ -86,6 +86,9 @@ func main() {
 	case "version":
 		fmt.Println(version())
 		return
+	case "sync":
+		fail(cmdSync(args))
+		return
 	}
 	cfg, err := loadConfig()
 	if err != nil {
@@ -150,10 +153,14 @@ func usage() {
   voucher-key <datei>              Schlüsselpaar für Admin-Gutscheine anlegen
   voucher <datei> <n> <tage>       Admin-Gutschein über n Aliasse, gültig für tage
 
+  Für Nutzer:
+  sync [-i key] [-host h] <maildir> Pull-Mails holen, entschlüsseln, in den Maildir legen, löschen
+
 Umgebung: MAILCOVER_DOMAIN, MAILCOVER_HOSTNAME, MAILCOVER_SSH_HOST, MAILCOVER_DATA, MAILCOVER_LISTEN,
           MAILCOVER_SSH_LISTEN, MAILCOVER_TOR_LISTEN, MAILCOVER_ADMIN, MAILCOVER_DNS, MAILCOVER_OWNER_KEY ("-" = stdin),
           MAILCOVER_XMR_ADDRESS, MAILCOVER_XMR_NET, MAILCOVER_PRICE, MAILCOVER_PRICE_PREV,
-          MAILCOVER_PRICE_PREV_UNTIL, MAILCOVER_WALLET1, MAILCOVER_WALLET2, MAILCOVER_VOUCHER_PUB
+          MAILCOVER_PRICE_PREV_UNTIL, MAILCOVER_WALLET1, MAILCOVER_WALLET2, MAILCOVER_VOUCHER_PUB,
+          MAILCOVER_PULL (Ordner der Pull-Postfächer, leer = Pull aus)
 `)
 	os.Exit(2)
 }
@@ -201,7 +208,15 @@ func serve(cfg config) error {
 	if res != nil {
 		txt = res.LookupTXT
 	}
+	var boxes *Boxes
+	if d := os.Getenv("MAILCOVER_PULL"); d != "" {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+		boxes = &Boxes{Dir: d, DB: db}
+	}
 	srv := &Server{
+		Boxes:    boxes,
 		Hostname: cfg.Hostname,
 		Domain:   cfg.Domain,
 		Admin:    cfg.Admin,
@@ -215,6 +230,20 @@ func serve(cfg config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	go srv.WatchDB(ctx)
+	if boxes != nil {
+		go func() {
+			t := time.NewTicker(10 * time.Minute)
+			defer t.Stop()
+			for {
+				boxes.Sweep(time.Now())
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+				}
+			}
+		}()
+	}
 
 	var listeners []net.Listener
 	listen := func(addr string) (net.Listener, error) {
@@ -251,7 +280,7 @@ func serve(cfg config) error {
 			if err != nil {
 				return err
 			}
-			d := &SSHD{DB: db, Pay: pay, Codes: codes, Domain: cfg.Domain, Host: cfg.SSHHost, Version: version(), Keys: keys, Tor: a.tor}
+			d := &SSHD{DB: db, Pay: pay, Codes: codes, Domain: cfg.Domain, Host: cfg.SSHHost, Version: version(), Keys: keys, Tor: a.tor, Boxes: boxes}
 			go func() { errc <- d.Serve(sl) }()
 		}
 	}

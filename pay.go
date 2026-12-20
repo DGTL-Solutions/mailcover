@@ -24,6 +24,9 @@ const (
 
 var packages = []uint32{20, 100}
 
+// pkgPull ist das Pull-Jahr: pullDays Tage Pull und pullCredits Aliasse. Im Preis "pull:<xmr>".
+const pkgPull uint32 = 1
+
 var (
 	errNotReady = errors.New("payments are not checked right now, try again in a few minutes")
 	errNotPaid  = errors.New("not paid yet (payments count after 10 confirmations, about 20 minutes)")
@@ -45,9 +48,11 @@ func ParsePrices(s string) (map[uint32]uint64, error) {
 		if !ok {
 			return nil, fmt.Errorf("preis %q: paket:xmr erwartet", part)
 		}
-		n, err := strconv.ParseUint(k, 10, 32)
-		if err != nil {
-			return nil, err
+		n, err := uint64(pkgPull), error(nil)
+		if k != "pull" {
+			if n, err = strconv.ParseUint(k, 10, 32); err != nil || n == uint64(pkgPull) {
+				return nil, fmt.Errorf("paket %q", k)
+			}
 		}
 		pico, err := parseXMR(v)
 		if err != nil {
@@ -105,6 +110,9 @@ func (p *Pay) Quote(pkg uint32) (voucher, addr string, amount uint64, err error)
 		return "", "", 0, errors.New("packages: 20 or 100")
 	}
 	voucher = fmt.Sprintf("g%d-%s", pkg, randB32(16))
+	if pkg == pkgPull {
+		voucher = "p-" + randB32(16)
+	}
 	addr, err = integratedAddress(p.Address, p.Net, paymentID(voucher))
 	return voucher, addr, p.Prices.Now[pkg], err
 }
@@ -112,11 +120,14 @@ func (p *Pay) Quote(pkg uint32) (voucher, addr string, amount uint64, err error)
 // voucherPackage liest das Paket aus einem bezahlten Gutschein.
 func voucherPackage(v string) (uint32, bool) {
 	head, rnd, ok := strings.Cut(v, "-")
-	if !ok || len(rnd) != 26 || !strings.HasPrefix(head, "g") {
+	if !ok || len(rnd) != 26 || !strings.HasPrefix(head, "g") && head != "p" {
 		return 0, false
 	}
 	if _, err := b32.DecodeString(rnd); err != nil {
 		return 0, false
+	}
+	if head == "p" {
+		return pkgPull, true
 	}
 	n, err := strconv.ParseUint(head[1:], 10, 32)
 	for _, p := range packages {
