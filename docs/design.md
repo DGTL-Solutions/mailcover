@@ -530,7 +530,7 @@ It also works raw without our program: `ssh … pull` returns a tar with `<id>.a
 - Pull alias: the same alias record, target `pull:<mailbox>`. The mailbox is a random-looking ID derived from
   the account ID. With a known alias and the file, one learns only this ID, neither key nor account.
 - Encryption: age v1 with an `ssh-ed25519` recipient (X25519 from the Ed25519 key, ChaCha20-Poly1305,
-  64 KiB chunks). Own implementation in `age.go`, only `x/crypto`; tested against filippo.io/age in both directions.
+  64 KiB chunks). Own implementation in `internal/agecrypt`, only `x/crypto`; tested against filippo.io/age in both directions.
   The `X-Mailcover-Alias` header is encrypted along with it.
 - Mailbox: directory `HMAC(dk, mailbox)`, containing `until` (paid until), `key` (public pull key)
   and `<random id>.age`. `until` and `key` follow the account on every redemption and every command. Written

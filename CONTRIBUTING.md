@@ -32,7 +32,17 @@ make check     # gofmt, vet, staticcheck, race tests, govulncheck, mc-update tes
 
 | Path | What |
 |---|---|
-| `*.go` | the `mailcover` program: SMTP, SSH, storage, payments, pull |
+| `cmd/mailcover/` | the `mailcover` program: flags, environment, admin and client subcommands |
+| `internal/store/` | the encrypted data file `mailcover.bin`: aliases, accounts, vouchers |
+| `internal/smtpd/` | inbound SMTP server |
+| `internal/relay/` | outbound SMTP delivery |
+| `internal/sshd/` | SSH server, user commands and the interactive wizard |
+| `internal/pay/` | Monero payments, vouchers, node proxy |
+| `internal/pull/` | pull mailboxes (mail encrypted on arrival) |
+| `internal/limits/` | in-memory rate limits, confirmation tokens and link codes |
+| `internal/dkim/`, `agecrypt/`, `httpdigest/`, `qr/`, `tlsutil/` | DKIM verification, age encryption, HTTP Digest auth, QR codes, TLS certificate |
+| `internal/syncclient/` | the `mailcover sync` client |
+| `internal/testutil/` | helpers shared by tests of several packages |
 | `deploy/fcos/` | the VM: Butane config, `mc-update`, containers (Unbound, Tor, Monero) |
 | `deploy/release.sh` | reproducible release build, also used by the VM |
 | `deploy/mc` | admin CLI |
