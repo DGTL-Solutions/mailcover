@@ -55,38 +55,29 @@ Ohne unser Programm: `ssh … pull > m.tar`, entpacken, `age -d -i ~/.ssh/mailco
 ### `mailcover sync` installieren und prüfen
 
 Fertige Programme für Linux und macOS (amd64, arm64) liegen bei jedem
-[Release](https://github.com/DGTL-Solutions/mailcover/releases). Vor dem Ausführen prüfen, wie es die VM
-auch tut: Der Tag ist vom Owner signiert, und die Prüfsummen hat der Release-Workflow aus genau diesem Tag
-und Commit signiert. Die Sigstore-Signatur allein reicht nicht, die bekommt jeder, der einen Tag pushen kann.
-
-Release-Schlüssel des Owners: [deploy/release-key.asc](deploy/release-key.asc), Fingerprint
-`9E2E C738 C419 8196 2EF0  ED29 EDCA D95D 4091 9E27`.
-
-Braucht git, gpg und [cosign](https://docs.sigstore.dev/cosign/system_config/installation/). Schlägt ein
-Schritt fehl, bricht der Block ab und installiert nichts:
+[Release](https://github.com/DGTL-Solutions/mailcover/releases). Vor dem Ausführen prüfen, dass die
+Prüfsummen vom Release-Workflow genau dieses Tags und Commits signiert sind
+([cosign](https://docs.sigstore.dev/cosign/system_config/installation/)). Schlägt ein Schritt fehl, bricht
+der Block ab und installiert nichts:
 
 ```bash
-v=v2.0.1; f=mailcover-darwin-arm64
-fpr=9E2EC738C41981962EF0ED29EDCAD95D40919E27
-(set -eu; d=$(mktemp -d); export GNUPGHOME=$d
-curl -fsSL https://raw.githubusercontent.com/DGTL-Solutions/mailcover/main/deploy/release-key.asc | gpg -q --import
-# 1. Tag vom Owner signiert, der Name steht im signierten Tag selbst
-git -c advice.detachedHead=false clone -q --depth 1 --branch $v https://github.com/DGTL-Solutions/mailcover $d/src
-git -C $d/src verify-tag --raw $v 2>&1 | grep -q "^\[GNUPG:\] VALIDSIG .* $fpr\$"
-git -C $d/src cat-file tag $v | grep -qx "tag $v"
-c=$(git -C $d/src rev-parse "$v^{commit}")
-# 2. Prüfsummen vom Release-Workflow genau dieses Tags und Commits signiert
+v=v2.0.3; f=mailcover-darwin-arm64
+(set -eu
+c=$(git ls-remote https://github.com/DGTL-Solutions/mailcover "refs/tags/$v^{}" | cut -f1)
 for x in $f SHA256SUMS SHA256SUMS.sigstore.json; do
   curl -fsSLO https://github.com/DGTL-Solutions/mailcover/releases/download/$v/$x
 done
 cosign verify-blob --bundle SHA256SUMS.sigstore.json \
   --certificate-identity "https://github.com/DGTL-Solutions/mailcover/.github/workflows/release.yml@refs/tags/$v" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-github-workflow-sha $c SHA256SUMS
-# 3. Programm passt zur Prüfsumme
+  --certificate-github-workflow-sha "$c" SHA256SUMS
 shasum -a 256 -c --ignore-missing SHA256SUMS
 install -m 0755 $f ~/.local/bin/mailcover && echo "$v geprüft und installiert")
 ```
+
+Die Sigstore-Signatur zeigt, dass der Workflow dieses Repos den Tag gebaut hat. Wer einen Tag pushen kann,
+bekommt sie auch. Die VM verlangt deshalb zusätzlich die GPG-Signatur des Owners am Tag; am sichersten ist,
+selbst zu bauen und zu vergleichen.
 
 Oder selbst bauen, gleiches Ergebnis Byte für Byte: `TARGETS=darwin/arm64 ./deploy/release.sh`
 (braucht Go, die Version steht in `go.mod`).
