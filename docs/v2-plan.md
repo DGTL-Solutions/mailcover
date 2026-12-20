@@ -543,7 +543,8 @@ Roh geht es auch ohne unser Programm: `ssh … pull` gibt ein tar mit `<id>.age`
   (gilt für neue Post). `revoke` des Geräts mit dem Pull-Schlüssel nimmt ihn weg: Neue Post bekommt dann
   450 und wartet beim Absender, bis ein Gerät `pullkey` ausführt.
 - `pull` liefert alles Wartende als tar, eine Mail nach der anderen von der Platte. Je Postfach läuft ein
-  Abruf, insgesamt vier. `mailcover sync` bestätigt erst nach fsync von Datei und Ordner.
+  Abruf, insgesamt zwei (Speicher). Wer eine Minute lang nichts abnimmt, verliert die Verbindung und damit
+  seinen Platz; nach 10 Minuten endet jeder Abruf. `mailcover sync` bestätigt erst nach fsync von Datei und Ordner.
 - Pull braucht einen Ed25519-Schlüssel. RSA und ECDSA bekommen beim Einlösen eine klare Meldung, bevor die
   Zahlung geprüft wird, der Gutschein bleibt gültig.
 

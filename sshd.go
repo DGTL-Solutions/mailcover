@@ -246,8 +246,7 @@ func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, lim
 		var out string
 		var code int
 		if strings.TrimSpace(cmd) == "pull" {
-			extend(10 * time.Minute)
-			out, code = d.pull(ch, pub)
+			out, code = d.pull(ch, pub, extend)
 		} else {
 			out, code = d.run(pub, limitKey, cmd)
 		}
@@ -639,8 +638,13 @@ func (d *SSHD) syncBox(a *Account) error {
 }
 
 // pull schreibt die wartenden Mails als tar auf stdout: <id>.age, Zeit = Ankunft. Eine Mail nach der
-// anderen von der Platte, nie alle im Speicher. Gelöscht wird erst mit ack.
-func (d *SSHD) pull(ch ssh.Channel, pub []byte) (string, int) {
+// anderen von der Platte, nie alle im Speicher. Gelöscht wird erst mit ack. Die Frist der Verbindung
+// rückt nach jedem geschriebenen Stück um pullIdle vor, höchstens bis pullMax: Wer nicht liest, hält
+// keinen der pullPulls Plätze.
+func (d *SSHD) pull(ch ssh.Channel, pub []byte, extend func(time.Duration)) (string, int) {
+	end := time.Now().Add(pullMax)
+	alive := func() { extend(min(pullIdle, time.Until(end))) }
+	alive()
 	if d.Boxes == nil {
 		return "pull is not available", 1
 	}
@@ -653,7 +657,7 @@ func (d *SSHD) pull(ch ssh.Channel, pub []byte) (string, int) {
 		return errNoPull.Error(), 1
 	}
 	d.syncBox(a)
-	tw := tar.NewWriter(ch)
+	tw := tar.NewWriter(progressWriter{ch, alive})
 	err = d.Boxes.Pull(pullBox(a.ID), time.Now(), func(e pullEntry, data []byte) error {
 		h := &tar.Header{Name: e.ID + ".age", Mode: 0o600, Size: int64(len(data)), ModTime: e.Time.UTC().Truncate(time.Second), Format: tar.FormatPAX}
 		if err := tw.WriteHeader(h); err != nil {

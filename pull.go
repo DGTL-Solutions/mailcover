@@ -22,6 +22,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -45,6 +46,12 @@ const (
 	pullFloor   = 30 << 20  // eine Mail in voller Größe (25 MB) passt immer
 	pullPerIP   = 100 << 20 // je Absender-IP (IPv6 je /64) und Stunde in Pull-Postfächer
 	pullPulls   = 2         // gleichzeitige pull-Abrufe insgesamt, je Postfach einer
+)
+
+// Frist für pull: Ohne Fortschritt nach pullIdle Schluss, sonst nach pullMax. Variablen für Tests.
+var (
+	pullIdle = time.Minute
+	pullMax  = 10 * time.Minute
 )
 
 var (
@@ -333,6 +340,27 @@ func (b *Boxes) Store(box string, msg []byte, now time.Time) error {
 		b.total -= n
 	}
 	return err
+}
+
+// progressWriter schreibt in Stücken und meldet jedes fertige Stück, damit die Frist von pull am
+// Fortschritt hängt und nicht an der Größe einer Mail.
+type progressWriter struct {
+	w  io.Writer
+	ok func()
+}
+
+func (p progressWriter) Write(b []byte) (int, error) {
+	n := 0
+	for len(b) > 0 {
+		k, err := p.w.Write(b[:min(len(b), 32<<10)])
+		n += k
+		if err != nil {
+			return n, err
+		}
+		p.ok()
+		b = b[k:]
+	}
+	return n, nil
 }
 
 type pullEntry struct {
