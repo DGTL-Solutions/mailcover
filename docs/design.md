@@ -312,10 +312,10 @@ only it via 127.0.0.1:53. This way no central resolver sees which domains mailco
 |---|---|
 | delivered mails per alias | 50 per hour |
 | delivered mails per target address | 300 per hour |
-| concurrent deliveries per target address, per MX IP, in total | 1, 1, 16 |
+| concurrent deliveries per target address, per MX IP, per sender IP (IPv6 per /64), in total | 1, 1, 2, 16 |
 | memory for mails being delivered | 256 MB, slots allocated by size |
 | delivery deadline per MX, in total | 2 min., 5 min. |
-| abort if the target is too slow | below 1 KB/s after 30 s |
+| abort if the target or the sender (DATA) is too slow | below 1 KB/s after 30 s |
 | new aliases per account | 20 per day |
 | `buy`, `redeem`, `link <code>` per IP | 10 per hour each |
 | `verify` per account | 5 per day |
