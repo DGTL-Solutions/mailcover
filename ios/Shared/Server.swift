@@ -24,7 +24,7 @@ enum Server {
     struct Refusal: LocalizedError, Equatable {
         var message: String
         var errorDescription: String? {
-            // The server's own texts point to its commands (e.g. "buy more: buy 20"); the app names only the fact.
+            // The server's own texts point to its commands (e.g. "buy more: buy 100"); the app names only the fact.
             var text = Substring(message)
             for cut in [". ", ":", ", buy"] {
                 if let r = text.range(of: cut) { text = text[..<r.lowerBound] }

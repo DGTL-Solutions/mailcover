@@ -33,21 +33,22 @@ struct ParsingTests {
 
     @Test func alias() {
         #expect(Server.parseAlias("k3p7x2qvmd4l7wjt5n2bh6rcza@mailcover.de\n") == "k3p7x2qvmd4l7wjt5n2bh6rcza@mailcover.de")
-        #expect(Server.parseAlias("no credits left, buy more: buy 20") == nil)
+        #expect(Server.parseAlias("no credits left, buy more: buy 100") == nil)
         #expect(Server.looksLikeEmail("me@example.com"))
         #expect(!Server.looksLikeEmail("me@example"))
         #expect(!Server.looksLikeEmail("me @example.com"))
     }
 
     @Test func refusalsNameOnlyTheFact() {
-        #expect(Server.Refusal(message: "no credits left, buy more: buy 20").errorDescription == "No credits left.")
-        #expect(Server.Refusal(message: "no account for this key yet. Start with: ssh ssh.mailcover.de buy 20").errorDescription == "No account for this key yet.")
+        #expect(Server.Refusal(message: "no credits left, buy more: buy 100").errorDescription == "No credits left.")
+        #expect(Server.Refusal(message: "no account for this key yet. Start with: ssh ssh.mailcover.de buy 100").errorDescription == "No account for this key yet.")
         #expect(Server.Refusal(message: "unknown or expired code").errorDescription == "Unknown or expired code.")
     }
 
     @Test func finalPurchaseAnswers() {
         #expect(Store.final("this purchase was already redeemed"))
         #expect(Store.final("not a valid App Store purchase"))
+        #expect(!Store.final("unknown product"))
         #expect(!Store.final("sold out for now, please try again later"))
         #expect(!Store.final("App Store purchases are not accepted here"))
         #expect(!Store.final("too many attempts, try again in an hour"))

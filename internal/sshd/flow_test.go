@@ -67,7 +67,9 @@ func newFlow(t *testing.T) *flow {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	f.adminKey = priv
 	prices, _ := pay.ParsePrices("20:0.015,100:0.045,pull:0.09")
-	pay := &pay.Pay{Address: testXMR, Net: pay.Stagenet, Prices: pay.Prices{Now: prices}, Wallets: ws, AdminPub: pub}
+	euro := &pay.EuroPrices{DB: db}
+	euro.Rate.Store(&pay.Rate{Cents: 40000, At: time.Now()})
+	pay := &pay.Pay{Euro: euro, Address: testXMR, Net: pay.Stagenet, Prices: pay.Prices{Now: prices}, Wallets: ws, AdminPub: pub}
 	f.payer = pay
 
 	codes := limits.NewCodes()
@@ -77,7 +79,11 @@ func newFlow(t *testing.T) *flow {
 		t.Fatal(err)
 	}
 	f.apple = testutil.NewApplePKI(t, true, true)
-	apple := appstore.New("de.mailcover.app", map[string]uint32{"de.mailcover.app.credits20": 20}, false).WithRoots(f.apple.Roots)
+	apple := appstore.New("de.mailcover.app", map[string]uint32{
+		"de.mailcover.app.credits20":  20,
+		"de.mailcover.app.aliases100": 100,
+		"de.mailcover.app.aliases500": 500,
+	}, false).WithRoots(f.apple.Roots)
 	d := &SSHD{DB: db, Pay: pay, Codes: codes, Domain: "mailcover.test", Host: "ssh.mailcover.test", Version: "test", Keys: keys, NewPerMin: 1000, Boxes: f.boxes, Apple: apple, API: "https://api.mailcover.test"}
 	sl, _ := net.Listen("tcp", "127.0.0.1:0")
 	t.Cleanup(func() { sl.Close() })
@@ -232,25 +238,25 @@ func TestFlowNewUser(t *testing.T) {
 	f := newFlow(t)
 	me := testutil.NewDevice()
 
-	if out := f.must(me, "help"); !strings.Contains(out, "buy 20|100") {
+	if out := f.must(me, "help"); !strings.Contains(out, "buy 100|500") {
 		t.Fatal(out)
 	}
 	f.fails(me, "status", "no account")
 	f.fails(me, "new a@example.com", "no account")
 
 	// Buy and pay
-	out := f.must(me, "buy 20")
-	voucher := regexp.MustCompile(`g20-[a-z2-7]{26}`).FindString(out)
-	if voucher == "" || !strings.Contains(out, "0.015 XMR") || !strings.Contains(out, "monero:5") {
+	out := f.must(me, "buy 100")
+	voucher := regexp.MustCompile(`m-[a-z2-7]{84}`).FindString(out)
+	if voucher == "" || !strings.Contains(out, "0.016225 XMR") || !strings.Contains(out, "monero:5") {
 		t.Fatal(out)
 	}
 	f.fails(me, "redeem "+voucher, "not paid")
-	f.pay(voucher, 15_000_000_000, 998) // only 2 confirmations
+	f.pay(voucher, 16_225_000_000, 998) // only 2 confirmations
 	f.fails(me, "redeem "+voucher, "not paid")
 	f.pay(voucher, 10_000_000_000, 980)
 	f.fails(me, "redeem "+voucher, "pay the rest")
-	f.pay(voucher, 15_000_000_000, 980)
-	if out := f.must(me, "redeem "+voucher); !strings.Contains(out, "credits: 20") {
+	f.pay(voucher, 16_225_000_000, 980)
+	if out := f.must(me, "redeem "+voucher); !strings.Contains(out, "credits: 100") {
 		t.Fatal(out)
 	}
 	f.fails(testutil.NewDevice(), "redeem "+voucher, "already")
@@ -300,7 +306,7 @@ func TestFlowNewUser(t *testing.T) {
 	if to != "<alice@example.com>" || !strings.Contains(body, "X-Mailcover-Alias: "+alias) {
 		t.Fatalf("delivered to %q: %q", to, body)
 	}
-	if out := f.must(me, "status"); !strings.Contains(out, "credits:   19") {
+	if out := f.must(me, "status"); !strings.Contains(out, "credits:   99") {
 		t.Fatal(out)
 	}
 	stranger := testutil.NewDevice()
@@ -426,9 +432,9 @@ func TestFlowDevicesChurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.must(me, "revoke 2")
-	v := regexp.MustCompile(`g20-[a-z2-7]{26}`).FindString(f.must(old, "buy 20"))
-	f.pay(v, 15_000_000_000, 980)
-	if out := f.must(old, "redeem "+v); !strings.Contains(out, "credits: 20") {
+	v := regexp.MustCompile(`m-[a-z2-7]{84}`).FindString(f.must(old, "buy 100"))
+	f.pay(v, 16_225_000_000, 980)
+	if out := f.must(old, "redeem "+v); !strings.Contains(out, "credits: 100") {
 		t.Fatal(out)
 	}
 
@@ -471,6 +477,17 @@ func TestRedeemApple(t *testing.T) {
 	f.fails(me, "redeem-apple "+jws, "already redeemed")
 	f.fails(other, "redeem-apple "+jws, "already redeemed")
 	f.fails(other, "status", "no account")
+	// Both new packages top up the same account and still count only once.
+	for _, tc := range []struct{ id, sku, want string }{
+		{"1000000004", "aliases100", "credits: 120"},
+		{"1000000005", "aliases500", "credits: 620"},
+	} {
+		receipt := f.apple.Sign(t, tx(tc.id, "de.mailcover.app."+tc.sku))
+		if got := strings.TrimSpace(f.must(me, "redeem-apple "+receipt)); got != tc.want {
+			t.Fatalf("%s: got %q", tc.sku, got)
+		}
+		f.fails(other, "redeem-apple "+receipt, "already redeemed")
+	}
 	// Signed by someone else
 	foreign := testutil.NewApplePKI(t, true, true).Sign(t, tx("1000000002", "de.mailcover.app.credits20"))
 	f.fails(other, "redeem-apple "+foreign, "not a valid App Store purchase")
@@ -541,4 +558,20 @@ func TestFailedNewDoesNotSpendDailyQuota(t *testing.T) {
 	if after.Credits != 19 {
 		t.Fatalf("credits: %d", after.Credits)
 	}
+}
+
+func TestMoneroPackages(t *testing.T) {
+	f := newFlow(t)
+	me := testutil.NewDevice()
+	f.fails(me, "buy 20", "packages: 100 or 500")
+	out := f.must(me, "buy 500")
+	voucher := regexp.MustCompile(`m-[a-z2-7]{84}`).FindString(out)
+	if voucher == "" || !strings.Contains(out, "0.032475 XMR") || !strings.Contains(out, "720 blocks") {
+		t.Fatal(out)
+	}
+	f.pay(voucher, 32_475_000_000, 980)
+	if got := f.must(me, "redeem "+voucher); !strings.Contains(got, "credits: 500") {
+		t.Fatal(got)
+	}
+	f.fails(me, "redeem "+voucher, "already")
 }

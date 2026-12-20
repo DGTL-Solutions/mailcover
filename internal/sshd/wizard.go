@@ -290,7 +290,7 @@ func addrCount(a *store.Account) int {
 
 func (d *SSHD) wizBuy(t *tty, pub []byte, head string) error {
 	pull := d.Boxes != nil && d.Pay != nil && d.Pay.Prices.Now[pay.PkgPull] != 0
-	t.say(head + "\n\n  1  20 aliases       €5\n  2  100 aliases      €15\n")
+	t.say(head + "\n\n  1  100 aliases      €6.49\n  2  500 aliases      €12.99\n")
 	if pull {
 		t.say("  3  pull, one year   €30   (mail encrypted to your key, you fetch it)\n")
 	}
@@ -303,9 +303,9 @@ func (d *SSHD) wizBuy(t *tty, pub []byte, head string) error {
 		}
 		switch {
 		case c == "1":
-			arg = "20"
-		case c == "2":
 			arg = "100"
+		case c == "2":
+			arg = "500"
 		case c == "3" && pull:
 			arg = "pull"
 		case c == "q":
@@ -317,6 +317,7 @@ func (d *SSHD) wizBuy(t *tty, pub []byte, head string) error {
 		t.say(badLine(msg))
 		return errAbort
 	}
+	t.say(q.rateNote())
 	t.say(fmt.Sprintf("\nScan this with your Monero wallet, or pay %s%s XMR%s to:\n%s\n%s\n", ansiBold, q.xmr, ansiReset, q.addr, q.qr))
 	t.say(fmt.Sprintf("Your voucher: %s%s%s\nSave it now. It is the only proof of payment. If you close this window,\nredeem it later with: ssh %s redeem %s\n\n", ansiBold, q.voucher, ansiReset, d.Host, q.voucher))
 

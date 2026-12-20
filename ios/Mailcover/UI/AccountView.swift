@@ -99,7 +99,7 @@ struct BuyPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                BuyCreditsView(note: "Paid once, through Apple, and added to this account. Apple knows who paid; we only learn that a package was paid, not by whom. Each credit makes one alias.")
+                BuyCreditsView(note: "Paid once, through Apple, and added to this account. Apple knows who paid; we only learn that a package was paid, not by whom. One credit per alias. Up to 20 new aliases a day.")
             }
             .padding(24)
         }

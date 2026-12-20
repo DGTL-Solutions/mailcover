@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Sets up what the app sells in App Store Connect, once the app record exists: two consumable in-app purchases,
-20 aliases (4,99 €) and 100 aliases (14,99 €), with names, prices, availability and the review screenshot
+100 aliases (7,49 €) and 500 aliases (14,99 €), with names, prices, availability and the review screenshot
 (AppStore/iap-review.png, if there). Every step looks first and only creates what is missing, so it can run again.
 Nothing is sent to App Review.
     python3 Scripts/asc_purchases.py        reads ~/.appstoreconnect/asc.env (ASC_KEY_ID, ASC_ISSUER_ID)
@@ -22,10 +22,11 @@ REVIEW_NOTE = ("mailcover makes email aliases that forward to the user's own add
 
 # product ID suffix: (reference name, German price, US price, {locale: (name, description)})
 PRODUCTS = {
-    "credits20": ("20 Aliases", "4.99", "4.99", {"en-US": ("20 Aliases", "Credits for 20 email aliases"),
-                                                  "de-DE": ("20 Aliasse", "Guthaben für 20 E-Mail-Aliasse")}),
-    "credits100": ("100 Aliases", "14.99", "14.99", {"en-US": ("100 Aliases", "Credits for 100 email aliases"),
-                                                      "de-DE": ("100 Aliasse", "Guthaben für 100 E-Mail-Aliasse")}),
+    f"aliases{count}": (f"{count} Email Aliases", price, price, {
+        "en-US": (f"{count} Email Aliases", f"Credits for {count} email aliases"),
+        "de-DE": (f"{count} E-Mail-Aliasse", f"Guthaben für {count} E-Mail-Aliasse"),
+    })
+    for count, price in [(100, "7.49"), (500, "14.99")]
 }
 
 

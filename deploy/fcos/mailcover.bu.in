@@ -68,6 +68,7 @@ storage:
           MAILCOVER_WALLET2=http://127.0.0.1:18084
           MAILCOVER_PULL=/var/lib/mailcover-pull
     # Payment: public values, filled in by the admin after startup (see README). Without them, nothing is sold.
+    #   20 and 100 are legacy voucher prices. New alias offers use the public Kraken XMR/EUR ask.
     #   MAILCOVER_XMR_ADDRESS=4…   MAILCOVER_XMR_NET=mainnet   MAILCOVER_PRICE=20:0.015,100:0.045,pull:0.09
     #   MAILCOVER_VOUCHER_PUB=…    (MAILCOVER_PRICE_PREV=…, MAILCOVER_PRICE_PREV_UNTIL=YYYY-MM-DD)
     #   MAILCOVER_APPLE_BUNDLE=de.mailcover.app   in-app purchases from the iOS app (MAILCOVER_APPLE_SANDBOX=1: TestFlight too)

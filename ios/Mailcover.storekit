@@ -3,33 +3,43 @@
   "nonRenewingSubscriptions": [],
   "products": [
     {
-      "displayPrice": "4.99",
+      "displayPrice": "7.49",
       "familyShareable": false,
-      "internalID": "6910000001",
+      "internalID": "6910000003",
       "localizations": [
         {
-          "description": "Credits for 20 email aliases.",
-          "displayName": "20 Aliases",
+          "description": "Credits for 100 email aliases",
+          "displayName": "100 Email Aliases",
           "locale": "en_US"
+        },
+        {
+          "description": "Guthaben für 100 E-Mail-Aliasse",
+          "displayName": "100 E-Mail-Aliasse",
+          "locale": "de_DE"
         }
       ],
-      "productID": "de.mailcover.app.credits20",
-      "referenceName": "20 Aliases",
+      "productID": "de.mailcover.app.aliases100",
+      "referenceName": "100 Email Aliases",
       "type": "Consumable"
     },
     {
       "displayPrice": "14.99",
       "familyShareable": false,
-      "internalID": "6910000002",
+      "internalID": "6910000004",
       "localizations": [
         {
-          "description": "Credits for 100 email aliases.",
-          "displayName": "100 Aliases",
+          "description": "Credits for 500 email aliases",
+          "displayName": "500 Email Aliases",
           "locale": "en_US"
+        },
+        {
+          "description": "Guthaben für 500 E-Mail-Aliasse",
+          "displayName": "500 E-Mail-Aliasse",
+          "locale": "de_DE"
         }
       ],
-      "productID": "de.mailcover.app.credits100",
-      "referenceName": "100 Aliases",
+      "productID": "de.mailcover.app.aliases500",
+      "referenceName": "500 Email Aliases",
       "type": "Consumable"
     }
   ],

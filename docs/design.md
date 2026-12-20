@@ -25,7 +25,8 @@ mail address, statistics, logs, spam filters with content inspection.
 | Admin | OpenSSH on port 2222, only from the Proxmox host |
 | Disk | No full disk encryption (too cumbersome to operate). The protection lies in the files themselves |
 | Payment | Monero via vouchers, one-time payment, no subscription |
-| Prices | 20 aliases 5 €, 100 aliases 15 €. Fixed in XMR, admin adjusts occasionally |
+| Monero | 100 aliases €6.49, 500 aliases €12.99. Pull remains fixed in XMR. |
+| Apple (Germany) | 100 aliases 7.49 €, 500 aliases 14.99 €. Older transactions retain their original credit amounts. |
 | Credit | One point per alias created, deleting refunds nothing |
 | Confirmation | The user sends a mail to mailcover, checked via DKIM. mailcover never sends mails of its own |
 | Targets | An alias forwards only to a confirmed address of its account, at most 3 per account |
@@ -112,9 +113,9 @@ in place, instead of creating new copies of the file.
 ## 4. Flow for users
 
 ```
-ssh ssh.mailcover.de buy 20             # payment address, amount, voucher g20-…
+ssh ssh.mailcover.de buy 100             # payment address, amount, voucher m-…
                                         # pay, valid after 3 confirmations (approx. 6 min.)
-ssh ssh.mailcover.de redeem <voucher> # account is created, 20 credit
+ssh ssh.mailcover.de redeem <voucher> # account is created, 100 credits
 ssh ssh.mailcover.de verify             # shows v-…@mailcover.de and a subject code
                                         # send a mail there from the real address, subject exactly the code
 ssh ssh.mailcover.de new you@gmail.com   # cover address
@@ -227,7 +228,9 @@ id(32) ‖ nonce(24) ‖ XChaCha20-Poly1305(k, plaintext, AD = id). Free slots a
 
 ### 7.1 Vouchers
 
-- `buy 20|100`: voucher = package ‖ 16 bytes random, as `g20-…` or `g100-…`.
+- `buy 100|500`: `m-` and base32 of a random nonce (16 bytes), credits (4), piconero (8), last block (8)
+  and HMAC-SHA256 truncated to 16 bytes under a dedicated key derived from dk. Legacy `g20-` and `g100-`
+  vouchers keep their original XMR prices and credits.
 - Payment ID = 8 bytes HKDF(voucher, "payment-id"). mailcover computes the integrated address itself
   (Keccak from `x/crypto/sha3`, Monero Base58), without a wallet call.
 - Response: address, amount, voucher, `monero:<address>?tx_amount=…`. Nothing is stored at purchase.
@@ -236,10 +239,12 @@ id(32) ‖ nonce(24) ‖ XChaCha20-Poly1305(k, plaintext, AD = id). Free slots a
   2. Payments to the payment ID with at least 3 confirmations (until 2026-12-20: 10) and `unlock_time = 0`, counted once per output key
      (output public key), so that the "burning bug" counts nothing twice. Which RPC response provides the
      output keys will be clarified on stagenet.
-  3. The package is credited as soon as the sum reaches the price. The lower of the
-     current and the previous price at the block height of the payment applies. The previous price applies for 7 days after a change.
-  4. An amount that is too small stays and can be topped up. Overpayment is forfeited, this is stated at
-     purchase.
+  3. The server fetches the Kraken XMR/EUR ask every five minutes independently of purchases.
+     A missing quote, a spread above 5% or a rate older than 15 minutes prevents new alias quotes.
+     Round down to a millionth of an XMR. The full payment must land within 720 blocks to lock
+     the quoted amount. Later payments use the rate at redemption. An on-time payment remains
+     redeemable for 90 days even during a rate outage.
+  4. Underpayments can be topped up. Legacy vouchers and Pull still use the configured XMR amounts.
 - mailcover asks the wallet for all payments since a height and filters itself. This way the wallet does not learn
   when which voucher is redeemed.
 
