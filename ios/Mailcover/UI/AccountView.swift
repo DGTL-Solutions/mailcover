@@ -13,6 +13,7 @@ struct AccountView: View {
                 Section {
                     LabeledContent("Credits", value: "\(model.status.credits)")
                     if let until = model.status.pullUntil { LabeledContent("Pull", value: "until \(until)") }
+                    NavigationLink("Buy aliases") { BuyPage() }
                     NavigationLink("Redeem a voucher") { RedeemView() }
                 } footer: {
                     Text("One credit makes one alias.")
@@ -83,6 +84,18 @@ struct AccountView: View {
                 Text("New aliases can forward to it from this phone.")
             }
         }
+    }
+}
+
+struct BuyPage: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                BuyCreditsView(note: "Paid once, through Apple, and added to this account. Apple knows who paid; we only learn that a package was paid, not by whom. Each credit makes one alias.")
+            }
+            .padding(24)
+        }
+        .navigationTitle("Buy aliases")
     }
 }
 

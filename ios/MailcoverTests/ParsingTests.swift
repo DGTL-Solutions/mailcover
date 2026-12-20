@@ -36,6 +36,14 @@ struct ParsingTests {
         #expect(Server.Refusal(message: "unknown or expired code").errorDescription == "Unknown or expired code.")
     }
 
+    @Test func finalPurchaseAnswers() {
+        #expect(Store.final("this purchase was already redeemed"))
+        #expect(Store.final("not a valid App Store purchase"))
+        #expect(!Store.final("sold out for now, please try again later"))
+        #expect(!Store.final("App Store purchases are not accepted here"))
+        #expect(!Store.final("too many attempts, try again in an hour"))
+    }
+
     @Test func vaultRoundTrip() throws {
         let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
         var v = Vault()

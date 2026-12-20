@@ -93,3 +93,6 @@ schemes:
         MailcoverTests: [test]
     test:
       targets: [MailcoverTests]
+    # Purchases against Mailcover.storekit, without App Store Connect
+    run:
+      storeKitConfiguration: Mailcover.storekit

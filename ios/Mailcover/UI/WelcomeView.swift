@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// No account for this phone's key yet: redeem a voucher, or join an account from another device.
+/// No account for this phone's key yet: buy aliases, redeem a voucher, or join an account from another device.
 /// Laid out like mailcover.de: a small name, one big line, the moving alias, then the two ways in.
 struct WelcomeView: View {
     var body: some View {
@@ -25,16 +25,18 @@ struct WelcomeView: View {
                     }
 
                     VStack(spacing: 12) {
+                        BuyCreditsView(note: "Paid once, through Apple. Apple knows who paid; we only learn that a package was paid.")
                         NavigationLink { RedeemView() } label: {
                             Text("Redeem a voucher").frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(.glass)
+                        .controlSize(.large)
                         NavigationLink { JoinView() } label: {
                             Text("Use my account from another device").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glass)
+                        .controlSize(.large)
                     }
-                    .controlSize(.large)
                     .padding(.top, 40)
                 }
                 .padding(.horizontal, 24)

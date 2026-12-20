@@ -11,7 +11,10 @@ struct MailcoverApp: App {
                 .environment(model)
                 .environment(Router.shared)
                 .onOpenURL { Router.shared.open($0) }
-                .task { await model.refresh() }
+                .task {
+                    await model.refresh()
+                    await Store.shared.start(model)
+                }
         }
     }
 }

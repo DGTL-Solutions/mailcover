@@ -5,7 +5,7 @@ The same account as `ssh ssh.mailcover.de`, as an app. SwiftUI only, no third-pa
 - **Its own SSH client** ([`Core/SSH`](Mailcover/Core/SSH)), made of Network.framework and CryptoKit: post-quantum key exchange (`mlkem768x25519-sha256`, falling back to `curve25519-sha256`), `aes256-gcm@openssh.com`, and a pinned `ssh-ed25519` host key. A server with a different key never receives anything.
 - **The key is the account.** It is generated on first launch and stored in this device's keychain only. It never goes to iCloud Keychain or a backup. A new phone joins with a link code.
 - **The aliases list lives only on the phone.** The server has no list. The app writes down every alias it makes, every address it confirms and every voucher it buys, in one file that is kept out of backups. You can export it as text.
-- **No purchases in the app.** It redeems vouchers bought elsewhere and manages the account, as App Store rule 3.1.3(f) allows for companion apps.
+- **Optional purchase through Apple.** 20 or 100 aliases as consumable in-app purchases. The server gets the transaction as Apple signed it (`redeem-apple`) and checks the signature against Apple Root CA - G3 itself. No account token is sent, so Apple knows who paid and the server does not. A purchase is finished with Apple only after the server has counted it. Vouchers still work.
 - **New Alias from anywhere:** a Control Center button (also for the Lock Screen and the Action button), Home Screen and Lock Screen widgets, and quick actions on the app icon (a new alias, or copy one of the newest three). For Siri, Spotlight and the Shortcuts app it is also an App Intent, which returns the alias.
 
 `Shared/` is compiled into the app and into the widget extension. Both read the list and the key from the app group.
@@ -26,6 +26,8 @@ The bundle ID is set only in `project.yml` (`MAILCOVER_BUNDLE_ID`). The account 
 ## Release
 
 `DIST_CERT_DIR=<folder with dist.key and dist.pem> Scripts/release-appstore.sh` builds, signs with rcodesign and uploads to TestFlight. It reads the App Store Connect API key from `~/.appstoreconnect/asc.env`. `UPLOAD=0` only builds the `.ipa`. The app has to exist in App Store Connect first, and the app group `group.<bundle ID>` has to be assigned to the App ID in the developer portal.
+
+Purchases in the simulator: the scheme runs against `Mailcover.storekit`, without App Store Connect.
 
 Screenshots and UI checks: launch with `-demo` (Debug builds only). This shows a made-up account and never contacts the server.
 

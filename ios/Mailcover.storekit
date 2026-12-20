@@ -1,0 +1,46 @@
+{
+  "identifier": "5D3A9C21",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "4.99",
+      "familyShareable": false,
+      "internalID": "6910000001",
+      "localizations": [
+        {
+          "description": "Credits for 20 email aliases.",
+          "displayName": "20 Aliases",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "de.mailcover.app.credits20",
+      "referenceName": "20 Aliases",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "14.99",
+      "familyShareable": false,
+      "internalID": "6910000002",
+      "localizations": [
+        {
+          "description": "Credits for 100 email aliases.",
+          "displayName": "100 Aliases",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "de.mailcover.app.credits100",
+      "referenceName": "100 Aliases",
+      "type": "Consumable"
+    }
+  ],
+  "settings": {
+    "_applicationInternalID": "6910000000",
+    "_locale": "en_US",
+    "_storefront": "DEU"
+  },
+  "subscriptionGroups": [],
+  "version": {
+    "major": 4,
+    "minor": 0
+  }
+}
