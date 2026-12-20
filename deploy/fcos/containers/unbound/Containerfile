@@ -3,4 +3,7 @@
 FROM registry.fedoraproject.org/fedora-minimal:42
 RUN microdnf -y install unbound && microdnf clean all && mkdir -p /var/lib/unbound
 COPY unbound.conf /etc/unbound/unbound.conf
-ENTRYPOINT ["/usr/sbin/unbound", "-d", "-c", "/etc/unbound/unbound.conf"]
+COPY root.key /etc/unbound/mc-root.key
+# Der Datenordner ist ein Volume: Anker beim ersten Start hineinkopieren (auch wenn dort nur der alte
+# KSK-2017 steht), danach hält unbound ihn selbst aktuell (RFC 5011).
+ENTRYPOINT ["/bin/sh", "-c", "grep -qs 38696 /var/lib/unbound/root.key || cp /etc/unbound/mc-root.key /var/lib/unbound/root.key; exec /usr/sbin/unbound -d -c /etc/unbound/unbound.conf"]
