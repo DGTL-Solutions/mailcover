@@ -75,6 +75,16 @@ an Ort und Stelle, statt neue Kopien der Datei anzulegen.
 - Wer das Ziel-Postfach mitliest (geteiltes Postfach, Familie, Firma), kann über `stop-…@` Aliasse dorthin
   löschen. Gewollt: Das Ziel entscheidet, ob es Post will.
 - Der lokale Teil wird klein geschrieben verglichen (`Abc@` = `abc@`), wie bei fast allen Anbietern.
+- Alle Pull-Aliasse eines Kontos zeigen auf dasselbe Postfach. Wer Datei und zwei Pull-Aliasse hat, sieht,
+  dass sie zusammengehören, wie bei zwei Weiterleitungen an dieselbe Adresse.
+- Grenzen je Alias und Ziel werden bei `RCPT` geprüft und nach `DATA` gezählt. Gleichzeitige Verbindungen
+  können sie um wenige Mails überschreiten.
+- Verbrauchte Gutscheine werden nach 5 Monaten vergessen, bezahlbar sind sie 90 Tage nach Blockhöhe. Nur
+  wenn Blöcke über Monate deutlich langsamer kämen, könnte ein Gutschein zweimal zählen.
+- `mc migrate` vor dem Start laufen lassen, nicht während Nutzer schon Aliasse löschen: Ein fortgesetzter Lauf
+  holt einen in der Zwischenzeit gelöschten v1-Alias zurück.
+- Eine zwischengespeicherte MTA-STS-Policy gilt bis `max_age`, auch wenn der Empfänger vorher eine neue
+  veröffentlicht. Folge wäre eine verzögerte Zustellung, nie eine ungeschützte.
 - DKIM-Prüfung nimmt RSA-Schlüssel ab 1024 Bit an, weil manche große Absender noch solche nutzen. Ein
   1024-Bit-Schlüssel ist für Staaten knackbar; der Schaden wäre eine fremd bestätigte Zieladresse.
 
@@ -468,6 +478,13 @@ Jeder Abschnitt: Tests, `go vet`, staticcheck, govulncheck, Race-Detector.
 | MX und MTA-STS konnten auf interne Adressen zeigen (3. Runde) | nur öffentliche Adressen, Policy streng nach RFC 8461 |
 | `sync` löschte vor fsync, Schleife ohne Fortschritt (3. Runde) | erst fsync, dann ack; Schluss ohne Fortschritt |
 | Dienste liefen auch ohne Firewall (3. Runde) | `Requires=nftables.service` |
+| Pull konnte über 512 MiB kommen (4. Runde) | Speicher für Pull doppelt gezählt, Budget 160 MiB, 2 Abrufe gleichzeitig |
+| revoke und pullkey gleichzeitig: alter Schlüssel konnte bleiben (4. Runde) | Postfach immer aus frischem Konto, unter Sperre; Gerät im Vorgang geprüft |
+| 250 vor fsync des Ordners, sync-Client mit festem Zwischennamen (4. Runde) | Fehler beim Ordner-fsync heißt 4xx, eindeutige Namen, neue Ordner gesynct |
+| Sweep konnte ein Postfach dauerhaft sperren (4. Runde) | Zustände bleiben, nur neu gezählt, reservierte Mails zählen mit |
+| Fehler beim Neuladen ließ RAM mit verworfenen Änderungen (4. Runde) | Datei gilt dann als veraltet, nächster Vorgang lädt zuerst; halbe Journale werden gelöscht |
+| Adressfilter und MTA-STS zu lax (4. Runde) | alle IANA-Sonderbereiche, leeres `mx` und zu lange Policy abgelehnt |
+| Updater: Tag-Name nur im Ref, Abbruch zwischen Tausch und Prüfung (4. Runde) | Name aus dem signierten Objekt, Sperre, `pending` mit Rückweg auch für Container |
 
 ## 17. Pull
 

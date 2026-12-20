@@ -44,7 +44,7 @@ const (
 	pullReserve = 2 << 30   // so viel bleibt auf der Pull-Platte immer frei, gehört zu keinem Postfach
 	pullFloor   = 30 << 20  // eine Mail in voller Größe (25 MB) passt immer
 	pullPerIP   = 100 << 20 // je Absender-IP (IPv6 je /64) und Stunde in Pull-Postfächer
-	pullPulls   = 4         // gleichzeitige pull-Abrufe insgesamt, je Postfach einer
+	pullPulls   = 2         // gleichzeitige pull-Abrufe insgesamt, je Postfach einer
 )
 
 var (
@@ -123,10 +123,11 @@ type Boxes struct {
 }
 
 type boxState struct {
-	used    int64 // belegt, inklusive reservierter Schreibvorgänge
-	until   uint32
-	key     [32]byte
-	pulling bool
+	used     int64 // belegt, inklusive reservierter Schreibvorgänge
+	inflight int64 // davon reserviert, aber noch nicht auf der Platte
+	until    uint32
+	key      [32]byte
+	pulling  bool
 }
 
 func (b *Boxes) limits() (quota, floor int64) {
@@ -315,19 +316,23 @@ func (b *Boxes) Store(box string, msg []byte, now time.Time) error {
 		return errDiskFull
 	}
 	st.used += n
+	st.inflight += n
 	b.total += n
 	b.mu.Unlock()
 
 	id := make([]byte, 16)
 	rand.Read(id)
-	if err := writeFileAtomic(filepath.Join(d, hex.EncodeToString(id)+".age"), ct); err != nil {
-		b.mu.Lock()
+	path := filepath.Join(d, hex.EncodeToString(id)+".age")
+	err = writeFileAtomic(path, ct)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	st.inflight -= n
+	if err != nil {
+		os.Remove(path) // nicht sicher auf der Platte: 4xx, der Absender versucht es noch einmal
 		st.used -= n
 		b.total -= n
-		b.mu.Unlock()
-		return err
 	}
-	return nil
+	return err
 }
 
 type pullEntry struct {
@@ -437,8 +442,8 @@ func (b *Boxes) Usage(box string) (int64, int) {
 }
 
 // Sweep löscht Mails älter als PullTTL und Postfächer, die seit pullGrace Tagen abgelaufen sind.
-// Danach wird der Stand neu von der Platte gelesen, damit sich keine Zählfehler halten.
-// Laufende Schreibvorgänge zählen dabei kurz nicht mit; der Fehler ist höchstens eine Mail je Postfach.
+// Danach wird der Stand neu von der Platte gelesen, damit sich keine Zählfehler halten. Reservierte,
+// noch nicht geschriebene Mails zählen mit.
 func (b *Boxes) Sweep(now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -459,16 +464,28 @@ func (b *Boxes) Sweep(now time.Time) {
 			}
 		}
 	}
-	pulling := map[string]bool{}
-	for name, st := range b.idx {
-		if st.pulling {
-			pulling[name] = true
+	// Neu zählen, ohne die Zustände zu ersetzen: laufende Abrufe und Schreibvorgänge halten Zeiger darauf.
+	boxes, _ := os.ReadDir(b.Dir)
+	for _, bx := range boxes {
+		if bx.IsDir() {
+			b.state(bx.Name())
 		}
 	}
-	b.idx = nil
-	b.load()
-	for name := range pulling {
-		b.state(name).pulling = true
+	b.total = 0
+	for name, st := range b.idx {
+		d := filepath.Join(b.Dir, name)
+		if _, err := os.Stat(d); os.IsNotExist(err) && !st.pulling && st.inflight == 0 {
+			delete(b.idx, name)
+			continue
+		}
+		st.until, st.key, st.used = readUntil(d), readKey(d), st.inflight
+		ents, _ := os.ReadDir(d)
+		for _, e := range ents {
+			if i, err := e.Info(); err == nil && strings.HasSuffix(e.Name(), ".age") {
+				st.used += alloc(i.Size())
+			}
+		}
+		b.total += st.used
 	}
 }
 
@@ -515,9 +532,10 @@ func writeFileAtomic(path string, data []byte) error {
 		os.Remove(tmp)
 		return err
 	}
-	if dir, err := os.Open(filepath.Dir(path)); err == nil {
-		dir.Sync()
-		dir.Close()
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
 	}
-	return nil
+	defer dir.Close()
+	return dir.Sync()
 }

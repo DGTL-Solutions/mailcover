@@ -42,6 +42,13 @@ func cmdSync(args []string) error {
 			return err
 		}
 	}
+	// Frisch angelegte Ordner müssen selbst sicher auf der Platte stehen, bevor etwas bestätigt wird
+	if err := syncDir(md); err != nil {
+		return err
+	}
+	if err := syncDir(filepath.Dir(filepath.Clean(md))); err != nil {
+		return err
+	}
 	sshCmd := func(cmd ...string) *exec.Cmd {
 		return exec.Command("ssh", append([]string{"-i", *keyFile, "-o", "IdentitiesOnly=yes", *host}, cmd...)...)
 	}
@@ -112,8 +119,8 @@ func syncRound(cmd *exec.Cmd, priv ed25519.PrivateKey, md string) (ids []string,
 			continue
 		}
 		name := fmt.Sprintf("%d.%s.mailcover", h.ModTime.Unix(), id)
-		tmp := filepath.Join(md, "tmp", name)
-		if werr := writeSynced(tmp, pt); werr != nil {
+		tmp, werr := writeSynced(filepath.Join(md, "tmp"), pt)
+		if werr != nil {
 			err = werr
 			break
 		}
@@ -135,10 +142,11 @@ func syncRound(cmd *exec.Cmd, priv ed25519.PrivateKey, md string) (ids []string,
 	return ids, bad, err
 }
 
-func writeSynced(path string, b []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+// writeSynced schreibt in eine neue Datei mit eindeutigem Namen (zwei sync gleichzeitig stören sich nicht).
+func writeSynced(dir string, b []byte) (string, error) {
+	f, err := os.CreateTemp(dir, "mailcover-*")
 	if err != nil {
-		return err
+		return "", err
 	}
 	if _, err = f.Write(b); err == nil {
 		err = f.Sync()
@@ -146,7 +154,10 @@ func writeSynced(path string, b []byte) error {
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	return err
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return f.Name(), err
 }
 
 func syncDir(dir string) error {

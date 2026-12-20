@@ -37,6 +37,7 @@ type SSHD struct {
 	Keys    []ssh.Signer
 	Tor     bool   // hinter Tor: alle kommen von 127.0.0.1, Grenzen dann je Schlüssel
 	Boxes   *Boxes // Pull-Postfächer, nil = Pull aus
+	syncMu  sync.Mutex
 
 	MaxConns, MaxPerIP int
 	NewPerMin          int // neue Verbindungen je IP und Minute
@@ -469,7 +470,9 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 			return fail(err)
 		}
 		if a, ok := d.DB.Account(s.Acct); ok && a.PullUntil > 0 && a.PullKey == ([32]byte{}) {
-			d.syncBox(a)
+			if err := d.syncBox(a); err != nil {
+				return "revoked, but the mailbox could not be updated yet. Run: ssh " + d.Host + " status", 1
+			}
 			return "revoked. It held the pull key: new pull mail waits at the sender until another device runs: ssh " + d.Host + " pullkey", 0
 		}
 		return "revoked", 0
@@ -565,11 +568,19 @@ func (d *SSHD) redeem(pub []byte, v string) (string, int) {
 func day(d uint32) string { return time.Unix(int64(d)*86400, 0).UTC().Format("2006-01-02") }
 
 // syncBox bringt das Postfach auf den Stand des Kontos (Ablauf, Schlüssel).
+// syncBox liest das Konto frisch und unter einer Sperre: Zwei Sitzungen können so nicht mit altem Stand
+// einen neueren überschreiben (etwa ein revoke den gerade gesetzten Schlüssel).
 func (d *SSHD) syncBox(a *Account) error {
-	if d.Boxes == nil || a.PullUntil == 0 {
+	if d.Boxes == nil {
 		return nil
 	}
-	return d.Boxes.Sync(pullBox(a.ID), a.PullKey, a.PullUntil)
+	d.syncMu.Lock()
+	defer d.syncMu.Unlock()
+	cur, ok := d.DB.Account(a.ID)
+	if !ok || cur.PullUntil == 0 {
+		return nil
+	}
+	return d.Boxes.Sync(pullBox(cur.ID), cur.PullKey, cur.PullUntil)
 }
 
 // pull schreibt die wartenden Mails als tar auf stdout: <id>.age, Zeit = Ankunft. Eine Mail nach der

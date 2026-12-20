@@ -59,7 +59,8 @@ func (s *Server) init() {
 		s.Inflight = 16
 	}
 	if s.Budget == 0 {
-		s.Budget = 256 << 20
+		// MemoryMax 512 MiB: Mails 160, dazu 2 Pull-Abrufe (je bis 25 MB), 2 Argon2 (je 64 MiB), Rest Laufzeit
+		s.Budget = 160 << 20
 	}
 	if s.PerTarget == 0 {
 		s.PerTarget = 300
@@ -350,6 +351,9 @@ func (ss *session) data() {
 		need := s.MaxSize
 		if ss.size > 0 {
 			need = ss.size + 64<<10
+		}
+		if strings.HasPrefix(ss.target, pullPrefix) {
+			need *= 2 // Klartext und Chiffretext liegen kurz gleichzeitig im Speicher
 		}
 		select {
 		case s.inflight <- struct{}{}:

@@ -50,7 +50,11 @@ func (w *window) add(key string, d int) int {
 	if now != w.cur {
 		w.cur, w.n = now, map[[32]byte]int{}
 	}
-	w.n[k] += d
+	w.n[k] = max(w.n[k]+d, 0) // Rückgabe aus dem vorigen Fenster nicht ins neue übertragen
+	if w.n[k] == 0 {
+		delete(w.n, k)
+		return 0
+	}
 	return w.n[k]
 }
 

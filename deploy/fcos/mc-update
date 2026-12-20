@@ -29,6 +29,24 @@ touch "$ST/bad"
 log() { echo "mc-update: $*" >&2; }
 installed() { cat "$ST/installed" 2>/dev/null || echo none; }
 
+# Timer und Handaufruf nie gleichzeitig
+exec 9>"$ST/lock"
+flock -w 1800 9 || { log "läuft schon"; exit 0; }
+
+# Brach ein Update zwischen Tausch und Gesundheitsprüfung ab (Absturz, Neustart), zurück auf das vorige
+if [ -f "$ST/pending" ] && [[ "${1:-}" != --* ]]; then
+  read -r ptag pcur <"$ST/pending"
+  log "$ptag: Update wurde unterbrochen, zurück auf $pcur"
+  [ -x "$BIN.prev" ] && mv -f "$BIN.prev" "$BIN"
+  if [ -d /etc/mailcover/containers.old ]; then
+    rm -rf /etc/mailcover/containers && mv /etc/mailcover/containers.old /etc/mailcover/containers
+    systemctl restart mailcover-images.service || true
+  fi
+  echo "$pcur" >"$ST/installed"; echo "$ptag" >>"$ST/bad"; rm -f "$ST/pending"
+  systemctl restart mailcover.service || true
+  exit 1
+fi
+
 case "${1:-}" in
   --status)
     echo "installiert: $(installed)"; echo "vorher:      $(cat "$ST/previous" 2>/dev/null || echo none)"
@@ -79,6 +97,8 @@ in_go "
   git fetch -q --depth 1 https://github.com/$REPO refs/tags/$tag:refs/tags/$tag
   # VALIDSIG endet mit dem Fingerprint des Hauptschlüssels, auch wenn ein Unterschlüssel signiert hat
   git -c gpg.program=gpg verify-tag --raw $tag 2>&1 | grep -q '^\[GNUPG:\] VALIDSIG .* $FPR\$' || { echo 'Tag nicht vom Owner signiert' >&2; exit 1; }
+  # Der Name steht im signierten Tag-Objekt selbst, nicht nur im Ref
+  [ \"\$(git cat-file tag $tag | sed -n 's/^tag //p')\" = $tag ] || { echo 'Tag-Name passt nicht zur Signatur' >&2; exit 1; }
   git -c advice.detachedHead=false checkout -q $tag
   TARGETS=linux/amd64 deploy/release.sh /w/out-$tag >/dev/null
 " || { log "$tag: Tag-Signatur oder Build fehlgeschlagen, nächster Versuch beim nächsten Lauf"; exit 1; }
@@ -94,28 +114,31 @@ want=$(awk '$2=="mailcover-linux-amd64"{print $1}' "$rel/SHA256SUMS")
 [ -n "$want" ] && [ "$built" = "$want" ] || { log "$tag: eigener Build $built, Release $want"; echo "$tag" >>"$ST/bad"; exit 1; }
 log "$tag: Signaturen gültig, eigener Build gleich dem Release ($built)"
 
+# Ab hier ist ein Abbruch ein unterbrochenes Update: der nächste Lauf geht zurück auf $BIN.prev
+[ -x "$BIN" ] && cp -p "$BIN" "$BIN.prev"
+echo "$tag $cur" >"$ST/pending"
+rm -rf /etc/mailcover/containers.old
+
 # Container-Rezepte aus dem geprüften Tag übernehmen, wenn sie sich geändert haben
 src="$ST/w/src-$tag/deploy/fcos/containers"
 if ! diff -qr "$src" /etc/mailcover/containers >/dev/null 2>&1; then
   rm -rf /etc/mailcover/containers.new && cp -r "$src" /etc/mailcover/containers.new
-  rm -rf /etc/mailcover/containers.old && mv /etc/mailcover/containers /etc/mailcover/containers.old
+  mv /etc/mailcover/containers /etc/mailcover/containers.old
   mv /etc/mailcover/containers.new /etc/mailcover/containers
   if systemctl restart mailcover-images.service; then
     systemctl try-restart mc-unbound.service mc-tor.service mc-wallet1.service mc-wallet2.service || true
   else
     rm -rf /etc/mailcover/containers && mv /etc/mailcover/containers.old /etc/mailcover/containers
     systemctl restart mailcover-images.service || true
+    rm -f "$ST/pending"
     log "$tag: Container bauen fehlgeschlagen, alte Rezepte bleiben"; echo "$tag" >>"$ST/bad"; exit 1
   fi
 fi
 
 # Einspielen mit Rückweg
 install -m 0755 "$ST/w/out-$tag/mailcover-linux-amd64" "$BIN.new"
-[ -x "$BIN" ] && cp -p "$BIN" "$BIN.prev"
 mv -f "$BIN.new" "$BIN"
 restorecon "$BIN" 2>/dev/null || true
-echo "$cur" >"$ST/previous"
-echo "$tag" >"$ST/installed"
 
 healthy() {
   [ -f /var/lib/mailcover/mailcover.bin ] || return 0 # vor "mc init" läuft der Dienst noch nicht
@@ -133,10 +156,18 @@ systemctl restart mailcover.service || true
 if ! healthy; then
   log "$tag: Dienst kommt nicht hoch, zurück auf $cur"
   [ -x "$BIN.prev" ] && mv -f "$BIN.prev" "$BIN"
-  echo "$cur" >"$ST/installed"
+  if [ -d /etc/mailcover/containers.old ]; then
+    rm -rf /etc/mailcover/containers && mv /etc/mailcover/containers.old /etc/mailcover/containers
+    systemctl restart mailcover-images.service || true
+    systemctl try-restart mc-unbound.service mc-tor.service mc-wallet1.service mc-wallet2.service || true
+  fi
   echo "$tag" >>"$ST/bad"
+  rm -f "$ST/pending"
   systemctl restart mailcover.service || true
   exit 1
 fi
-rm -rf "$ST/w/src-$tag" "$ST/w/out-$tag" "$rel"
+echo "$cur" >"$ST/previous"
+echo "$tag" >"$ST/installed"
+rm -f "$ST/pending"
+rm -rf "$ST/w/src-$tag" "$ST/w/out-$tag" "$rel" /etc/mailcover/containers.old
 log "$tag installiert (vorher $cur)"

@@ -40,7 +40,12 @@ func TestPublicOnly(t *testing.T) {
 			t.Errorf("%s erlaubt", a)
 		}
 	}
-	for _, a := range []string{"192.0.2.1:25", "8.8.8.8:443", "[2001:db8::1]:25"} {
+	for _, a := range []string{"192.0.2.1:25", "198.18.0.1:25", "240.0.0.1:25", "[2001:db8::1]:25"} {
+		if publicOnly("tcp", a, nil) == nil {
+			t.Errorf("%s erlaubt", a)
+		}
+	}
+	for _, a := range []string{"8.8.8.8:443", "[2a01:4f8::1]:25"} {
 		if err := publicOnly("tcp", a, nil); err != nil {
 			t.Errorf("%s: %v", a, err)
 		}

@@ -227,7 +227,7 @@ func (p *Pay) checkAdmin(v string, now time.Time) (uint32, uint64, error) {
 		return 0, 0, errExpired
 	}
 	// Länger als maxAdminDays darf keiner gelten: verbrauchte Gutscheine werden nach 5 Monaten vergessen
-	if exp > now.Unix()+(maxAdminDays+1)*86400 {
+	if exp > now.Unix()+maxAdminDays*86400 {
 		return 0, 0, errVoucher
 	}
 	return uint32(binary.BigEndian.Uint16(body)), 0, nil

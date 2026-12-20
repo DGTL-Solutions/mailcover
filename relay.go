@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -289,12 +290,26 @@ func publicOnly(_, address string, _ syscall.RawConn) error {
 		return err
 	}
 	ip = ip.Unmap()
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
-		netip.MustParsePrefix("100.64.0.0/10").Contains(ip) || netip.MustParsePrefix("fc00::/7").Contains(ip) {
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 		return fmt.Errorf("%s ist keine öffentliche Adresse", ip)
+	}
+	for _, p := range specialNets {
+		if p.Contains(ip) {
+			return fmt.Errorf("%s ist keine öffentliche Adresse", ip)
+		}
 	}
 	return nil
 }
+
+// specialNets: nicht global erreichbar nach den IANA-Registern für besondere Adressen.
+var specialNets = func() (out []netip.Prefix) {
+	for _, s := range []string{"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15",
+		"198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "::/128", "64:ff9b:1::/48", "100::/64",
+		"2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20", "5f00::/16", "fc00::/7", "fec0::/10"} {
+		out = append(out, netip.MustParsePrefix(s))
+	}
+	return
+}()
 
 // localResolver fragt nur den eigenen Resolver unter addr (z. B. Unbound auf 127.0.0.1:5353).
 func localResolver(addr string) *net.Resolver {
@@ -348,7 +363,11 @@ func (s *STSCache) fetch(ctx context.Context, domain string) *STSPolicy {
 	if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/plain") {
 		return nil
 	}
-	return parseSTS(io.LimitReader(res.Body, 64*1024), time.Now())
+	body, err := io.ReadAll(io.LimitReader(res.Body, 64*1024+1))
+	if err != nil || len(body) > 64*1024 {
+		return nil // zu groß oder abgebrochen: nicht als vollständig nehmen
+	}
+	return parseSTS(bytes.NewReader(body), time.Now())
 }
 
 // parseSTS liest eine Policy nach RFC 8461 3.2. Unvollständig oder doppelt: nil.
@@ -374,6 +393,9 @@ func parseSTS(r io.Reader, now time.Time) *STSPolicy {
 		case "mode":
 			mode = v
 		case "mx":
+			if v == "" || strings.ContainsAny(v, " \t/@:") {
+				return nil
+			}
 			p.MX = append(p.MX, v)
 		case "max_age":
 			if n, err := strconv.ParseInt(v, 10, 64); err == nil && n >= 0 && n <= 31557600 {

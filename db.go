@@ -26,6 +26,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -281,7 +282,13 @@ func (db *DB) Refresh() error {
 	}
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	return db.locked(db.load)
+	return db.locked(func() error {
+		if err := db.load(); err != nil {
+			return err
+		}
+		db.stale = false
+		return nil
+	})
 }
 
 // ---------- Schreiben ----------
@@ -371,6 +378,7 @@ func (db *DB) tx(fn func(t *txn) error) error {
 		if err := fn(t); err != nil {
 			if t.dirty {
 				if lerr := db.load(); lerr != nil {
+					db.stale = true // RAM nicht vertrauen, der nächste Vorgang lädt zuerst
 					return lerr
 				}
 			}
@@ -392,7 +400,9 @@ func (db *DB) tx(fn func(t *txn) error) error {
 				db.stale = true // steht im Journal, wird beim nächsten Vorgang nachgeholt
 				return nil
 			}
-			db.load()
+			if db.load() != nil {
+				db.stale = true
+			}
 			return err
 		}
 		return nil
@@ -467,22 +477,22 @@ func (db *DB) replay() error {
 	var chg []change
 	for k := 0; k < n; k++ {
 		if p+12 > len(j) {
-			return nil
+			return db.wipeJournal(4) // unvollständig: verwerfen, sonst lädt jeder Vorgang neu
 		}
 		off := int(binary.BigEndian.Uint64(j[p:]))
 		l := int(binary.BigEndian.Uint32(j[p+8:]))
 		p += 12
 		if l > len(j)-p || off < 0 || off+l > db3Len || off < len(magic3) {
-			return nil
+			return db.wipeJournal(4) // unvollständig: verwerfen, sonst lädt jeder Vorgang neu
 		}
 		chg = append(chg, change{off, j[p : p+l]})
 		p += l
 	}
 	if p+32 > len(j) {
-		return nil
+		return db.wipeJournal(4) // unvollständig: verwerfen, sonst lädt jeder Vorgang neu
 	}
 	if sum := sha256.Sum256(j[:p]); !bytes.Equal(sum[:], j[p:p+32]) {
-		return nil
+		return db.wipeJournal(4) // unvollständig: verwerfen, sonst lädt jeder Vorgang neu
 	}
 	for _, c := range chg {
 		if _, err := db.f.WriteAt(c.data, int64(c.off)); err != nil {
@@ -1201,6 +1211,9 @@ func (db *DB) SetPullKey(acct [32]byte, label [4]byte, pub []byte) (*Account, er
 		}
 		if a.PullUntil == 0 {
 			return errNoPull
+		}
+		if !slices.Contains(a.Labels[:], label) || label == ([4]byte{}) {
+			return errNoAccount // inzwischen gesperrt
 		}
 		a.PullKey, a.PullLabel = edPub, label
 		out = a

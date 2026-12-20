@@ -193,6 +193,14 @@ func TestPullBusy(t *testing.T) {
 	if err := b.Pull("b", now, func(pullEntry, []byte) error { return nil }); err != nil {
 		t.Fatalf("danach: %v", err)
 	}
+	// Ein Sweep während des Abrufs sperrt das Postfach danach nicht für immer
+	b.Pull("b", now, func(pullEntry, []byte) error { b.Sweep(now); return nil })
+	if err := b.Pull("b", now, func(pullEntry, []byte) error { return nil }); err != nil {
+		t.Fatalf("nach Sweep im Abruf: %v", err)
+	}
+	if used, total := b.state(db.boxDir("b")).used, b.total; used != total || used == 0 {
+		t.Fatalf("Zählung nach Sweep: %d %d", used, total)
+	}
 }
 
 // syncRound mit einer tar-Datei statt ssh: entschlüsselt in den Maildir, Fremdes bleibt liegen.
