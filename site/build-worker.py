@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Builds a Cloudflare Worker (one module, no dependencies) from index.html, impressum.html, datenschutz.html, agb.html
-and the signed Apple Shortcuts in dl/ (made by deploy/ios/build.py --sign).
+"""Builds a Cloudflare Worker (one module, no dependencies) from index.html, impressum.html, datenschutz.html, agb.html,
+the icons (favicon.svg, apple-touch-icon.png) and the signed Apple Shortcuts in dl/ (deploy/ios/build.py --sign).
 
     python3 site/build-worker.py > /tmp/worker.js
 """
@@ -9,8 +9,11 @@ import base64, hashlib, json, pathlib, re
 here = pathlib.Path(__file__).parent
 pages = {"/": (here / "index.html").read_text()}
 pages.update({"/" + n: (here / (n + ".html")).read_text() for n in ("impressum", "datenschutz", "agb")})
-# Downloads, served as files: path -> base64
-files = {"/dl/" + f.name: base64.b64encode(f.read_bytes()).decode() for f in sorted((here / "dl").glob("*.shortcut"))}
+# Files: path -> [content type, base64, download]
+files = {"/favicon.svg": ["image/svg+xml", base64.b64encode((here / "favicon.svg").read_bytes()).decode(), False],
+         "/apple-touch-icon.png": ["image/png", base64.b64encode((here / "apple-touch-icon.png").read_bytes()).decode(), False]}
+files.update({"/dl/" + f.name: ["application/octet-stream", base64.b64encode(f.read_bytes()).decode(), True]
+              for f in sorted((here / "dl").glob("*.shortcut"))})
 # Old paths redirect
 moved = {"/privacy": "/datenschutz", "/imprint": "/impressum", "/terms": "/agb"}
 # Only our own inline scripts are allowed, via their hash in the CSP
@@ -22,7 +25,7 @@ const FILES = %s;
 const MOVED = %s;
 const HEADERS = {
   "content-type": "text/html; charset=utf-8",
-  "content-security-policy": "default-src 'none'; %sstyle-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'none'; %sstyle-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "strict-transport-security": "max-age=31536000",
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
@@ -41,14 +44,17 @@ export default {
     if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405 });
     const file = FILES[url.pathname];
     if (file !== undefined) {
-      const bytes = Uint8Array.from(atob(file), (c) => c.charCodeAt(0));
-      return new Response(req.method === "HEAD" ? null : bytes, { headers: {
-        "content-type": "application/octet-stream",
-        "content-disposition": 'attachment; filename="' + url.pathname.slice(4) + '"',
+      const [type, data, download] = file;
+      const headers = {
+        "content-type": type,
+        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
         "x-content-type-options": "nosniff",
         "strict-transport-security": "max-age=31536000",
-        "cache-control": "public, max-age=300",
-      } });
+        "cache-control": "public, max-age=86400",
+      };
+      if (download) headers["content-disposition"] = 'attachment; filename="' + url.pathname.split("/").pop() + '"';
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      return new Response(req.method === "HEAD" ? null : bytes, { headers });
     }
     const body = PAGES[url.pathname];
     if (body === undefined) return new Response("Not found", { status: 404, headers: { "content-type": "text/plain" } });
