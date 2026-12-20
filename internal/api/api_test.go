@@ -1,7 +1,9 @@
 package api
 
 import (
+	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -170,26 +172,33 @@ func TestBadTokens(t *testing.T) {
 		{"Authorization": "Bearer mct1_AAAA"},
 		{"Authentication": "Bearer " + f.token},
 	} {
-		if res, j := f.do("POST", "/api/v1/aliases", h, ""); res.StatusCode != 401 || j["error"] != "invalid API token" || j["message"] != "invalid API token" {
+		// addy.io reads "message", SimpleLogin "error"; Bitwarden joins both, so only one is sent
+		if res, j := f.do("POST", "/api/v1/aliases", h, ""); res.StatusCode != 401 || j["message"] != "invalid API token" || len(j) != 1 {
 			t.Fatalf("%v: %d %v", h, res.StatusCode, j)
 		}
 	}
-	// After 20 wrong tokens the address waits, the right token too
-	for range badPerHour - 5 {
-		f.addy("mct1_" + strings.Repeat("A", 80))
+	if res, j := f.do("POST", "/api/alias/random/new", map[string]string{"Authentication": "nope"}, ""); res.StatusCode != 401 || j["error"] != "invalid API token" || len(j) != 1 {
+		t.Fatalf("SimpleLogin: %d %v", res.StatusCode, j)
 	}
+	// After badPerHour wrong tokens the address waits, the right token too
+	f.srv.perHour.Add("bad:127.0.0.1", badPerHour-1-f.srv.perHour.Peek("bad:127.0.0.1"))
+	if res, _ := f.addy(f.token); res.StatusCode != 201 {
+		t.Fatalf("below the limit: %d", res.StatusCode)
+	}
+	f.addy("mct1_wrong")
 	if res, _ := f.addy(f.token); res.StatusCode != 429 {
 		t.Fatalf("after wrong tokens: %d", res.StatusCode)
 	}
-	if a, _ := f.db.Account(f.acct); a.Credits != 20 {
-		t.Fatal("credit used")
+	if a, _ := f.db.Account(f.acct); a.Credits != 19 {
+		t.Fatal("credits")
 	}
 }
 
 func TestRequestsPerMinute(t *testing.T) {
 	f := newFixture(t)
+	// Every request counts, not only the ones with a token
 	for range reqPerMin {
-		f.do("POST", "/api/v1/aliases", nil, "")
+		f.do("GET", "/", nil, "")
 	}
 	if res, _ := f.addy(f.token); res.StatusCode != 429 {
 		t.Fatalf("over the limit: %d", res.StatusCode)
@@ -213,7 +222,7 @@ func TestAccountStates(t *testing.T) {
 	for range newPerDay {
 		f.srv.PerDay.Add("new:"+string(f.acct[:]), 1)
 	}
-	if res, j := f.addy(f.token); res.StatusCode != 429 || !strings.Contains(j["error"].(string), "per day") {
+	if res, j := f.addy(f.token); res.StatusCode != 429 || !strings.Contains(fmt.Sprint(j["message"]), "per day") {
 		t.Fatalf("daily limit: %d %v", res.StatusCode, j)
 	}
 
@@ -223,6 +232,10 @@ func TestAccountStates(t *testing.T) {
 	}
 	if res, _ := f.addy(f.token); res.StatusCode != 403 {
 		t.Fatalf("forgotten address: %d", res.StatusCode)
+	}
+	// A refused request does not use up the day
+	if n := f.srv.PerDay.Peek("new:" + string(f.acct[:])); n != 0 {
+		t.Fatalf("day counter %d after a refusal", n)
 	}
 
 	f = newFixture(t)
@@ -250,7 +263,7 @@ func TestNoCredits(t *testing.T) {
 	if res, _ := f.addy(tok); res.StatusCode != 201 {
 		t.Fatalf("first: %d", res.StatusCode)
 	}
-	if res, j := f.addy(tok); res.StatusCode != 402 || !strings.Contains(j["message"].(string), "no credits") {
+	if res, j := f.addy(tok); res.StatusCode != 402 || !strings.Contains(fmt.Sprint(j["message"]), "no credits") {
 		t.Fatalf("no credits: %d %v", res.StatusCode, j)
 	}
 }
@@ -315,4 +328,28 @@ func TestConnectionLimit(t *testing.T) {
 		t.Fatal("no room after close")
 	}
 	c2.Close()
+}
+
+// HTTP/1.1 only: a client that offers h2 gets http/1.1, and the request still works.
+func TestNoHTTP2(t *testing.T) {
+	f := newFixture(t)
+	hs := httptest.NewUnstartedServer(f.srv)
+	hs.Config = f.srv.HTTPServer()
+	hs.Config.Handler = f.srv
+	hs.EnableHTTP2 = false
+	hs.TLS = &tls.Config{NextProtos: []string{"http/1.1"}}
+	hs.StartTLS()
+	defer hs.Close()
+	c := hs.Client()
+	c.Transport.(*http.Transport).ForceAttemptHTTP2 = true
+	req, _ := http.NewRequest("POST", hs.URL+"/api/v1/aliases", nil)
+	req.Header.Set("Authorization", "Bearer "+f.token)
+	res, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 201 || res.ProtoMajor != 1 {
+		t.Fatalf("%d %s", res.StatusCode, res.Proto)
+	}
 }

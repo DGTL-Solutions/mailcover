@@ -23,12 +23,20 @@ type Window struct {
 
 func NewWindow(span time.Duration) *Window { return &Window{span: span, n: map[[32]byte]int{}} }
 
-// Take counts an event if there is still room.
+// Take counts an event if there is still room. Check and count happen under one lock, so parallel callers
+// cannot all pass the check before any of them counts.
 func (w *Window) Take(key string, max int) bool {
-	if w.Add(key, 0) >= max {
+	k := sha256.Sum256([]byte(key))
+	now := time.Now().UnixNano() / int64(w.span)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if now != w.cur {
+		w.cur, w.n = now, map[[32]byte]int{}
+	}
+	if w.n[k] >= max {
 		return false
 	}
-	w.Add(key, 1)
+	w.n[k]++
 	return true
 }
 

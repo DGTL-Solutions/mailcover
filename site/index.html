@@ -101,17 +101,17 @@
   <p>Let your password manager make the alias while you sign up. An API token belongs to one confirmed address: it can create aliases to that address and nothing else. It cannot read the address, list or delete aliases.</p>
   <ol class="steps">
     <li>Get a token. It is shown once, so paste it into your password manager right away.<div class="term"><code>ssh ssh.mailcover.de token you@example.com</code><button type="button">Copy</button></div></li>
-    <li><b>Bitwarden</b>, and Vaultwarden, which uses the same apps: Generator, Username, Forwarded email alias. Pick the service <b>addy.io</b> and fill in:
+    <li><b>Bitwarden</b> browser extension, desktop or mobile app, also with Vaultwarden: Generator, Username, Forwarded email alias. Pick the service <b>addy.io</b> and fill in:
       <ul class="kv">
         <li>API key: <code>your token</code></li>
         <li>Email domain: <code>mailcover.de</code></li>
         <li>Server URL (self-hosted): <code>https://api.mailcover.de</code></li>
       </ul>
-      The service SimpleLogin works too, with the same token and server URL.</li>
+      The service SimpleLogin works too, with the same token and server URL. Not in the web vault at vault.bitwarden.com: it only lets your browser talk to addy.io itself.</li>
     <li>Click generate. A new alias lands in the username field, forwarding to your address.</li>
   </ol>
   <p><b>Other password managers.</b> 1Password, Proton Pass, Apple Passwords, KeePassXC and most others only work with their own alias service, or none. There, make the alias in the iPhone app, from the widget or with <code>ssh ssh.mailcover.de new you@example.com</code>, and paste it as the username.</p>
-  <p>Bitwarden tells us which website the alias is for. We throw that away unread. A token counts as one of your 5 devices: <code>keys</code> lists it, <code>revoke &lt;n&gt;</code> removes it, <code>forget</code> on the address stops it.</p>
+  <p>Bitwarden tells us which website the alias is for. We throw that away unread. A token counts as one of your 5 devices: <code>keys</code> lists it, <code>revoke &lt;n&gt;</code> removes it. In the iPhone app: Account, Password manager.</p>
 
   <h2>How it works</h2>
   <ul>

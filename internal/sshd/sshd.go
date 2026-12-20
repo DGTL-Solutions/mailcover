@@ -262,11 +262,16 @@ func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, lim
 		if code == 0 {
 			ch.Write([]byte(out))
 			// The note goes to stderr: stdout stays exactly the alias, so shortcuts can copy it as is
+			note := ""
 			if f := strings.Fields(cmd); len(f) > 0 && strings.EqualFold(f[0], "new") {
-				ch.Stderr().Write([]byte(aliasNote))
+				note = aliasNote
 			} else if len(f) > 0 && strings.EqualFold(f[0], "token") {
-				ch.Stderr().Write([]byte(d.tokenNote()))
+				note = d.tokenNote()
 			}
+			if pty {
+				note = strings.ReplaceAll(note, "\n", "\r\n")
+			}
+			ch.Stderr().Write([]byte(note))
 		} else {
 			ch.Stderr().Write([]byte(out))
 		}

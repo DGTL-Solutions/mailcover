@@ -290,7 +290,8 @@ func serve(cfg config) error {
 		if err != nil {
 			return err
 		}
-		certs := &api.Certs{Host: cfg.APIHost, Dir: filepath.Join(cfg.Data, "acme"), Directory: os.Getenv("MAILCOVER_ACME_DIRECTORY")}
+		certs := &api.Certs{Host: cfg.APIHost, Dir: filepath.Join(cfg.Data, "acme"), Directory: os.Getenv("MAILCOVER_ACME_DIRECTORY"),
+			Log: func(err error) { fmt.Fprintln(os.Stderr, "api certificate:", err) }}
 		go certs.Run(ctx)
 		a := &api.Server{DB: db, Domain: cfg.Domain, Host: cfg.APIHost, PerDay: perDay}
 		go func() { errc <- a.Serve(al, certs) }()

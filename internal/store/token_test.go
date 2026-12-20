@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"os"
@@ -50,7 +51,7 @@ func TestTokenFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(tok, "mct1_") || len(tok) > MaxTokenLen || strings.Contains(tok, "me@example.org") {
+	if !strings.HasPrefix(tok, "mct1_") || len(tok) != TokenLen || strings.Contains(tok, "me@example.org") {
 		t.Fatalf("token %q", tok)
 	}
 	acct, addr, err := db.TokenAccount(tok)
@@ -107,7 +108,8 @@ func TestTokenRejects(t *testing.T) {
 		"address":      flip(len(raw) - 1),
 		"truncated":    tok[:len(tok)-4],
 		"padding":      tok + "=",
-		"too long":     tok + strings.Repeat("A", MaxTokenLen),
+		"too long":     tok + strings.Repeat("A", TokenLen),
+		"one too long": tok + "A",
 		"not base64":   "mct1_" + strings.Repeat("*", 100),
 	} {
 		if _, _, err := db.TokenAccount(bad); !errors.Is(err, ErrBadToken) {
@@ -238,5 +240,53 @@ func TestTokenOldAccountRecord(t *testing.T) {
 	}
 	if len(p) > acctPt {
 		t.Fatalf("account record %d bytes, room for %d", len(p), acctPt)
+	}
+}
+
+// Every token has the same length, whatever the address: the holder does not learn its length either.
+func TestTokenLength(t *testing.T) {
+	db, a, _ := tokenAccount(t)
+	long := strings.Repeat("x", 64) + "@" + strings.Repeat("y", 180) + ".example"
+	if err := db.AddAddress(a.ID, long); err != nil {
+		t.Fatal(err)
+	}
+	t1, _ := db.NewToken(a.ID, "me@example.org")
+	t2, err := db.NewToken(a.ID, long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(t1) != TokenLen || len(t2) != TokenLen {
+		t.Fatalf("lengths %d %d, want %d", len(t1), len(t2), TokenLen)
+	}
+	if _, addr, err := db.TokenAccount(t2); err != nil || addr != long {
+		t.Fatalf("long address: %v", err)
+	}
+}
+
+func TestNewForToken(t *testing.T) {
+	db, a, _ := tokenAccount(t)
+	tok, _ := db.NewToken(a.ID, "me@example.org")
+	alias, acct, err := db.NewForToken(context.Background(), tok)
+	if err != nil || acct != a.ID {
+		t.Fatal(err)
+	}
+	if got, _ := db.Lookup(alias); got != "me@example.org" {
+		t.Fatalf("alias goes to %q", got)
+	}
+	// The client gave up while Argon2id ran: nothing made, nothing spent
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := db.NewForToken(ctx, tok); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled: %v", err)
+	}
+	if cur, _ := db.Account(a.ID); cur.Credits != 19 {
+		t.Fatalf("credits %d", cur.Credits)
+	}
+	// Revoked: refused, also by the check inside the transaction
+	if err := db.Revoke(a.ID, tokenIndex(t, db, a.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.NewForToken(context.Background(), tok); !errors.Is(err, ErrBadToken) {
+		t.Fatalf("revoked: %v", err)
 	}
 }

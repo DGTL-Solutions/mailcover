@@ -8,6 +8,8 @@ struct CopyRow: View {
     var value: String
     var copy: String?
     var monospaced = false
+    /// For secrets: this device only (no Universal Clipboard), cleared after two minutes.
+    var secret = false
     @State private var copied = false
 
     var body: some View {
@@ -20,7 +22,12 @@ struct CopyRow: View {
             }
             Spacer()
             Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
-                UIPasteboard.general.string = copy ?? value
+                if secret {
+                    UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: copy ?? value]],
+                                                  options: [.localOnly: true, .expirationDate: Date.now.addingTimeInterval(120)])
+                } else {
+                    UIPasteboard.general.string = copy ?? value
+                }
                 copied = true
                 Task {
                     try? await Task.sleep(for: .seconds(1.5))

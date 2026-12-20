@@ -1004,25 +1004,32 @@ func (db *DB) NewForAccount(acct [32]byte, target string) (string, error) {
 	h := addrHash(acct, target)
 	var alias string
 	err := db.tx(func(t *txn) error {
-		a, ok := db.account(acct)
-		if !ok {
-			return ErrNoAccount
-		}
-		if a.hashIndex(h) < 0 {
-			return ErrNotVerified
-		}
-		if a.Credits == 0 {
-			return ErrNoCredit
-		}
 		var err error
-		if alias, err = t.putAlias("", target); err != nil {
-			return err
-		}
-		a.Credits--
-		t.addCredits(-1)
-		return t.putAccount(a)
+		alias, err = t.newAlias(acct, h, target)
+		return err
 	})
 	return alias, err
+}
+
+// newAlias: h is Argon2id of target, computed before the transaction.
+func (t *txn) newAlias(acct [32]byte, h [16]byte, target string) (string, error) {
+	a, ok := t.db.account(acct)
+	if !ok {
+		return "", ErrNoAccount
+	}
+	if a.hashIndex(h) < 0 {
+		return "", ErrNotVerified
+	}
+	if a.Credits == 0 {
+		return "", ErrNoCredit
+	}
+	alias, err := t.putAlias("", target)
+	if err != nil {
+		return "", err
+	}
+	a.Credits--
+	t.addCredits(-1)
+	return alias, t.putAccount(a)
 }
 
 // NewPullForAccount creates a pull alias: pull must be paid, costs one credit.

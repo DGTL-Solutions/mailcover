@@ -37,6 +37,8 @@ type Certs struct {
 	Dir       string       // e.g. /var/lib/mailcover/acme
 	Directory string       // ACME directory, empty = Let's Encrypt
 	Client    *http.Client // nil = default
+	// Log gets ACME failures, for the operator: they name the host and the CA, never a client. nil = silent.
+	Log func(error)
 
 	mu   sync.Mutex
 	cert *tls.Certificate
@@ -47,7 +49,7 @@ type Certs struct {
 func (c *Certs) TLSConfig() *tls.Config {
 	return &tls.Config{
 		MinVersion:     tls.VersionTLS12,
-		NextProtos:     []string{"h2", "http/1.1", acme.ALPNProto},
+		NextProtos:     []string{"http/1.1", acme.ALPNProto}, // no h2, see Server.HTTPServer
 		GetCertificate: c.getCertificate,
 	}
 }
@@ -74,9 +76,6 @@ func (c *Certs) getCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, er
 // A third, not a fixed number of days: Let's Encrypt is shortening the lifetime of its certificates.
 // Failures are retried with a growing pause, at most an hour.
 func (c *Certs) Run(ctx context.Context) {
-	if err := os.MkdirAll(c.Dir, 0o700); err != nil {
-		return
-	}
 	if cert, err := loadCert(filepath.Join(c.Dir, certFile), c.Host); err == nil {
 		c.set(cert)
 	}
@@ -88,7 +87,11 @@ func (c *Certs) Run(ctx context.Context) {
 			err := c.obtain(octx)
 			cancel()
 			if err != nil {
-				next, wait = wait, min(wait*2, time.Hour)
+				if c.Log != nil {
+					c.Log(err)
+				}
+				// From 2 minutes: Let's Encrypt allows 5 failed validations per host and hour
+				next, wait = max(wait, 2*time.Minute), min(wait*2, time.Hour)
 			} else {
 				wait = time.Minute
 			}
@@ -118,6 +121,9 @@ func (c *Certs) due(now time.Time) bool {
 }
 
 func (c *Certs) obtain(ctx context.Context) error {
+	if err := os.MkdirAll(c.Dir, 0o700); err != nil {
+		return err
+	}
 	key, err := loadOrCreateKey(filepath.Join(c.Dir, accountFile))
 	if err != nil {
 		return err
@@ -161,11 +167,10 @@ func (c *Certs) obtain(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := saveCert(filepath.Join(c.Dir, certFile), der, certKey); err != nil {
-		return err
-	}
+	// Use it before saving: if the disk refuses, it still serves, and the next try is a renewal at a third of its
+	// lifetime, not a new order every few minutes against the CA's weekly limit.
 	c.set(cert)
-	return nil
+	return saveCert(filepath.Join(c.Dir, certFile), der, certKey)
 }
 
 func (c *Certs) authorize(ctx context.Context, cl *acme.Client, u string) error {

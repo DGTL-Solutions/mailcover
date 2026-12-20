@@ -7,11 +7,13 @@ package api
 //	addy.io      POST /api/v1/aliases          Authorization: Bearer <token>   -> 201 {"data":{"email":…}}
 //	SimpleLogin  POST /api/alias/random/new    Authentication: <token>         -> 201 {"alias":…}
 //
-// That is all it does. The request body (website, note, domain) is read and thrown away, unparsed: the
-// server does not learn for which site an alias is. Nothing is logged. A token creates aliases to the one
+// That is all it does. The request body (website, note, domain) is read and thrown away, unparsed, and so is
+// the query string (SimpleLogin's ?hostname=): the server does not learn for which site an alias is. Nothing is
+// logged. HTTP/1.1 only: one request at a time per connection keeps the limits below simple and exact. A token creates aliases to the one
 // address sealed in it, under the same daily limit and credit as over SSH (docs/design.md, section 18).
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -31,9 +33,10 @@ const (
 	pathSL     = "/api/alias/random/new"
 	maxBody    = 16 << 10
 	maxHeader  = 16 << 10
-	reqPerMin  = 30 // per IP (IPv6 per /64)
-	badPerHour = 20 // wrong tokens per IP, then everything from it waits for the next hour
-	newPerDay  = 20 // per account, the same counter as over SSH
+	reqPerMin  = 30  // every request per IP (IPv6 per /64)
+	badPerHour = 200 // wrong tokens per IP; high, a token cannot be guessed, this only stops a flood
+	newPerDay  = 20  // per account, the same counter as over SSH
+	tryPerDay  = 60  // requests with a valid token per account, made or not: bounds Argon2id for a leaked token
 )
 
 // Server answers the API. DB, Domain and PerDay must be set; Host, if set, is the only Host header accepted.
@@ -48,15 +51,16 @@ type Server struct {
 	once    sync.Once
 	perMin  *limits.Window
 	perHour *limits.Window
+	tries   *limits.Window
 }
 
 func (s *Server) init() {
-	s.perMin, s.perHour = limits.NewWindow(time.Minute), limits.NewWindow(time.Hour)
+	s.perMin, s.perHour, s.tries = limits.NewWindow(time.Minute), limits.NewWindow(time.Hour), limits.NewWindow(24*time.Hour)
 	if s.PerDay == nil {
 		s.PerDay = limits.NewWindow(24 * time.Hour)
 	}
 	if s.MaxConns == 0 {
-		s.MaxConns = 256
+		s.MaxConns = 2048 // an idle connection costs a few KB; few IPs must not be able to fill them
 	}
 	if s.MaxPerIP == 0 {
 		s.MaxPerIP = 8
@@ -71,9 +75,11 @@ func (s *Server) HTTPServer() *http.Server {
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second, // Argon2id may wait for a free slot
-		IdleTimeout:       30 * time.Second,
+		IdleTimeout:       5 * time.Second,
 		MaxHeaderBytes:    maxHeader,
 		ErrorLog:          log.New(io.Discard, "", 0), // TLS handshake errors would name client addresses
+		// A non-nil empty map switches HTTP/2 off: no parallel streams per connection
+		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
 	}
 }
 
@@ -97,18 +103,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Any origin: the token travels in a header, never in a cookie, so a foreign page gains nothing.
 	h.Set("Access-Control-Allow-Origin", "*")
 
-	if s.Host != "" && !strings.EqualFold(stripPort(r.Host), s.Host) {
-		reply(w, http.StatusMisdirectedRequest, "unknown host")
+	path := cleanPath(r.URL.Path)
+	ip := ipKey(r.RemoteAddr)
+	if !s.perMin.Take("req:"+ip, reqPerMin) || s.perHour.Peek("bad:"+ip) >= badPerHour {
+		reply(w, path, http.StatusTooManyRequests, "too many requests, try again later")
 		return
 	}
-	path := cleanPath(r.URL.Path)
+	if s.Host != "" && !strings.EqualFold(stripPort(r.Host), s.Host) {
+		reply(w, path, http.StatusMisdirectedRequest, "unknown host")
+		return
+	}
 	if path == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		h.Set("Content-Type", "text/plain; charset=utf-8")
 		io.WriteString(w, "mailcover API for password managers, see https://"+s.Domain+"\n")
 		return
 	}
 	if path != pathAddy && path != pathSL {
-		reply(w, http.StatusNotFound, "not found")
+		reply(w, path, http.StatusNotFound, "not found")
 		return
 	}
 	if r.Method == http.MethodOptions {
@@ -120,46 +131,50 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodPost {
 		h.Set("Allow", "POST, OPTIONS")
-		reply(w, http.StatusMethodNotAllowed, "use POST")
-		return
-	}
-	ip := ipKey(r.RemoteAddr)
-	if !s.perMin.Take("req:"+ip, reqPerMin) || s.perHour.Peek("bad:"+ip) >= badPerHour {
-		reply(w, http.StatusTooManyRequests, "too many requests, try again later")
+		reply(w, path, http.StatusMethodNotAllowed, "use POST")
 		return
 	}
 	// The body says which website the alias is for. Read up to the limit and forget it.
 	if _, err := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, maxBody)); err != nil {
-		reply(w, http.StatusRequestEntityTooLarge, "request too large")
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			reply(w, path, http.StatusRequestEntityTooLarge, "request too large")
+		} else {
+			reply(w, path, http.StatusBadRequest, "request not read")
+		}
 		return
 	}
-	acct, addr, err := s.DB.TokenAccount(token(r, path))
+	tok := token(r, path)
+	acct, _, err := s.DB.TokenAccount(tok)
 	if err != nil {
 		s.perHour.Add("bad:"+ip, 1)
-		reply(w, http.StatusUnauthorized, store.ErrBadToken.Error())
+		reply(w, path, http.StatusUnauthorized, "invalid API token")
 		return
 	}
-	if !s.PerDay.Take("new:"+string(acct[:]), newPerDay) {
-		reply(w, http.StatusTooManyRequests, "20 new aliases per day, try again tomorrow")
+	day := "new:" + string(acct[:])
+	if !s.tries.Take("try:"+string(acct[:]), tryPerDay) || !s.PerDay.Take(day, newPerDay) {
+		reply(w, path, http.StatusTooManyRequests, "20 new aliases per day, try again tomorrow")
 		return
 	}
-	alias, err := s.DB.NewForAccount(acct, addr)
+	alias, _, err := s.DB.NewForToken(r.Context(), tok)
+	if err != nil {
+		s.PerDay.Add(day, -1) // only made aliases count against the day
+	}
 	switch {
 	case err == nil:
 	case errors.Is(err, store.ErrNoCredit):
-		reply(w, http.StatusPaymentRequired, err.Error())
+		reply(w, path, http.StatusPaymentRequired, "no credits left, buy more in the mailcover app or over SSH")
 		return
 	case errors.Is(err, store.ErrNotVerified):
-		reply(w, http.StatusForbidden, "the address of this token is no longer confirmed")
+		reply(w, path, http.StatusForbidden, "the address of this token is no longer confirmed")
 		return
-	case errors.Is(err, store.ErrNoAccount):
-		reply(w, http.StatusUnauthorized, store.ErrBadToken.Error())
+	case errors.Is(err, store.ErrBadToken), errors.Is(err, store.ErrNoAccount):
+		reply(w, path, http.StatusUnauthorized, "invalid API token")
 		return
 	case errors.Is(err, store.ErrNoSpace):
-		reply(w, http.StatusServiceUnavailable, err.Error())
+		reply(w, path, http.StatusServiceUnavailable, "no free slots right now, try again later")
 		return
 	default:
-		reply(w, http.StatusInternalServerError, "try again later")
+		reply(w, path, http.StatusInternalServerError, "try again later")
 		return
 	}
 	email := alias + "@" + s.Domain
@@ -189,11 +204,16 @@ func token(r *http.Request, path string) string {
 	return bearer
 }
 
-// reply writes an error in a shape both dialects' clients read: addy.io uses "message", SimpleLogin "error".
-func reply(w http.ResponseWriter, code int, msg string) {
+// reply writes an error the way the dialect does: addy.io in "message", SimpleLogin in "error". Only one of
+// them: Bitwarden joins both when both are there, and would show the text twice.
+func reply(w http.ResponseWriter, path string, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(map[string]string{"error": msg, "message": msg})
+	field := "message"
+	if path == pathSL {
+		field = "error"
+	}
+	json.NewEncoder(w).Encode(map[string]string{field: msg})
 }
 
 // cleanPath folds repeated slashes and drops a trailing one: a server URL entered with a trailing
