@@ -34,6 +34,7 @@ type flow struct {
 	smtpAddr string
 	mx       *fakeMX
 	wallets  [2]*fakeWallet
+	payer    *Pay
 	adminKey ed25519.PrivateKey
 	boxes    *Boxes
 	dnsDown  atomic.Bool // TXT-Abfragen laufen in eine Zeitüberschreitung
@@ -56,6 +57,7 @@ func newFlow(t *testing.T) *flow {
 	f.adminKey = priv
 	prices, _ := ParsePrices("20:0.015,100:0.045,pull:0.09")
 	pay := &Pay{Address: testXMR, Net: moneroStagenet, Prices: Prices{Now: prices}, Wallets: ws, AdminPub: pub}
+	f.payer = pay
 
 	codes := NewCodes()
 	f.boxes = &Boxes{Dir: t.TempDir(), DB: db}
@@ -196,6 +198,10 @@ func (f *flow) pay(voucher string, amount, height uint64) {
 		w.payments = j
 		w.mu.Unlock()
 	}
+	// Im Betrieb liegen zwischen Zahlung und Einlösung Minuten, hier nicht: geteilte Abfrage verwerfen
+	f.payer.mu.Lock()
+	f.payer.view = nil
+	f.payer.mu.Unlock()
 }
 
 // mail schickt eine Mail per SMTP und liefert den Code der Antwort auf DATA.

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -20,6 +21,7 @@ const (
 	minConf      = 3 // reicht bei diesen Beträgen: ein Doppelausgeben bräuchte einen gezielten Reorg
 	blocksPerDay = 720
 	redeemDays   = 90
+	maxLag       = 10 // so viele Blöcke (etwa 20 Minuten) darf eine Wallet hinter der anderen liegen
 )
 
 var packages = []uint32{20, 100}
@@ -102,6 +104,74 @@ type Pay struct {
 	Prices   Prices
 	Wallets  [2]*Wallet
 	AdminPub ed25519.PublicKey // für Admin-Gutscheine, nil = keine
+
+	mu   sync.Mutex
+	view *walletView // letzte Abfrage beider Wallets, alle Einlösungen teilen sie
+}
+
+// viewFor: So lange gilt eine Abfrage beider Wallets für jede Einlösung, auch für die, die während der
+// Abfrage ankommen. Viele erfundene Gutscheine (über Tor kosten SSH-Schlüssel nichts) belasten die
+// Wallets so nicht mehr als einer, und die Wallet erfährt weiter nicht, welche Zahl-ID gefragt ist.
+// 20 Sekunden alt ist unschädlich: Eine Zahlung zählt ohnehin erst nach 3 Bestätigungen, etwa 6 Minuten.
+const viewFor = 20 * time.Second
+
+// walletView ist eine Abfrage beider Wallets: Höhen und alle Zahlungen seit since.
+type walletView struct {
+	at   time.Time
+	done chan struct{} // zu, sobald hs, ps und err feststehen
+	hs   [2]uint64
+	ps   [2][]Payment
+	err  error
+}
+
+// wallets liefert eine Abfrage, die höchstens viewFor alt ist. Eine gescheiterte wird nicht aufbewahrt.
+func (p *Pay) wallets(ctx context.Context) (*walletView, error) {
+	p.mu.Lock()
+	v := p.view
+	if v == nil || time.Since(v.at) > viewFor || v.failed() {
+		v = &walletView{at: time.Now(), done: make(chan struct{})}
+		p.view = v
+		go v.fetch(p.Wallets)
+	}
+	p.mu.Unlock()
+	select {
+	case <-v.done:
+		return v, v.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (v *walletView) failed() bool {
+	select {
+	case <-v.done:
+		return v.err != nil
+	default:
+		return false
+	}
+}
+
+// fetch läuft ohne den Kontext der Sitzung, die sie anstößt: Bricht die ab, bekommen die anderen
+// Wartenden trotzdem ihre Antwort.
+func (v *walletView) fetch(ws [2]*Wallet) {
+	defer close(v.done)
+	ctx, cancel := context.WithTimeout(context.Background(), viewFor)
+	defer cancel()
+	for i, w := range ws {
+		if v.hs[i], v.err = w.Height(ctx); v.err != nil {
+			return
+		}
+	}
+	// Doppelt so weit zurück wie die Frist, damit eine alte erste Zahlung sicher auffällt
+	since, lo := uint64(0), min(v.hs[0], v.hs[1])
+	if back := uint64(2 * redeemDays * blocksPerDay); lo > back {
+		since = lo - back
+	}
+	for i, w := range ws {
+		if v.ps[i], v.err = w.Payments(ctx, since); v.err != nil {
+			return
+		}
+	}
 }
 
 // Quote erzeugt einen Gutschein mit Zahladresse und Betrag. Gespeichert wird nichts.
@@ -151,7 +221,12 @@ func (p *Pay) Check(ctx context.Context, voucher string, now time.Time) (uint32,
 	if err != nil {
 		return 0, 0, err
 	}
-	lo := min(hs[0], hs[1])
+	lo, hi := min(hs[0], hs[1]), max(hs[0], hs[1])
+	// Hängt eine Wallet hinterher (ihr Node ist ausgefallen), fehlen ihr neue Zahlungen und die Frist
+	// stünde still. Dann „nicht bereit“, nie „nicht bezahlt“.
+	if hi-lo > maxLag {
+		return 0, 0, errNotReady
+	}
 	sum, first := paidFor(agreed(ps[0], ps[1], hs[0], hs[1], minConf), paymentID(voucher))
 	if sum == 0 {
 		return 0, 0, errNotPaid
@@ -169,32 +244,16 @@ func (p *Pay) Check(ctx context.Context, voucher string, now time.Time) (uint32,
 	return pkg, sum, nil
 }
 
-// scan holt Höhe und Zahlungseingänge beider Wallets.
+// scan liefert Höhe und Zahlungseingänge beider Wallets, aus der geteilten Abfrage (siehe viewFor).
 func (p *Pay) scan(ctx context.Context) (hs [2]uint64, ps [2][]Payment, err error) {
-	for i, w := range p.Wallets {
-		if w == nil {
-			return hs, ps, errNotReady
-		}
-		h, err := w.Height(ctx)
-		if err != nil {
-			return hs, ps, errNotReady
-		}
-		hs[i] = h
+	if p.Wallets[0] == nil || p.Wallets[1] == nil {
+		return hs, ps, errNotReady
 	}
-	lo := min(hs[0], hs[1])
-	// Doppelt so weit zurück wie die Frist, damit eine alte erste Zahlung sicher auffällt
-	since := uint64(0)
-	if back := uint64(2 * redeemDays * blocksPerDay); lo > back {
-		since = lo - back
+	v, err := p.wallets(ctx)
+	if err != nil {
+		return hs, ps, errNotReady
 	}
-	for i, w := range p.Wallets {
-		list, err := w.Payments(ctx, since)
-		if err != nil {
-			return hs, ps, errNotReady
-		}
-		ps[i] = list
-	}
-	return hs, ps, nil
+	return v.hs, v.ps, nil
 }
 
 // Progress sagt, wie weit die Zahlung zu einem Gutschein ist: 0 = noch in keinem Block,
