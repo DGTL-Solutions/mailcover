@@ -131,23 +131,9 @@ cp deploy/ios/neue-tarn-adresse.shortcut.plist k.shortcut   # sign liest nur Dat
 shortcuts sign --mode anyone --input k.shortcut --output "Neue Tarn-Adresse.shortcut"
 ```
 
-**Backup:** [deploy/backup](deploy/backup) holt die Datei einmal am Tag auf den Mac, verschlüsselt sie mit
-[age](https://age-encryption.org) und behält 7 Tage. Ohne Aliasse und Owner-Keys ist sie ohnehin unlesbar; age
-verbirgt zusätzlich Kopf und Belegung, falls eine Kopie woanders landet. Einrichtung auf dem Mac:
-
-```sh
-age-keygen -o ~/.config/mailcover/backup-age.key        # Kopie in den Passwortmanager
-tmutil addexclusion ~/.config/mailcover/backup-age.key  # nicht in Time Machine
-age-keygen -y ~/.config/mailcover/backup-age.key > ~/Backups/mailcover/recipient.txt
-cp deploy/backup ~/.local/bin/mailcover-backup          # launchd: täglich, eigene ssh_config ohne Includes
-```
-
-Ein gelöschter Alias steht danach noch bis zu 7 Tage in alten Backups.
-
-**Neue VM, alte weg:** Neue VM aufsetzen, kein `init`. Das letzte Backup entschlüsseln
-(`age -d -i ~/.config/mailcover/backup-age.key aliases-<datum>.bin.age > aliases.bin`), als
+**Neue VM, alte weg:** Neue VM aufsetzen, kein `init`. Eine gesicherte `aliases.bin` als
 `/var/lib/mailcover/aliases.bin` ablegen (Besitzer `mailcover`, 0600) und mailcover neu starten. Die Owner-Keys
-stecken in der Datei und gelten weiter. Ohne Backup: jeden Alias aus Bitwarden wieder eintragen,
+stecken in der Datei und gelten weiter. Ohne Sicherung: jeden Alias aus Bitwarden wieder eintragen,
 `mc new --to du@gmail.com <alias>`. Ohne `MAILCOVER_OWNER_KEY` (Docker, direkter Aufruf)
 würfelt `init` einen Owner-Key und zeigt ihn einmal an.
 

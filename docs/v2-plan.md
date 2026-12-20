@@ -322,9 +322,8 @@ weiterleiten darf, wirkt das wie eine Konto-Grenze.
 - **Firewall rein:** 25 und 22 offen, 2222 nur vom Proxmox-Host.
 - **Firewall raus:** wie heute, dazu die zwei Node-Adressen nur für `monero`, DNS nur für Unbound.
   Der Benutzer `tor` darf TCP nach außen zu beliebigen Ports (Tor-Relays), sonst nichts.
-- **Backup:** einmal am Tag holt der Mac mini die Datei, verschlüsselt sie mit age und behält 7 Tage
-  (`deploy/backup`, launchd, eigene SSH-Konfiguration). Der age-Schlüssel liegt nur auf dem Mac, nicht in
-  Time Machine, dazu eine Kopie im Passwortmanager. Ab v2 liest `mc backup` die Datei unter der Sperre, weil
+- **Backup:** einmal am Tag eine verschlüsselte Kopie der Datei außerhalb der VM, 7 Tage aufbewahrt. Wie und
+  wo, steht nicht im Repo. Ab v2 liest `mc backup` die Datei unter der Sperre, weil
   Plätze an Ort und Stelle überschrieben werden; ein halb geschriebener Stand würde sonst kopiert. Die
   Wallet-Daten kommen nicht ins Backup, sie lassen sich aus dem Ansehen-Schlüssel neu aufbauen. Folge für
   `off`: Ein gelöschter Alias steht bis zu 7 Tage in alten Backups. Das steht auf der Website.
