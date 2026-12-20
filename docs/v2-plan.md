@@ -473,7 +473,7 @@ Roh geht es auch ohne unser Programm: `ssh … pull` gibt ein tar mit `<id>.age`
   64-KiB-Blöcke). Eigene Umsetzung in `age.go`, nur `x/crypto`; gegen filippo.io/age in beide Richtungen
   geprüft. Die `X-Mailcover-Alias`-Kopfzeile ist mitverschlüsselt.
 - Postfach: Ordner `HMAC(dk, Schlüssel)`, darin `until` (bezahlt bis) und `<zufällige id>.age`. Geschrieben
-  über Zwischendatei und rename, nie halb. Höchstens 200 MB je Postfach (452, Absender versucht später).
+  über Zwischendatei und rename, nie halb. Höchstens 50 MB je Postfach, also zwei Mails in voller Größe (25 MB); darüber 452, der Absender versucht später. Auf der Pull-Platte bleiben immer 2 GB frei.
 - Abgelaufen oder nie bezahlt: 550 wie unbekannt. Nach 72 h löscht der Server jede Mail, abgeholt oder nicht.
   Postfächer 30 Tage nach Ablauf ganz.
 - Pull-Platte: eigene virtuelle Platte (scsi1, `backup=0`), sonst läge Chiffretext 7 Tage im PBS-Backup.
