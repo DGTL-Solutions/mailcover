@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"math/bits"
 	"strings"
 )
 
@@ -29,10 +30,77 @@ var qrAlign = [...][]int{nil, {6, 18}, {6, 22}, {6, 26}, {6, 30}, {6, 34}, {6, 2
 
 var errQRTooLong = errors.New("qr: zu lang")
 
+const (
+	maxQRSize      = 57 // Version 10: 17 + 4*10
+	maxQRCapacity  = 216
+	maxQRBlocks    = 5
+	maxQRECC       = 26
+	maxQRCodewords = maxQRCapacity + maxQRBlocks*maxQRECC
+)
+
+var (
+	gfExp      [510]byte
+	gfLog      [256]byte
+	qrDivisors [maxQRECC + 1][]byte
+	qrMaskRow  [8][12]uint64
+)
+
+func init() {
+	v := 1
+	for i := range 255 {
+		gfExp[i] = byte(v)
+		gfExp[i+255] = byte(v)
+		gfLog[v] = byte(i)
+		v <<= 1
+		if v >= 0x100 {
+			v ^= 0x11D
+		}
+	}
+	for _, spec := range qrVersions {
+		if qrDivisors[spec.ec] == nil {
+			qrDivisors[spec.ec] = rsDivisor(spec.ec)
+		}
+	}
+	for m := range 8 {
+		for y := range 12 {
+			var mask uint64
+			for x := range maxQRSize {
+				var flip bool
+				switch m {
+				case 0:
+					flip = (x+y)%2 == 0
+				case 1:
+					flip = y%2 == 0
+				case 2:
+					flip = x%3 == 0
+				case 3:
+					flip = (x+y)%3 == 0
+				case 4:
+					flip = (x/3+y/2)%2 == 0
+				case 5:
+					flip = x*y%2+x*y%3 == 0
+				case 6:
+					flip = (x*y%2+x*y%3)%2 == 0
+				case 7:
+					flip = ((x+y)%2+x*y%3)%2 == 0
+				}
+				if flip {
+					mask |= uint64(1) << x
+				}
+			}
+			qrMaskRow[m][y] = mask
+		}
+	}
+}
+
 type qrCode struct {
 	size     int
-	dark     [][]bool
-	function [][]bool
+	dark     [maxQRSize]uint64
+	function [maxQRSize]uint64
+}
+
+func (q *qrCode) at(x, y int) bool {
+	return (q.dark[y]>>x)&1 != 0
 }
 
 // qrEncode baut den QR-Code für data mit der kleinsten passenden Version.
@@ -56,14 +124,9 @@ func qrEncode(data []byte) (*qrCode, error) {
 		return nil, errQRTooLong
 	}
 	q := &qrCode{size: 17 + 4*ver}
-	q.dark = make([][]bool, q.size)
-	q.function = make([][]bool, q.size)
-	for i := range q.dark {
-		q.dark[i] = make([]bool, q.size)
-		q.function[i] = make([]bool, q.size)
-	}
 	q.drawFunctions(ver)
-	q.drawCodewords(qrCodewords(ver, data))
+	var cwBuf [maxQRCodewords]byte
+	q.drawCodewords(qrCodewords(ver, data, cwBuf[:0]))
 
 	// Die Maske mit der kleinsten Strafe nehmen (Anhang: Bewertung nach 7.8.3)
 	best, bestPenalty := 0, -1
@@ -81,69 +144,66 @@ func qrEncode(data []byte) (*qrCode, error) {
 }
 
 // qrCodewords: Daten im Byte-Modus mit Füllbytes, in Blöcke geteilt, mit Reed-Solomon, verschränkt.
-func qrCodewords(ver int, data []byte) []byte {
+func qrCodewords(ver int, data, dst []byte) []byte {
 	spec := qrVersions[ver-1]
 	capacity := 0
 	for _, n := range spec.blocks {
 		capacity += n
 	}
-	var bits []bool
-	put := func(v, n int) {
-		for i := n - 1; i >= 0; i-- {
-			bits = append(bits, v>>i&1 == 1)
-		}
-	}
-	put(0b0100, 4)
+	var allBuf [maxQRCapacity]byte
+	all := allBuf[:capacity]
+	var pos int
 	if ver >= 10 {
-		put(len(data), 16)
+		all[0] = 0x40 | byte(len(data)>>12)
+		all[1] = byte(len(data) >> 4)
+		all[2] = byte(len(data) << 4)
+		pos = 2
 	} else {
-		put(len(data), 8)
+		all[0] = 0x40 | byte(len(data)>>4)
+		all[1] = byte(len(data) << 4)
+		pos = 1
 	}
 	for _, b := range data {
-		put(int(b), 8)
+		all[pos] |= b >> 4
+		pos++
+		all[pos] = b << 4
 	}
-	put(0, min(4, 8*capacity-len(bits)))
-	put(0, (8-len(bits)%8)%8)
-	for pad := 0xEC; len(bits) < 8*capacity; pad ^= 0xEC ^ 0x11 {
-		put(pad, 8)
-	}
-	all := make([]byte, capacity)
-	for i, b := range bits {
-		if b {
-			all[i/8] |= 0x80 >> (i % 8)
-		}
+	pos++ // 4-bit terminator 0000 sits in the low nibble of all[pos-1]
+	for pad := byte(0xEC); pos < capacity; pos++ {
+		all[pos] = pad
+		pad ^= 0xEC ^ 0x11
 	}
 
-	div := rsDivisor(spec.ec)
-	var blocks, eccs [][]byte
-	for _, n := range spec.blocks {
-		blocks = append(blocks, all[:n])
-		eccs = append(eccs, rsRemainder(all[:n], div))
-		all = all[n:]
+	div := qrDivisors[spec.ec]
+	var eccBuf [maxQRBlocks * maxQRECC]byte
+	var blockOff [maxQRBlocks]int
+	off := 0
+	for bi, n := range spec.blocks {
+		blockOff[bi] = off
+		rsRemainder(all[off:off+n], div, eccBuf[bi*spec.ec:(bi+1)*spec.ec])
+		off += n
 	}
-	var out []byte
-	for i := 0; i < spec.blocks[len(spec.blocks)-1]; i++ {
-		for _, b := range blocks {
-			if i < len(b) {
-				out = append(out, b[i])
+	out := dst[:0]
+	for i := range spec.blocks[len(spec.blocks)-1] {
+		for bi, n := range spec.blocks {
+			if i < n {
+				out = append(out, all[blockOff[bi]+i])
 			}
 		}
 	}
-	for i := 0; i < spec.ec; i++ {
-		for _, e := range eccs {
-			out = append(out, e[i])
+	for i := range spec.ec {
+		for bi := range spec.blocks {
+			out = append(out, eccBuf[bi*spec.ec+i])
 		}
 	}
 	return out
 }
 
 func gfMul(x, y byte) byte {
-	var z int
-	for i := 7; i >= 0; i-- {
-		z = z<<1 ^ (z>>7)*0x11D
-		z ^= int(y>>i&1) * int(x)
+	if x == 0 || y == 0 {
+		return 0
 	}
-	return byte(z)
+	return gfExp[int(gfLog[x])+int(gfLog[y])]
 }
 
 // rsDivisor: Generatorpolynom vom Grad deg, ohne den führenden Koeffizienten.
@@ -163,22 +223,31 @@ func rsDivisor(deg int) []byte {
 	return r
 }
 
-func rsRemainder(data, div []byte) []byte {
-	r := make([]byte, len(div))
+func rsRemainder(data, div, r []byte) {
 	for _, b := range data {
 		f := b ^ r[0]
 		copy(r, r[1:])
 		r[len(r)-1] = 0
-		for i := range r {
-			r[i] ^= gfMul(div[i], f)
+		if f == 0 {
+			continue
+		}
+		lf := int(gfLog[f])
+		for i, d := range div {
+			if d != 0 {
+				r[i] ^= gfExp[int(gfLog[d])+lf]
+			}
 		}
 	}
-	return r
 }
 
 func (q *qrCode) set(x, y int, dark bool) {
-	q.dark[y][x] = dark
-	q.function[y][x] = true
+	bit := uint64(1) << x
+	q.function[y] |= bit
+	if dark {
+		q.dark[y] |= bit
+	} else {
+		q.dark[y] &^= bit
+	}
 }
 
 func (q *qrCode) drawFunctions(ver int) {
@@ -186,7 +255,7 @@ func (q *qrCode) drawFunctions(ver int) {
 		q.set(6, i, i%2 == 0)
 		q.set(i, 6, i%2 == 0)
 	}
-	for _, c := range [][2]int{{3, 3}, {q.size - 4, 3}, {3, q.size - 4}} {
+	for _, c := range [3][2]int{{3, 3}, {q.size - 4, 3}, {3, q.size - 4}} {
 		for dy := -4; dy <= 4; dy++ {
 			for dx := -4; dx <= 4; dx++ {
 				x, y := c[0]+dx, c[1]+dy
@@ -265,8 +334,11 @@ func (q *qrCode) drawCodewords(data []byte) {
 				if (right+1)&2 == 0 {
 					y = q.size - 1 - vert
 				}
-				if !q.function[y][x] && i < 8*len(data) {
-					q.dark[y][x] = data[i/8]>>(7-i%8)&1 == 1
+				bit := uint64(1) << x
+				if q.function[y]&bit == 0 && i < 8*len(data) {
+					if data[i/8]>>(7-i%8)&1 == 1 {
+						q.dark[y] |= bit
+					}
 					i++
 				}
 			}
@@ -275,83 +347,61 @@ func (q *qrCode) drawCodewords(data []byte) {
 }
 
 func (q *qrCode) applyMask(m int) {
+	rowMask := (uint64(1) << q.size) - 1
 	for y := range q.size {
-		for x := range q.size {
-			var flip bool
-			switch m {
-			case 0:
-				flip = (x+y)%2 == 0
-			case 1:
-				flip = y%2 == 0
-			case 2:
-				flip = x%3 == 0
-			case 3:
-				flip = (x+y)%3 == 0
-			case 4:
-				flip = (x/3+y/2)%2 == 0
-			case 5:
-				flip = x*y%2+x*y%3 == 0
-			case 6:
-				flip = (x*y%2+x*y%3)%2 == 0
-			case 7:
-				flip = ((x+y)%2+x*y%3)%2 == 0
-			}
-			if flip && !q.function[y][x] {
-				q.dark[y][x] = !q.dark[y][x]
-			}
-		}
+		q.dark[y] ^= qrMaskRow[m][y%12] & rowMask &^ q.function[y]
 	}
+}
+
+// linePenalty computes QR penalty rules 1 (runs >= 5) and 3 (finder-like 1011101
+// with 4 leading or trailing light modules) on a single row or column bitboard.
+func linePenalty(r, rowMask uint64) int {
+	// Rule 1: each run of length L >= 5 scores L-2 = (L-4) + 2.
+	// d5/l5 mark L-4 consecutive bits per run; dark and light runs are separated by >= 5 bits.
+	d5 := r & (r >> 1) & (r >> 2) & (r >> 3) & (r >> 4)
+	l := (^r) & rowMask
+	l5 := l & (l >> 1) & (l >> 2) & (l >> 3) & (l >> 4)
+	runs := d5 | l5
+	p := bits.OnesCount64(runs) + 2*bits.OnesCount64(runs&^(runs>>1))
+
+	// Rule 3: 00001011101 and 10111010000 in "0000" + line + "0000".
+	// Neither 11-bit pattern can self-overlap, so bit count equals strings.Count.
+	core := r & (^r >> 1) & (r >> 2) & (r >> 3) & (r >> 4) & (^r >> 5) & (r >> 6)
+	if core != 0 {
+		w := r << 4
+		z4w := (^w) & (^w >> 1) & (^w >> 2) & (^w >> 3)
+		z4r := (^r >> 7) & (^r >> 8) & (^r >> 9) & (^r >> 10)
+		p += 40 * (bits.OnesCount64(core&z4w) + bits.OnesCount64(core&z4r))
+	}
+	return p
 }
 
 // penalty bewertet eine Maske: lange Läufe, 2x2-Flächen, finderähnliche Muster, Hell-Dunkel-Verhältnis.
 func (q *qrCode) penalty() int {
+	size := q.size
+	rowMask := (uint64(1) << size) - 1
 	p, darkCount := 0, 0
-	at := func(x, y int, col bool) bool {
-		if col {
-			return q.dark[x][y]
+	var cols [maxQRSize]uint64
+
+	for y := range size {
+		r := q.dark[y]
+		darkCount += bits.OnesCount64(r)
+		p += linePenalty(r, rowMask)
+		if y > 0 {
+			prev := q.dark[y-1]
+			d2 := r & prev
+			l2 := (^r) & (^prev) & rowMask
+			p += 3 * bits.OnesCount64((d2&(d2>>1))|(l2&(l2>>1)))
 		}
-		return q.dark[y][x]
-	}
-	for _, col := range []bool{false, true} {
-		for y := range q.size {
-			run := 0
-			var line strings.Builder
-			for x := range q.size {
-				d := at(x, y, col)
-				if x > 0 && d == at(x-1, y, col) {
-					run++
-				} else {
-					run = 1
-				}
-				if run == 5 {
-					p += 3
-				} else if run > 5 {
-					p++
-				}
-				if d {
-					line.WriteByte('1')
-				} else {
-					line.WriteByte('0')
-				}
-			}
-			s := "0000" + line.String() + "0000"
-			p += 40 * (strings.Count(s, "00001011101") + strings.Count(s, "10111010000"))
+		for b := r; b != 0; b &= b - 1 {
+			cols[bits.TrailingZeros64(b)] |= uint64(1) << y
 		}
 	}
-	for y := range q.size {
-		for x := range q.size {
-			if q.dark[y][x] {
-				darkCount++
-			}
-			if x > 0 && y > 0 {
-				d := q.dark[y][x]
-				if d == q.dark[y-1][x] && d == q.dark[y][x-1] && d == q.dark[y-1][x-1] {
-					p += 3
-				}
-			}
-		}
+	for x := range size {
+		p += linePenalty(cols[x], rowMask)
 	}
-	total := q.size * q.size
+
+	total := size * size
 	k := (abs(darkCount*20-total*10) + total - 1) / total
 	return p + 10*max(0, k-1)
 }
@@ -368,15 +418,21 @@ func abs(x int) int {
 func (q *qrCode) String() string {
 	const quiet = 4
 	n := q.size + 2*quiet
-	dark := func(x, y int) bool {
-		x, y = x-quiet, y-quiet
-		return x >= 0 && y >= 0 && x < q.size && y < q.size && q.dark[y][x]
-	}
 	var b strings.Builder
+	b.Grow(((n + 1) / 2) * (22 + 3*q.size))
 	for y := 0; y < n; y += 2 {
-		b.WriteString("\x1b[30;107m")
-		for x := range n {
-			top, bottom := dark(x, y), y+1 < n && dark(x, y+1)
+		b.WriteString("\x1b[30;107m    ")
+		r0, r1 := y-quiet, y+1-quiet
+		var row0, row1 uint64
+		if r0 >= 0 && r0 < q.size {
+			row0 = q.dark[r0]
+		}
+		if r1 >= 0 && r1 < q.size {
+			row1 = q.dark[r1]
+		}
+		for x := range q.size {
+			top := (row0>>x)&1 != 0
+			bottom := (row1>>x)&1 != 0
 			switch {
 			case top && bottom:
 				b.WriteString("█")
@@ -388,7 +444,7 @@ func (q *qrCode) String() string {
 				b.WriteByte(' ')
 			}
 		}
-		b.WriteString("\x1b[0m\n")
+		b.WriteString("    \x1b[0m\n")
 	}
 	return b.String()
 }
