@@ -316,17 +316,18 @@ weiterleiten darf, wirkt das wie eine Konto-Grenze.
 
 - **Keine Geheimnisse in der Butane- oder Ignition-Datei.** Sie liegt auf dem Proxmox-Host. Ansehen-Schlüssel, `dk`,
   Owner-Plätze, RPC-Zugang und Host-Schlüssel entstehen oder kommen erst nach dem ersten Start auf die VM.
-- **Keine Snapshots oder Backups der ganzen VM** auf dem Proxmox-Host (`backup=0`, keine ZFS-Snapshots des Volumes). Gesichert wird nur die Datei, siehe unten.
+- **Keine ZFS-Snapshots** des Volumes auf dem Proxmox-Host.
 - **VM:** 3 GB RAM, 2 vCPU, Platte wie heute plus etwa 5 GB. mailcover `MemoryMax=512M`,
   `GOMEMLIMIT=400MiB`, je Wallet 768 MB.
 - **Firewall rein:** 25 und 22 offen, 2222 nur vom Proxmox-Host.
 - **Firewall raus:** wie heute, dazu die zwei Node-Adressen nur für `monero`, DNS nur für Unbound.
   Der Benutzer `tor` darf TCP nach außen zu beliebigen Ports (Tor-Relays), sonst nichts.
-- **Backup:** einmal am Tag eine verschlüsselte Kopie der Datei außerhalb der VM, 7 Tage aufbewahrt. Wie und
-  wo, steht nicht im Repo. Ab v2 liest `mc backup` die Datei unter der Sperre, weil
-  Plätze an Ort und Stelle überschrieben werden; ein halb geschriebener Stand würde sonst kopiert. Die
-  Wallet-Daten kommen nicht ins Backup, sie lassen sich aus dem Ansehen-Schlüssel neu aufbauen. Folge für
-  `off`: Ein gelöschter Alias steht bis zu 7 Tage in alten Backups. Das steht auf der Website.
+- **Backup:** die ganze VM einmal am Tag in den vorhandenen Backup-Server, dort clientseitig verschlüsselt,
+  7 Tage aufbewahrt. Der Schlüssel liegt auf dem Host, der die VM ohnehin sieht; der Backup-Server sieht nur
+  verschlüsselte Blöcke. Ab v2 enthält die Kopie auch Host-, Onion- und Ansehen-Schlüssel, deshalb bleibt die
+  kurze Aufbewahrung Pflicht. Die Snapshots sind absturzsicher, nicht anwendungskonsistent: Das Journal aus
+  Abschnitt 5 macht einen halb geschriebenen Stand beim Start wieder ganz. Folge für `off`: Ein gelöschter
+  Alias steht etwa eine Woche in alten Backups. Das steht auf der Website.
 - Updates: Zincati wie heute, mailcover per `scp`, Container-Images versioniert.
 
 ## 13. Vertrauen

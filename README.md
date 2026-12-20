@@ -63,7 +63,7 @@ ginge nicht mehr.
 Die ganze VM steht in einer Butane-Datei: [deploy/fcos/mailcover.bu.in](deploy/fcos/mailcover.bu.in).
 Kein Container, kein Paketmanager: mailcover ist eine statische Datei, systemd sperrt sie ein
 (eigener Benutzer, System nur lesbar, nur das Recht auf Port 25). Firewall in der VM (nftables): rein 25 und
-22 (nur von `SSH_FROM`), raus 25, 53, 80/443, 123. Journal nur im RAM, keine Core Dumps, keine Snapshots der VM,
+22 (nur von `SSH_FROM`), raus 25, 53, 80/443, 123. Journal nur im RAM, keine Core Dumps,
 Updates automatisch über Zincati.
 
 ```bash
@@ -131,9 +131,12 @@ cp deploy/ios/neue-tarn-adresse.shortcut.plist k.shortcut   # sign liest nur Dat
 shortcuts sign --mode anyone --input k.shortcut --output "Neue Tarn-Adresse.shortcut"
 ```
 
-**Neue VM, alte weg:** Neue VM aufsetzen, kein `init`. Eine gesicherte `aliases.bin` als
-`/var/lib/mailcover/aliases.bin` ablegen (Besitzer `mailcover`, 0600) und mailcover neu starten. Die Owner-Keys
-stecken in der Datei und gelten weiter. Ohne Sicherung: jeden Alias aus Bitwarden wieder eintragen,
+**Backup:** Die VM läuft im Proxmox-Backup mit Verschlüsselung und kurzer Aufbewahrung (z. B. 7 Tage, damit
+gelöschte Aliasse bald auch aus den Backups verschwinden). Zurück: VM wiederherstellen, fertig. Einzeln geht auch:
+eine gesicherte `aliases.bin` als `/var/lib/mailcover/aliases.bin` ablegen (Besitzer `mailcover`, 0600) und
+mailcover neu starten, die Owner-Keys stecken in der Datei.
+
+**Neue VM, alte weg, kein Backup:** jeden Alias aus Bitwarden wieder eintragen,
 `mc new --to du@gmail.com <alias>`. Ohne `MAILCOVER_OWNER_KEY` (Docker, direkter Aufruf)
 würfelt `init` einen Owner-Key und zeigt ihn einmal an.
 
@@ -147,7 +150,7 @@ TLS 1.3 bietet `X25519MLKEM768` an, SSH erlaubt nur `mlkem768x25519` und Verwand
 
 ## Bewusst nicht drin
 
-Weboberfläche, Konten, Bitwarden-API, Antworten unter dem Alias, Spamfilter, Statistiken, Logs, Snapshots der VM.
+Weboberfläche, Konten, Bitwarden-API, Antworten unter dem Alias, Spamfilter, Statistiken, Logs.
 
 ## Offen
 
