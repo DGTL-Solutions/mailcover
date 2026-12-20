@@ -151,7 +151,7 @@ func usage() {
   voucher <datei> <n> <tage>       Admin-Gutschein über n Aliasse, gültig für tage
 
 Umgebung: MAILCOVER_DOMAIN, MAILCOVER_HOSTNAME, MAILCOVER_SSH_HOST, MAILCOVER_DATA, MAILCOVER_LISTEN,
-          MAILCOVER_SSH_LISTEN, MAILCOVER_TOR_LISTEN, MAILCOVER_ADMIN, MAILCOVER_OWNER_KEY ("-" = stdin),
+          MAILCOVER_SSH_LISTEN, MAILCOVER_TOR_LISTEN, MAILCOVER_ADMIN, MAILCOVER_DNS, MAILCOVER_OWNER_KEY ("-" = stdin),
           MAILCOVER_XMR_ADDRESS, MAILCOVER_XMR_NET, MAILCOVER_PRICE, MAILCOVER_PRICE_PREV,
           MAILCOVER_PRICE_PREV_UNTIL, MAILCOVER_WALLET1, MAILCOVER_WALLET2, MAILCOVER_VOUCHER_PUB
 `)
@@ -193,15 +193,24 @@ func serve(cfg config) error {
 	}
 	defer db.Close()
 	codes := NewCodes()
+	var res *net.Resolver
+	if a := os.Getenv("MAILCOVER_DNS"); a != "" {
+		res = localResolver(a)
+	}
+	txt := net.DefaultResolver.LookupTXT
+	if res != nil {
+		txt = res.LookupTXT
+	}
 	srv := &Server{
 		Hostname: cfg.Hostname,
 		Domain:   cfg.Domain,
 		Admin:    cfg.Admin,
 		// Go bietet in TLS 1.3 standardmäßig den hybriden Post-Quanten-Schlüsseltausch X25519MLKEM768 an
 		TLS:   &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
-		Relay: NewRelay(cfg.Hostname, cfg.Domain),
+		Relay: NewRelay(cfg.Hostname, cfg.Domain, res),
 		DB:    db,
 		Codes: codes,
+		TXT:   txt,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()

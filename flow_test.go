@@ -66,7 +66,7 @@ func newFlow(t *testing.T) *flow {
 
 	writeSelfSigned(filepath.Join(db.dir, "tls.crt"), filepath.Join(db.dir, "tls.key"), "mx.mailcover.test")
 	cert, _ := tls.LoadX509KeyPair(filepath.Join(db.dir, "tls.crt"), filepath.Join(db.dir, "tls.key"))
-	relay := NewRelay("mx.mailcover.test", "mailcover.test")
+	relay := NewRelay("mx.mailcover.test", "mailcover.test", nil)
 	relay.STS, relay.RootCAs, relay.Timeout = nil, pool, 10*time.Second
 	relay.LookupMX = func(context.Context, string) ([]*net.MX, error) {
 		return []*net.MX{{Host: "mx.target.test.", Pref: 10}}, nil

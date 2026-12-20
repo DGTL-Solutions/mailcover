@@ -161,7 +161,7 @@ func setup(t *testing.T, mx *fakeMX) *rig {
 	}
 	cert, _ := tls.LoadX509KeyPair(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
 
-	relay := NewRelay("mx.mailcover.test", "mailcover.test")
+	relay := NewRelay("mx.mailcover.test", "mailcover.test", nil)
 	relay.STS = nil
 	relay.RootCAs = pool
 	relay.Timeout = 10 * time.Second

@@ -1,0 +1,21 @@
+# monero-wallet-rpc, nur zum Ansehen. Offizielle Binärdateien, geprüft gegen hashes.txt, das binaryFate
+# signiert (Fingerprint unten fest eingetragen). Gebaut auf der VM selbst, mit --network host.
+FROM registry.fedoraproject.org/fedora-minimal:42 AS fetch
+ARG MONERO_VERSION=0.18.5.5
+ARG BINARYFATE=81AC591FE9C4B65C5806AFC3F0AF4D462A0BDF92
+RUN microdnf -y install gnupg2 bzip2 tar curl && microdnf clean all
+WORKDIR /tmp/m
+RUN curl -fsSLo binaryfate.asc "https://raw.githubusercontent.com/monero-project/monero/v${MONERO_VERSION}/utils/gpg_keys/binaryfate.asc" \
+ && gpg --batch --import binaryfate.asc \
+ && gpg --batch --with-colons --fingerprint | grep -q "^fpr:::::::::${BINARYFATE}:" \
+ && curl -fsSLo hashes.txt https://www.getmonero.org/downloads/hashes.txt \
+ && gpg --batch --status-fd 1 --verify hashes.txt 2>/dev/null | grep -q "VALIDSIG ${BINARYFATE}" \
+ && f="monero-linux-x64-v${MONERO_VERSION}.tar.bz2" \
+ && curl -fsSLo "$f" "https://downloads.getmonero.org/cli/$f" \
+ && grep -E "^[0-9a-f]{64}  $f\$" hashes.txt | sha256sum -c - \
+ && tar xjf "$f" --strip-components=1 \
+ && install -m 0755 monero-wallet-rpc /monero-wallet-rpc
+
+FROM registry.fedoraproject.org/fedora-minimal:42
+COPY --from=fetch /monero-wallet-rpc /usr/local/bin/monero-wallet-rpc
+ENTRYPOINT ["/usr/local/bin/monero-wallet-rpc"]

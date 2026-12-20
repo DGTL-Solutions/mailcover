@@ -50,15 +50,19 @@ type Relay struct {
 	busy map[string]bool // MX-IPs mit laufender Zustellung, höchstens eine je IP
 }
 
-func NewRelay(hostname, domain string) *Relay {
-	d := &net.Dialer{Timeout: 30 * time.Second}
+// NewRelay nutzt res für alle Namen (MX, A, MTA-STS). nil = Standard des Systems.
+func NewRelay(hostname, domain string, res *net.Resolver) *Relay {
+	if res == nil {
+		res = net.DefaultResolver
+	}
+	d := &net.Dialer{Timeout: 30 * time.Second, Resolver: res}
 	return &Relay{
 		Hostname: hostname,
 		Domain:   domain,
 		Port:     "25",
-		LookupMX: net.DefaultResolver.LookupMX,
+		LookupMX: res.LookupMX,
 		Dial:     d.DialContext,
-		STS:      NewSTSCache(),
+		STS:      NewSTSCache(res),
 		Timeout:  2 * time.Minute,
 		MinRate:  1024,
 	}
@@ -255,15 +259,28 @@ type STSCache struct {
 	TXT    func(ctx context.Context, name string) ([]string, error)
 }
 
-func NewSTSCache() *STSCache {
+func NewSTSCache(res *net.Resolver) *STSCache {
+	if res == nil {
+		res = net.DefaultResolver
+	}
+	d := &net.Dialer{Timeout: 15 * time.Second, Resolver: res}
 	return &STSCache{
 		m: map[string]*STSPolicy{},
 		Client: &http.Client{
 			Timeout:       15 * time.Second,
+			Transport:     &http.Transport{DialContext: d.DialContext, TLSHandshakeTimeout: 10 * time.Second},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		TXT: net.DefaultResolver.LookupTXT,
+		TXT: res.LookupTXT,
 	}
+}
+
+// localResolver fragt nur den eigenen Resolver unter addr (z. B. Unbound auf 127.0.0.1:5353).
+func localResolver(addr string) *net.Resolver {
+	return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, network, addr)
+	}}
 }
 
 func (s *STSCache) Get(ctx context.Context, domain string) *STSPolicy {
