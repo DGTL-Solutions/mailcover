@@ -19,12 +19,13 @@ python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$IGN" || halt "Ignit
 [ -f "$QCOW" ] || halt "Abbild $QCOW fehlt"
 
 install -m 0640 "$IGN" "$SNIP"
-qm create "$VMID" --name mailcover --ostype l26 --cores 1 --cpu host --memory 1024 --balloon 0 \
+# RAM: mailcover 512 MiB, zwei Wallets je 768 MiB, Tor 256 MiB, Unbound, System
+qm create "$VMID" --name mailcover --ostype l26 --cores 2 --cpu host --memory 3072 --balloon 0 \
   --scsihw virtio-scsi-single --net0 "virtio=$MAC,bridge=$BR,firewall=0" \
   --serial0 socket --vga std --onboot 1 --agent 0 \
   --description "mailcover (Zero-Knowledge-Mailaliasse), Fedora CoreOS. Ignition: local:snippets/mailcover$VMID.ign (nur Erstboot). Backup verschlüsselt, kurz aufbewahrt."
 qm set "$VMID" --scsi0 "$STORE:0,import-from=$QCOW,discard=on,ssd=1,iothread=1,replicate=0"
-qm disk resize "$VMID" scsi0 10G
+qm disk resize "$VMID" scsi0 16G
 # Pull-Postfächer auf eigener Platte ohne Backup: Chiffretext soll nach 72 h weg sein, nicht 7 Tage im Backup liegen
 qm set "$VMID" --scsi1 "$STORE:20,discard=on,ssd=1,iothread=1,replicate=0,backup=0"
 qm set "$VMID" --ide2 "$STORE:cloudinit" --boot order=scsi0 --cicustom "vendor=local:snippets/mailcover$VMID.ign" --ciupgrade 0
