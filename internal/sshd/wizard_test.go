@@ -79,15 +79,15 @@ func TestWizard(t *testing.T) {
 	key("7\r") // invalid, asks again
 	key("1\r")
 	out := scr.expect(t, "redeem it later with")
-	v := regexp.MustCompile(`g20-[a-z2-7]{26}`).FindString(out)
-	if v == "" || !strings.Contains(out, "0.015 XMR") || !strings.Contains(out, "█") {
+	v := regexp.MustCompile(`m-[a-z2-7]{84}`).FindString(out)
+	if v == "" || !strings.Contains(out, "0.016225 XMR") || !strings.Contains(out, "█") {
 		t.Fatal(out)
 	}
 	scr.expect(t, "Waiting for your payment")
-	f.pay(v, 15_000_000_000, 999) // 1 confirmation
+	f.pay(v, 16_225_000_000, 999) // 1 confirmation
 	scr.expect(t, "confirming 1/3")
-	f.pay(v, 15_000_000_000, 980)
-	scr.expect(t, "Paid. 20 credits")
+	f.pay(v, 16_225_000_000, 980)
+	scr.expect(t, "Paid. 100 credits")
 
 	// Confirm: rejected mail, again, then correct
 	out = scr.expect(t, "Waiting for your email")
@@ -123,9 +123,9 @@ func TestWizard(t *testing.T) {
 	}
 
 	// Menu, status, end
-	scr.expect(t, "Credits 19, addresses 1 of 3")
+	scr.expect(t, "Credits 99, addresses 1 of 3")
 	key("4\r") // status
-	scr.expect(t, "credits:   19")
+	scr.expect(t, "credits:   99")
 	key("q\r")
 	scr.expect(t, "Bye.")
 	if err := s.Wait(); err != nil {
@@ -139,7 +139,7 @@ func TestWizard(t *testing.T) {
 // Without a terminal "ssh host" sticks to the help.
 func TestShellWithoutPTY(t *testing.T) {
 	f := newFlow(t)
-	if out := f.must(testutil.NewDevice(), ""); !strings.Contains(out, "buy 20|100") {
+	if out := f.must(testutil.NewDevice(), ""); !strings.Contains(out, "buy 100|500") {
 		t.Fatal(out)
 	}
 }

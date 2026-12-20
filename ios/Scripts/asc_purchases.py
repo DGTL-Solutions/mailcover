@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Sets up what the app sells in App Store Connect, once the app record exists: two consumable in-app purchases,
-100 aliases (4,99 €) and 500 aliases (14,99 €), with names, prices, availability and the review screenshot
+100 aliases (7,49 €) and 500 aliases (14,99 €), with names, prices, availability and the review screenshot
 (AppStore/iap-review.png, if there). Every step looks first and only creates what is missing, so it can run again.
 Nothing is sent to App Review.
     python3 Scripts/asc_purchases.py        reads ~/.appstoreconnect/asc.env (ASC_KEY_ID, ASC_ISSUER_ID)
@@ -26,7 +26,7 @@ PRODUCTS = {
         "en-US": (f"{count} Email Aliases", f"Credits for {count} email aliases"),
         "de-DE": (f"{count} E-Mail-Aliasse", f"Guthaben für {count} E-Mail-Aliasse"),
     })
-    for count, price in [(100, "4.99"), (500, "14.99")]
+    for count, price in [(100, "7.49"), (500, "14.99")]
 }
 
 

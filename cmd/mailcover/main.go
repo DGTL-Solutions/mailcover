@@ -303,9 +303,13 @@ func serve(cfg config) error {
 		if err != nil {
 			return err
 		}
-		pay, err := loadPay()
+		payments, err := loadPay()
 		if err != nil {
 			return err
+		}
+		if payments != nil && payments.Address != "" {
+			payments.Euro = &pay.EuroPrices{DB: db}
+			go payments.Euro.Run(ctx)
 		}
 		for _, a := range []struct {
 			addr string
@@ -318,7 +322,7 @@ func serve(cfg config) error {
 			if err != nil {
 				return err
 			}
-			d := &sshd.SSHD{DB: db, Pay: pay, Codes: codes, Domain: cfg.Domain, Host: cfg.SSHHost, Version: version(), Keys: keys, Tor: a.tor, Boxes: boxes, Apple: loadApple(), API: apiURL, PerDay: perDay}
+			d := &sshd.SSHD{DB: db, Pay: payments, Codes: codes, Domain: cfg.Domain, Host: cfg.SSHHost, Version: version(), Keys: keys, Tor: a.tor, Boxes: boxes, Apple: loadApple(), API: apiURL, PerDay: perDay}
 			go func() { errc <- d.Serve(sl) }()
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +29,7 @@ const (
 	maxLag       = 10 // a wallet may lag this many blocks (about 20 minutes) behind the other
 )
 
+// Pre-euro vouchers remain redeemable at their original XMR prices.
 var packages = []uint32{20, 100}
 
 // PkgPull is the pull year: pull.Days days of pull and pull.Credits aliases. In the price list "pull:<xmr>".
@@ -106,6 +108,7 @@ type Pay struct {
 	Address  string // own standard address
 	Net      moneroNet
 	Prices   Prices
+	Euro     *EuroPrices
 	Wallets  [2]*Wallet
 	AdminPub ed25519.PublicKey // for admin vouchers, nil = none
 
@@ -219,15 +222,20 @@ func runBoth(ctx context.Context, fn func(context.Context, int) error) error {
 
 // Quote creates a voucher with payment address and amount. Nothing is stored.
 func (p *Pay) Quote(pkg uint32) (voucher, addr string, amount uint64, err error) {
-	if p.Prices.Now[pkg] == 0 {
-		return "", "", 0, errors.New("packages: 20 or 100")
-	}
-	voucher = fmt.Sprintf("g%d-%s", pkg, limits.RandB32(16))
 	if pkg == PkgPull {
+		amount = p.Prices.Now[pkg]
+		if amount == 0 {
+			return "", "", 0, errors.New("pull is not on sale yet")
+		}
 		voucher = "p-" + limits.RandB32(16)
+	} else {
+		voucher, amount, err = p.euroQuote(pkg)
+		if err != nil {
+			return "", "", 0, err
+		}
 	}
 	addr, err = IntegratedAddress(p.Address, p.Net, store.PaymentID(voucher))
-	return voucher, addr, p.Prices.Now[pkg], err
+	return voucher, addr, amount, err
 }
 
 // voucherPackage reads the package from a paid voucher.
@@ -256,9 +264,21 @@ func (p *Pay) Check(ctx context.Context, voucher string, now time.Time) (uint32,
 	if strings.HasPrefix(voucher, "a-") {
 		return p.checkAdmin(voucher, now)
 	}
-	pkg, ok := voucherPackage(voucher)
-	if !ok {
-		return 0, 0, errVoucher
+	var pkg uint32
+	var price, until uint64
+	if strings.HasPrefix(voucher, "m-") {
+		var err error
+		pkg, price, until, err = p.Euro.open(voucher)
+		if err != nil {
+			return 0, 0, err
+		}
+	} else {
+		var ok bool
+		pkg, ok = voucherPackage(voucher)
+		if !ok {
+			return 0, 0, errVoucher
+		}
+		price = p.Prices.price(pkg, now)
 	}
 	v, err := p.scan(ctx)
 	if err != nil {
@@ -272,7 +292,17 @@ func (p *Pay) Check(ctx context.Context, voucher string, now time.Time) (uint32,
 	if lo > first+redeemDays*blocksPerDay {
 		return 0, 0, errExpired
 	}
-	price := p.Prices.price(pkg, now)
+	// Payments completed within the quote window keep the quoted price
+	// even on late redemption or during a rate outage.
+	if until != 0 && lo > until {
+		onTime, _ := paidFor(v.confirmed[:sort.Search(len(v.confirmed), func(i int) bool { return v.confirmed[i].Height > until })], store.PaymentID(voucher))
+		if onTime < price {
+			price, err = p.Euro.amount(pkg, now)
+			if err != nil {
+				return 0, 0, err
+			}
+		}
+	}
 	if price == 0 {
 		return 0, 0, errVoucher // package not on sale, e.g. pull without a price
 	}

@@ -27,7 +27,7 @@ A wizard walks you through it: pick a package, pay with the QR code, confirm you
 Prefer single commands?
 
 ```bash
-ssh ssh.mailcover.de buy 20            # voucher and Monero address (20 aliases €5, 100 aliases €15)
+ssh ssh.mailcover.de buy 100            # voucher and Monero address (100 aliases €6.49, 500 aliases €12.99)
 ssh ssh.mailcover.de redeem <voucher>  # credits on your account
 ssh ssh.mailcover.de verify            # confirm where your aliases forward to
 ssh ssh.mailcover.de new you@x.com     # new alias

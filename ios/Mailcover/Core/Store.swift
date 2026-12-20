@@ -85,7 +85,7 @@ struct BuyCreditsView: View {
             #if DEBUG
             if model.demo && store.products.isEmpty {
                 // Screenshots: the buttons as the App Store shows them, without StoreKit
-                ForEach([("100 Email Aliases", "€4.99"), ("500 Email Aliases", "€14.99")], id: \.0) { name, price in
+                ForEach([("100 Email Aliases", "€7.49"), ("500 Email Aliases", "€14.99")], id: \.0) { name, price in
                     Button {} label: {
                         HStack { Text(name); Spacer(); Text(price) }
                     }

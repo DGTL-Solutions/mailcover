@@ -308,7 +308,7 @@ func (d *SSHD) help() string {
 	h := "ssh " + d.Host
 	return `mailcover: email aliases over SSH. Your SSH key is your account.
 
-  ` + h + ` buy 20|100          voucher and Monero address (20 aliases €5, 100 aliases €15)
+  ` + h + ` buy 100|500          voucher and Monero address (100 aliases €6.49, 500 aliases €12.99)
   ` + h + ` redeem <voucher>    add the credits to your account, creates it on first use
   ` + h + ` verify              confirm one of your addresses (up to 3)
   ` + h + ` new <address>       new alias that forwards to a confirmed address
@@ -378,7 +378,7 @@ func (d *SSHD) run(pub []byte, limitKey, line string) (string, int) {
 		return fail(err)
 	}
 	if !s.Has {
-		return "no account for this key yet. Start with: ssh " + d.Host + " buy 20", 1
+		return "no account for this key yet. Start with: ssh " + d.Host + " buy 100", 1
 	}
 	switch {
 	case cmd == "status" && len(args) == 0:
@@ -560,8 +560,15 @@ type buyQuote struct {
 	voucher, addr, xmr, uri, qr string
 }
 
+func (q *buyQuote) rateNote() string {
+	if !strings.HasPrefix(q.voucher, "m-") {
+		return ""
+	}
+	return "Pay within 720 blocks (about one day). Later payments use the rate at redemption.\n"
+}
+
 func (q *buyQuote) text(host string) string {
-	return fmt.Sprintf(`voucher:  %s
+	return q.rateNote() + fmt.Sprintf(`voucher:  %s
 amount:   %s XMR (pay exactly this)
 address:  %s
 wallet:   %s
@@ -585,7 +592,7 @@ func (d *SSHD) quote(arg string) (*buyQuote, string) {
 		n, err = uint64(pay.PkgPull), nil
 	}
 	if err != nil || n == uint64(pay.PkgPull) && d.Boxes == nil {
-		return nil, "buy 20 or buy 100"
+		return nil, "buy 100 or buy 500"
 	}
 	if n == uint64(pay.PkgPull) && d.Pay.Prices.Now[pay.PkgPull] == 0 {
 		return nil, "pull is not on sale yet"

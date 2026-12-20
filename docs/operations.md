@@ -40,6 +40,18 @@ Remove the setting and restart to switch to production. Each directory URL has i
 certificate cache. Unscoped files in the root of `acme/` are ignored. Check the trusted HTTPS response
 before distributing tokens.
 
+## Monero pricing
+
+With Monero enabled, the server needs HTTPS access to `api.kraken.com`. It reads the public XMR/EUR
+ask at startup and every five minutes. New quotes pause if no valid rate has arrived for 15 minutes.
+Check both wallet heights and Kraken connectivity if quoting fails. A spread above 5% or an ask outside
+€10 to €10,000 is rejected. No customer data is sent to Kraken.
+
+Keep the existing `20:` and `100:` entries in `MAILCOVER_PRICE` for pre-existing vouchers.
+The `pull:` price still applies. New `buy 100` and `buy 500` vouchers use euro prices and require
+the same database key for redemption. A rollback to a version before euro pricing cannot process
+these vouchers. Retain the key and restore a compatible build before accepting redemptions.
+
 ## Admin
 
 Copy [deploy/mc](../deploy/mc) to `~/.local/bin/mc` and add a host `mailcover` to `~/.ssh/config` (port 2222,

@@ -86,7 +86,7 @@ const (
 
 var (
 	ErrNoPull   = errors.New("pull is not active on this account: buy pull")
-	ErrNoCredit = errors.New("no credits left, buy more: buy 20")
+	ErrNoCredit = errors.New("no credits left, buy more: buy 100")
 	ErrNoSpace  = errors.New("no free slots right now, please try again later")
 	ErrUsed     = errors.New("this voucher was already redeemed")
 )
