@@ -365,3 +365,124 @@ func TestDBCanSell(t *testing.T) {
 		t.Fatal("über 80 % verkauft")
 	}
 }
+
+// usedAccts zählt belegte Plätze im Konto-Bereich (Konto- und Schlüssel-Sätze).
+func usedAccts(db *DB) int { _, n, _, _ := db.Stats(); return n }
+
+func labelIndex(t *testing.T, db *DB, acct [32]byte, pub []byte) int {
+	t.Helper()
+	_, l, ok := db.keyRec(pub)
+	a, _ := db.Account(acct)
+	for i, x := range a.Labels {
+		if ok && x == l {
+			return i + 1
+		}
+	}
+	t.Fatal("Gerät nicht im Konto")
+	return 0
+}
+
+// putOldDevice hängt ein Gerät im alten Format an: Etikett nur Zufall, Konto-Satz ohne das Byte danach.
+func putOldDevice(t *testing.T, db *DB, acct [32]byte, pub []byte) {
+	t.Helper()
+	err := db.tx(func(tx *txn) error {
+		a, _ := db.account(acct)
+		var l [4]byte
+		rand.Read(l[:])
+		for i := range a.Labels {
+			if a.Labels[i] == ([4]byte{}) {
+				a.Labels[i] = l
+				break
+			}
+		}
+		id, k := deriveAcct(acct)
+		i, _ := db.find(areaAcct, id)
+		tx.put(areaAcct, i, seal(acctLen, id, k, a.marshal()[:1+4+maxAddr*16+maxDev*4+4+32+4]))
+		kid, kk := deriveKey(pub)
+		j, err := db.randomFreeSlot(areaAcct)
+		if err != nil {
+			return err
+		}
+		tx.put(areaAcct, j, seal(acctLen, kid, kk, append(append([]byte{recKey}, acct[:]...), l[:]...)))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDBRevokeFreesKeyRecord(t *testing.T) {
+	db, _ := newTestDB(t)
+	p1, p2 := testPub(), testPub()
+	a, _ := db.Redeem(p1, "g1", 5, 1, time.Now())
+	before := usedAccts(db)
+	for range 3 {
+		if err := db.LinkKey(a.ID, a.Labels[0], p2); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Revoke(a.ID, labelIndex(t, db, a.ID, p2)); err != nil {
+			t.Fatal(err)
+		}
+		// Ohne dass sich p2 je wieder meldet
+		if n := usedAccts(db); n != before {
+			t.Fatalf("belegte Konto-Plätze %d, vorher %d", n, before)
+		}
+		if _, _, ok := db.keyRec(p2); ok {
+			t.Fatal("Schlüssel-Satz noch da")
+		}
+	}
+	if s, _ := db.Whoami(p1); !s.Has {
+		t.Fatal("erstes Gerät verloren")
+	}
+}
+
+func TestDBRevokeOldFormatDevice(t *testing.T) {
+	db, _ := newTestDB(t)
+	p1, old, p3 := testPub(), testPub(), testPub()
+	a, _ := db.Redeem(p1, "g1", 5, 1, time.Now())
+	putOldDevice(t, db, a.ID, old)
+	if err := db.LinkKey(a.ID, a.Labels[0], p3); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := db.Whoami(old); !s.Has || s.Acct != a.ID {
+		t.Fatal("altes Gerät meldet sich nicht an")
+	}
+	before := usedAccts(db)
+	if err := db.Revoke(a.ID, labelIndex(t, db, a.ID, old)); err != nil {
+		t.Fatal(err)
+	}
+	// Alter Satz: der Platz ist nicht bekannt, er bleibt bis zur nächsten Anmeldung (und sonst nichts geht verloren)
+	if n := usedAccts(db); n != before {
+		t.Fatalf("belegte Plätze %d, vorher %d", n, before)
+	}
+	for _, p := range [][]byte{p1, p3} {
+		if s, _ := db.Whoami(p); !s.Has {
+			t.Fatal("anderes Gerät verloren")
+		}
+	}
+	// Der gesperrte Schlüssel kann gleich ein eigenes Konto anlegen, ohne vorher einen anderen Befehl
+	b, err := db.Redeem(old, "g2", 5, 1, time.Now())
+	if err != nil || b.ID == a.ID {
+		t.Fatalf("redeem nach revoke: %v", err)
+	}
+	if n := usedAccts(db); n != before+1 {
+		t.Fatalf("belegte Plätze %d, erwartet %d", n, before+1)
+	}
+}
+
+func TestDBRevokedOldKeyCanLink(t *testing.T) {
+	db, _ := newTestDB(t)
+	p1, old := testPub(), testPub()
+	a, _ := db.Redeem(p1, "g1", 5, 1, time.Now())
+	b, _ := db.Redeem(testPub(), "g2", 5, 1, time.Now())
+	putOldDevice(t, db, a.ID, old)
+	if err := db.Revoke(a.ID, labelIndex(t, db, a.ID, old)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.LinkKey(b.ID, b.Labels[0], old); err != nil {
+		t.Fatalf("link nach revoke: %v", err)
+	}
+	if s, _ := db.Whoami(old); !s.Has || s.Acct != b.ID {
+		t.Fatal("neues Konto nicht verknüpft")
+	}
+}

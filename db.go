@@ -769,6 +769,9 @@ type Account struct {
 	PullUntil uint32
 	PullKey   [32]byte // Ed25519, an ihn wird verschlüsselt; null = keiner (Gerät gesperrt)
 	PullLabel [4]byte  // Gerät, dem der Pull-Schlüssel gehört
+	// Bit i: Labels[i] = Platz seines Schlüssel-Satzes(2) ‖ id[:2] dieses Satzes, revoke löscht ihn gleich mit.
+	// Ältere Etiketten sind nur Zufall, ihr Satz geht erst, wenn sich der Schlüssel wieder meldet.
+	KeySlot uint8
 }
 
 const (
@@ -787,7 +790,8 @@ func (a *Account) marshal() []byte {
 	}
 	p = binary.BigEndian.AppendUint32(p, a.PullUntil)
 	p = append(p, a.PullKey[:]...)
-	return append(p, a.PullLabel[:]...)
+	p = append(p, a.PullLabel[:]...)
+	return append(p, a.KeySlot)
 }
 
 func unmarshalAcct(id [32]byte, p []byte) (*Account, bool) {
@@ -809,6 +813,9 @@ func unmarshalAcct(id [32]byte, p []byte) (*Account, bool) {
 		a.PullUntil = binary.BigEndian.Uint32(p[o:])
 		copy(a.PullKey[:], p[o+4:])
 		copy(a.PullLabel[:], p[o+36:])
+	}
+	if len(p) >= o+4+32+4+1 {
+		a.KeySlot = p[o+40]
 	}
 	return a, true
 }
@@ -836,9 +843,8 @@ func (db *DB) Whoami(pub []byte) (Session, error) {
 	}
 	if !a.hasLabel(label) {
 		err := db.tx(func(t *txn) error {
-			id, _ := deriveKey(pub)
-			if i, ok := db.find(areaAcct, id); ok {
-				t.free(areaAcct, i)
+			if err := t.dropStaleKey(pub); !errors.Is(err, errHasAccount) {
+				return err
 			}
 			return nil
 		})
@@ -905,47 +911,58 @@ func (t *txn) putAccount(a *Account) error {
 	return nil
 }
 
-func (t *txn) putKey(pub []byte, acct [32]byte, label [4]byte) error {
-	id, k := deriveKey(pub)
+// dropStaleKey löscht den Schlüssel-Satz eines gesperrten Geräts. Hat der Schlüssel ein Konto: errHasAccount.
+func (t *txn) dropStaleKey(pub []byte) error {
+	id, _ := deriveKey(pub)
 	i, ok := t.db.find(areaAcct, id)
 	if !ok {
-		var err error
-		if i, err = t.db.randomFreeSlot(areaAcct); err != nil {
-			return err
+		return nil
+	}
+	if acct, label, ok := t.db.keyRec(pub); ok {
+		if a, ok := t.db.account(acct); ok && a.hasLabel(label) {
+			return errHasAccount
 		}
 	}
-	p := append([]byte{recKey}, acct[:]...)
-	p = append(p, label[:]...)
-	t.put(areaAcct, i, seal(acctLen, id, k, p))
+	t.free(areaAcct, i)
 	return nil
 }
 
-func newLabel(a *Account) ([4]byte, bool) {
-	for i, l := range a.Labels {
-		if l == ([4]byte{}) {
-			var n [4]byte
-			for n == ([4]byte{}) {
-				rand.Read(n[:])
-			}
-			a.Labels[i] = n
-			return n, true
-		}
+// addDevice legt den Schlüssel-Satz an und trägt sein Etikett ins Konto ein (danach putAccount).
+// Etikett = Platz des Satzes(2) ‖ id[:2]: So findet revoke den Satz, ohne den Schlüssel zu kennen.
+func (t *txn) addDevice(a *Account, pub []byte) error {
+	if err := t.dropStaleKey(pub); err != nil {
+		return err
 	}
-	return [4]byte{}, false
+	n := slices.Index(a.Labels[:], [4]byte{})
+	if n < 0 {
+		return errors.New("5 devices already, remove one first: revoke <n>")
+	}
+	id, k := deriveKey(pub)
+	i, err := t.db.randomFreeSlot(areaAcct)
+	if err != nil {
+		return err
+	}
+	var l [4]byte
+	binary.BigEndian.PutUint16(l[:], uint16(i))
+	copy(l[2:], id)
+	if l == ([4]byte{}) {
+		return ErrNoSpace // null heißt leer; Platz 0 und id[:2] = 0, also 1 zu 2^32: nochmal versuchen
+	}
+	a.Labels[n] = l
+	a.KeySlot |= 1 << n
+	p := append([]byte{recKey}, a.ID[:]...)
+	t.put(areaAcct, i, seal(acctLen, id, k, append(p, l[:]...)))
+	return nil
 }
 
 // createAccount legt Konto und Schlüssel-Satz an. Der Schlüssel darf noch kein Konto haben.
 func (t *txn) createAccount(pub []byte, credits uint32) (*Account, error) {
-	if _, _, ok := t.db.keyRec(pub); ok {
-		return nil, errors.New("this key already has an account")
-	}
 	a := &Account{Credits: credits}
 	rand.Read(a.ID[:])
-	label, _ := newLabel(a)
-	if err := t.putAccount(a); err != nil {
+	if err := t.addDevice(a, pub); err != nil {
 		return nil, err
 	}
-	if err := t.putKey(pub, a.ID, label); err != nil {
+	if err := t.putAccount(a); err != nil {
 		return nil, err
 	}
 	t.addCredits(int64(credits))
@@ -1081,21 +1098,14 @@ func (db *DB) Forget(acct [32]byte, addr string) error {
 // issuer ist das Gerät, das den Code ausgegeben hat; ist es inzwischen gesperrt, gilt der Code nicht.
 func (db *DB) LinkKey(acct [32]byte, issuer [4]byte, pub []byte) error {
 	return db.tx(func(t *txn) error {
-		if _, _, ok := db.keyRec(pub); ok {
-			return errors.New("this key already has an account")
-		}
 		a, ok := db.account(acct)
 		if !ok || !a.hasLabel(issuer) {
 			return errNoAccount
 		}
-		label, ok := newLabel(a)
-		if !ok {
-			return errors.New("5 devices already, remove one first: revoke <n>")
-		}
-		if err := t.putAccount(a); err != nil {
+		if err := t.addDevice(a, pub); err != nil {
 			return err
 		}
-		return t.putKey(pub, acct, label)
+		return t.putAccount(a)
 	})
 }
 
@@ -1121,6 +1131,13 @@ func (db *DB) Revoke(acct [32]byte, n int) error {
 		if a.PullLabel == a.Labels[n-1] {
 			// Das gesperrte Gerät hält den Pull-Schlüssel: nichts mehr an ihn verschlüsseln
 			a.PullKey, a.PullLabel = [32]byte{}, [4]byte{}
+		}
+		if l := a.Labels[n-1]; a.KeySlot&(1<<(n-1)) != 0 {
+			// Den Schlüssel-Satz gleich mit löschen, sonst bliebe er, bis sich der Schlüssel wieder meldet
+			if i := int(binary.BigEndian.Uint16(l[:])); db.used(areaAcct, i) && bytes.Equal(db.region(areaAcct, i)[:2], l[2:]) {
+				t.free(areaAcct, i)
+			}
+			a.KeySlot &^= 1 << (n - 1)
 		}
 		a.Labels[n-1] = [4]byte{}
 		return t.putAccount(a)
@@ -1308,6 +1325,7 @@ func (db *DB) Stats() (aliases, accts, vouchers int, credits uint64) {
 }
 
 var (
+	errHasAccount  = errors.New("this key already has an account")
 	errNoAccount   = errors.New("no account yet, redeem a voucher first")
 	errNotVerified = errors.New("this address is not confirmed yet, run: verify")
 )

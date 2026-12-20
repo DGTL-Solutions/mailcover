@@ -463,6 +463,9 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 		}
 		return "forgotten. Aliases to this address keep forwarding until deleted by the recipient (stop address).", 0
 	case cmd == "link" && len(args) == 0:
+		if !d.perDay.take("link-new:"+string(s.Acct[:]), 10) {
+			return "too many link codes today, try again tomorrow", 1
+		}
 		return fmt.Sprintf("On the new device, within 10 minutes:\n  ssh %s link %s", d.Host, d.Codes.NewLink(s.Acct, s.Label)), 0
 	case cmd == "keys" && len(args) == 0:
 		a, ok := d.DB.Account(s.Acct)
@@ -485,6 +488,9 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 		n, err := strconv.Atoi(args[0])
 		if err != nil {
 			return "revoke <n>, see keys", 1
+		}
+		if !d.perDay.take("revoke:"+string(s.Acct[:]), 10) {
+			return "too many revokes today, try again tomorrow", 1
 		}
 		if err := d.DB.Revoke(s.Acct, n); err != nil {
 			return fail(err)

@@ -154,7 +154,8 @@ id(32) ‖ nonce(24) ‖ XChaCha20-Poly1305(k, plaintext, AD = id). Free slots a
 
 - 65,536 slots of 192 bytes. Two kinds in the same format:
 - **Key record:** id from SHA-256 of the SSH key in wire format (`key.Marshal()`). Content: account ID,
-  device label (4 bytes random). Labels reveal nothing about other keys of the account.
+  device label (4 bytes: slot of this key record(2) ‖ its id[:2]; older labels are 4 random bytes).
+  Labels reveal nothing about other keys of the account.
 - **Account record:** id and key from the account ID (32 bytes random). Content: credit(4) ‖
   3 × Argon2id(address, salt = account ID, 16 bytes) ‖ 5 × device label(4) ‖ counter.
 - Argon2id m = 64 MiB, t = 3, p = 1. At most 2 computations at the same time, only after login and
@@ -331,7 +332,9 @@ this acts like an account limit.
 - `link <code>` on a new device: creates a key record with the same account ID. Rejected if
   the key already has an account. Limits per IP and in total.
 - `keys` shows the labels of the devices, the own one marked. `revoke <n>` blocks a label in the account record;
-  the associated key record is rejected and deleted at its next login. The last one stays.
+  the associated key record is deleted at the same time (its slot is in the label). Older labels without a
+  slot: the record is rejected and deleted at the next login, at `redeem` or at `link <code>`.
+  The last one stays. `link` issues 10 codes per account per day, `revoke` works 10 times per day.
 
 ## 11. Admin
 
@@ -536,7 +539,8 @@ It also works raw without our program: `ssh … pull` returns a tar with `<id>.a
   Mailboxes are deleted completely 30 days after expiry.
 - Pull disk: a separate virtual disk (scsi1, `backup=0`), otherwise ciphertext would sit in the PBS backup for 7 days.
 - Account record: `PullUntil` (day), `PullKey` (32 B) and the label of the device it belongs to, in the previously
-  free remainder; old records can still be read.
+  free remainder; old records can still be read. Then 1 byte: which labels carry the slot of their key
+  record (section 10).
 - Every device of the account can fetch and delete, only the pull key can decrypt. Anyone who wants to read on several
   computers copies this key. `pullkey` makes the current device the pull key
   (applies to new mail). `revoke` of the device with the pull key removes it: new mail then gets
