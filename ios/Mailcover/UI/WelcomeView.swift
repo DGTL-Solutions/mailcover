@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// No account for this phone's key yet: buy aliases, redeem a voucher, or join an account from another device.
-/// Laid out like mailcover.de: a small name, one big line, the moving alias, then the two ways in.
+/// Laid out like mailcover.de, and on one screen: a small name, one big line, the moving alias, then the ways in.
 struct WelcomeView: View {
     var body: some View {
         NavigationStack {
@@ -9,41 +9,40 @@ struct WelcomeView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("mailcover").font(.headline)
                     Text("Email aliases we know nothing about.")
-                        .font(.system(size: 34, weight: .semibold))
-                        .tracking(-0.6)
-                        .padding(.top, 32)
+                        .font(.system(size: 30, weight: .semibold))
+                        .tracking(-0.5)
+                        .padding(.top, 18)
                     Text("One address per shop. Mail lands in your inbox. Delete it when it gets annoying.")
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .padding(.top, 8)
+                        .padding(.top, 6)
 
-                    HeroView().padding(.vertical, 44)
+                    HeroView().padding(.vertical, 22)
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        Point(title: "Your key is your account.", text: "This phone makes its own. No email, no password.")
-                        Point(title: "We keep no list.", text: "Your aliases are listed only here, on this phone.")
-                        Point(title: "Nothing waits on disk.", text: "Mail is passed on as it arrives, then forgotten.")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Point(title: "Your key is your account.", text: "No email, no password.")
+                        Point(title: "We keep no list.", text: "Your aliases are listed only on this phone.")
+                        Point(title: "Nothing waits on disk.", text: "Mail is passed on, then forgotten.")
                     }
+                    .font(.subheadline)
 
-                    VStack(spacing: 12) {
+                    VStack(spacing: 8) {
                         BuyCreditsView(note: "Paid once, through Apple. Apple knows who paid; we only learn that a package was paid.")
-                        NavigationLink { RedeemView() } label: {
-                            Text("Redeem a voucher").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.glass)
-                        .controlSize(.large)
-                        NavigationLink { JoinView() } label: {
-                            Text("Use my account from another device").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.glass)
-                        .controlSize(.large)
+                        NavigationLink { RedeemView() } label: { Text("Redeem a voucher") }
+                            .buttonStyle(.monoOutline)
+                        NavigationLink { JoinView() } label: { Text("Use my account from another device") }
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 4)
                     }
-                    .padding(.top, 40)
+                    .padding(.top, 22)
                 }
                 .padding(.horizontal, 24)
-                .padding(.vertical, 40)
+                .padding(.vertical, 12)
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
     }
 }

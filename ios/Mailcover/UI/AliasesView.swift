@@ -36,8 +36,8 @@ struct AliasesView: View {
                                 .multilineTextAlignment(.center)
                         }
                         Button("New alias") { creating = true }
-                            .buttonStyle(.glassProminent)
-                            .controlSize(.large)
+                            .buttonStyle(.mono)
+                            .frame(maxWidth: 240)
                     }
                     .padding(32)
                 } else if shown.isEmpty {

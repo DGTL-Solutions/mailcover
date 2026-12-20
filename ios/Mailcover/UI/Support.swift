@@ -87,3 +87,33 @@ struct MailComposer: UIViewControllerRepresentable {
         }
     }
 }
+
+/// The website's black button: filled with the text colour, text in the background colour, so it reads in light and
+/// dark mode alike.
+struct MonoButtonStyle: ButtonStyle {
+    var filled = true
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(filled ? Color(.systemBackground) : Color.primary)
+            .padding(.vertical, 14)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity)
+            .background {
+                if filled {
+                    Capsule().fill(Color.primary)
+                } else {
+                    Capsule().strokeBorder(Color.primary.opacity(0.25))
+                }
+            }
+            .contentShape(.capsule)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+    }
+}
+
+extension ButtonStyle where Self == MonoButtonStyle {
+    static var mono: MonoButtonStyle { MonoButtonStyle() }
+    static var monoOutline: MonoButtonStyle { MonoButtonStyle(filled: false) }
+}

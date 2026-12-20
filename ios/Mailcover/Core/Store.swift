@@ -81,16 +81,15 @@ struct BuyCreditsView: View {
     var note: LocalizedStringKey?
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             #if DEBUG
             if model.demo && store.products.isEmpty {
                 // Screenshots: the buttons as the App Store shows them, without StoreKit
                 ForEach([("20 Aliases", "€4.99"), ("100 Aliases", "€14.99")], id: \.0) { name, price in
                     Button {} label: {
-                        HStack { Text(name); Spacer(); Text(price) }.padding(.horizontal, 6).frame(maxWidth: .infinity)
+                        HStack { Text(name); Spacer(); Text(price) }
                     }
-                    .buttonStyle(.glassProminent)
-                    .controlSize(.large)
+                    .buttonStyle(.mono)
                 }
             }
             #endif
@@ -102,16 +101,13 @@ struct BuyCreditsView: View {
                         Text(product.displayName)
                         Spacer()
                         if store.buying == product.id {
-                            ProgressView()
+                            ProgressView().tint(Color(.systemBackground))
                         } else {
                             Text(product.displayPrice).monospacedDigit()
                         }
                     }
-                    .padding(.horizontal, 6)
-                    .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glassProminent)
-                .controlSize(.large)
+                .buttonStyle(.mono)
                 .disabled(store.buying != nil)
             }
             if let note, !store.products.isEmpty || model.demo {
@@ -119,7 +115,7 @@ struct BuyCreditsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, 4)
             }
             if store.pending {
                 Text("Waiting for approval. The aliases are added as soon as Apple confirms.")
