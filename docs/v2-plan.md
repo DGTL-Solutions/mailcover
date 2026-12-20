@@ -59,7 +59,15 @@ an Ort und Stelle, statt neue Kopien der Datei anzulegen.
 - Zwei fremde Nodes, die sich absprechen, könnten Zahlungen vortäuschen. Der Schaden wären verschenkte
   Aliasse.
 - Wer seinen öffentlichen SSH-Schlüssel auch anderswo nutzt (GitHub), macht sein Konto für jemanden mit
-  entschlüsselter Datei auffindbar. Deshalb der eigene Schlüssel.
+  der Datei auffindbar. Deshalb der eigene Schlüssel.
+- Wer den Netzverkehr der VM sieht (Hoster, Netzpfad), kann eingehende und ausgehende Mails zeitlich
+  zuordnen und so einen Alias einem Ziel zuordnen, ohne den Server anzufassen. Bei wenig Verkehr ist das
+  leicht.
+- Der Mailanbieter des Nutzers sieht alle seine Aliasse, weil jede Mail mit Alias bei ihm ankommt.
+- Wer die Datei, auch aus einem Backup, und einen Alias hat, liest das Ziel dieses Alias. Behörden kennen
+  Aliasse oft aus einer Beschwerde. Geschützt ist die Gesamtheit, nicht der einzelne bekannte Alias.
+- Wer Datei und öffentlichen Schlüssel hat, kann mit einem Versuch prüfen, ob eine vermutete Adresse zum
+  Konto gehört. Argon2id schützt nur gegen das Auslesen aller Adressen.
 
 ## 4. Ablauf für Nutzer
 
@@ -83,6 +91,9 @@ ssh ssh.mailcover.de help
   Schlüssel gleich aus.
 - Antworten sind kurze Textzeilen, Exit-Status 0 oder 1.
 - `mc` legt beim ersten Aufruf `~/.ssh/mailcover` an und nutzt nur diesen Schlüssel (`IdentitiesOnly`).
+  Die Website zeigt als ersten Schritt dasselbe für reines `ssh`: eigener Schlüssel und ein `Host`-Eintrag mit
+  `IdentitiesOnly yes`. Sonst bietet SSH dem Server alle Schlüssel an, auch den von GitHub, und GitHub
+  veröffentlicht die Schlüssel jedes Nutzers.
 - iPhone: drei signierte Kurzbefehle von der Website. „mailcover einrichten“ führt durch `buy`, öffnet die
   Wallet per `monero:`-Link, wartet, löst ein, ruft `verify` auf und öffnet die fertige Mail. Dazu „Neue
   Tarn-Adresse“ und „Tarn-Adresse löschen“.
@@ -161,6 +172,9 @@ id(32) ‖ nonce(24) ‖ XChaCha20-Poly1305(k, Klartext, AD = id). Freie Plätze
   Schlüssel an und legt SHA-256(`key.Marshal()`) in `Permissions.Extensions`. Danach zählt nur dieser Wert
   aus `ServerConn.Permissions` (CVE-2024-45337). Ein Test spielt den Angriff nach. Kontosuche erst nach
   der Anmeldung.
+- **Kein Orakel:** Weil jeder Schlüssel angenommen wird, beantwortet der Server auch die Anfrage ohne
+  Signatur für jeden Schlüssel gleich. Ob ein Schlüssel ein Konto hat, erfährt niemand, der nur den
+  öffentlichen Schlüssel kennt. Ein Test prüft das mit einem fremden Schlüssel.
 - **Sitzung:** genau ein Kanal `session`, genau ein `exec`, Befehl höchstens 512 Byte ASCII. Alles andere
   wird mit `false` beantwortet, nicht mit Abbruch (macOS schickt `env`). Globale Anfragen verworfen,
   andere Kanäle mit `Prohibited` abgelehnt, `exit-status` vor dem Schließen.
@@ -302,14 +316,18 @@ weiterleiten darf, wirkt das wie eine Konto-Grenze.
 
 - **Keine Geheimnisse in der Butane- oder Ignition-Datei.** Sie liegt auf dem Proxmox-Host. Ansehen-Schlüssel, `dk`,
   Owner-Plätze, RPC-Zugang und Host-Schlüssel entstehen oder kommen erst nach dem ersten Start auf die VM.
-- **Keine Snapshots oder Backups** der VM auf dem Proxmox-Host (`backup=0`, keine ZFS-Snapshots des Volumes).
+- **Keine Snapshots oder Backups der ganzen VM** auf dem Proxmox-Host (`backup=0`, keine ZFS-Snapshots des Volumes). Gesichert wird nur die Datei, siehe unten.
 - **VM:** 3 GB RAM, 2 vCPU, Platte wie heute plus etwa 5 GB. mailcover `MemoryMax=512M`,
   `GOMEMLIMIT=400MiB`, je Wallet 768 MB.
 - **Firewall rein:** 25 und 22 offen, 2222 nur vom Proxmox-Host.
 - **Firewall raus:** wie heute, dazu die zwei Node-Adressen nur für `monero`, DNS nur für Unbound.
   Der Benutzer `tor` darf TCP nach außen zu beliebigen Ports (Tor-Relays), sonst nichts.
-- **Kein Backup**, wie bisher. Folge: Geht die Platte verloren, sind Aliasse und Guthaben weg. Das steht in den
-  Bedingungen. Wer will, kann später verschlüsselte Kopien ergänzen.
+- **Backup:** einmal am Tag holt der Mac mini die Datei, verschlüsselt sie mit age und behält 7 Tage
+  (`deploy/backup`, launchd, eigene SSH-Konfiguration). Der age-Schlüssel liegt nur auf dem Mac, nicht in
+  Time Machine, dazu eine Kopie im Passwortmanager. Ab v2 liest `mc backup` die Datei unter der Sperre, weil
+  Plätze an Ort und Stelle überschrieben werden; ein halb geschriebener Stand würde sonst kopiert. Die
+  Wallet-Daten kommen nicht ins Backup, sie lassen sich aus dem Ansehen-Schlüssel neu aufbauen. Folge für
+  `off`: Ein gelöschter Alias steht bis zu 7 Tage in alten Backups. Das steht auf der Website.
 - Updates: Zincati wie heute, mailcover per `scp`, Container-Images versioniert.
 
 ## 13. Vertrauen
@@ -352,7 +370,9 @@ Attestation in einer vertraulichen VM, die der Hetzner-Server nicht kann. Der Pl
 
 Auf der Website steht ausdrücklich: Um eine Mail weiterzuleiten, muss der Server ihr Ziel lesen. Das gilt für
 jeden Weiterleitungsdienst. Die Mail liegt nur im Arbeitsspeicher, während sie weitergeleitet wird,
-meistens wenige Sekunden, und wird nie auf die Platte geschrieben.
+meistens wenige Sekunden, und wird nie auf die Platte geschrieben. Dazu: Wer einen Alias kennt und unsere
+Datei bekommt, liest das Ziel dieses einen Alias. Ein übernommener Server sieht ab dann, was er weiterleitet.
+Gelöschte Aliasse stehen bis zu 7 Tage in verschlüsselten Backups.
 
 ### 13.4 Später
 
@@ -376,7 +396,10 @@ meistens wenige Sekunden, und wird nie auf die Platte geschrieben.
 8. **Vertrauen:** reproduzierbarer Build, zwei Builds, Sigstore und Rekor, geprüftes Ausrollen,
    `version`, Tor-Onion-Dienst.
 9. **Website und Kurzbefehle.**
-10. **Historie prüfen, Repo öffentlich,** unabhängige Prüfung des fertigen Codes, Fuzzing, dann Start.
+10. **Historie prüfen, Repo öffentlich,** Fuzzing.
+11. **Unabhängige Prüfung als Tor zum Start:** mindestens ein Prüfer, der den Plan nicht geschrieben hat,
+    liest den ganzen v2-Code (SSH-Server, Speicher, DKIM, Zahlung) und versucht, ihn zu brechen. Start erst,
+    wenn alle Befunde behoben oder begründet abgelehnt und im Repo dokumentiert sind.
 
 Jeder Abschnitt: Tests, `go vet`, staticcheck, govulncheck, Race-Detector.
 

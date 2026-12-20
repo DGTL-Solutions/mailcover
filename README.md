@@ -1,7 +1,7 @@
 # mailcover
 
-Zero-Knowledge-Mailaliasse zum Selberhosten. Ein Go-Programm. Keine Datenbank, keine Logs, keine Queue,
-keine Backups. Gespeichert wird eine Datei von 1,3 MB, die ohne den Alias wie Zufall aussieht.
+Zero-Knowledge-Mailaliasse zum Selberhosten. Ein Go-Programm. Keine Datenbank, keine Logs, keine Queue.
+Gespeichert wird eine Datei von 1,3 MB, die ohne den Alias wie Zufall aussieht.
 
 ```
 Absender ──SMTP:25, nur TLS──▶ [mailcover] ──SMTP, nur TLS mit gültigem Zertifikat──▶ Ziel-MX
@@ -63,7 +63,7 @@ ginge nicht mehr.
 Die ganze VM steht in einer Butane-Datei: [deploy/fcos/mailcover.bu.in](deploy/fcos/mailcover.bu.in).
 Kein Container, kein Paketmanager: mailcover ist eine statische Datei, systemd sperrt sie ein
 (eigener Benutzer, System nur lesbar, nur das Recht auf Port 25). Firewall in der VM (nftables): rein 25 und
-22 (nur von `SSH_FROM`), raus 25, 53, 80/443, 123. Journal nur im RAM, keine Core Dumps, keine Backups,
+22 (nur von `SSH_FROM`), raus 25, 53, 80/443, 123. Journal nur im RAM, keine Core Dumps, keine Snapshots der VM,
 Updates automatisch über Zincati.
 
 ```bash
@@ -131,8 +131,24 @@ cp deploy/ios/neue-tarn-adresse.shortcut.plist k.shortcut   # sign liest nur Dat
 shortcuts sign --mode anyone --input k.shortcut --output "Neue Tarn-Adresse.shortcut"
 ```
 
-**Neue VM, alte weg:** Es gibt keine Backups. Neue VM aufsetzen, `init`, dann jeden Alias aus Bitwarden
-wieder eintragen: `mc new --to du@gmail.com <alias>`. Ohne `MAILCOVER_OWNER_KEY` (Docker, direkter Aufruf)
+**Backup:** [deploy/backup](deploy/backup) holt die Datei einmal am Tag auf den Mac, verschlüsselt sie mit
+[age](https://age-encryption.org) und behält 7 Tage. Ohne Aliasse und Owner-Keys ist sie ohnehin unlesbar; age
+verbirgt zusätzlich Kopf und Belegung, falls eine Kopie woanders landet. Einrichtung auf dem Mac:
+
+```sh
+age-keygen -o ~/.config/mailcover/backup-age.key        # Kopie in den Passwortmanager
+tmutil addexclusion ~/.config/mailcover/backup-age.key  # nicht in Time Machine
+age-keygen -y ~/.config/mailcover/backup-age.key > ~/Backups/mailcover/recipient.txt
+cp deploy/backup ~/.local/bin/mailcover-backup          # launchd: täglich, eigene ssh_config ohne Includes
+```
+
+Ein gelöschter Alias steht danach noch bis zu 7 Tage in alten Backups.
+
+**Neue VM, alte weg:** Neue VM aufsetzen, kein `init`. Das letzte Backup entschlüsseln
+(`age -d -i ~/.config/mailcover/backup-age.key aliases-<datum>.bin.age > aliases.bin`), als
+`/var/lib/mailcover/aliases.bin` ablegen (Besitzer `mailcover`, 0600) und mailcover neu starten. Die Owner-Keys
+stecken in der Datei und gelten weiter. Ohne Backup: jeden Alias aus Bitwarden wieder eintragen,
+`mc new --to du@gmail.com <alias>`. Ohne `MAILCOVER_OWNER_KEY` (Docker, direkter Aufruf)
 würfelt `init` einen Owner-Key und zeigt ihn einmal an.
 
 ## Docker (Alternative)
@@ -145,7 +161,7 @@ TLS 1.3 bietet `X25519MLKEM768` an, SSH erlaubt nur `mlkem768x25519` und Verwand
 
 ## Bewusst nicht drin
 
-Weboberfläche, Konten, Bitwarden-API, Antworten unter dem Alias, Spamfilter, Statistiken, Logs, Backups.
+Weboberfläche, Konten, Bitwarden-API, Antworten unter dem Alias, Spamfilter, Statistiken, Logs, Snapshots der VM.
 
 ## Offen
 

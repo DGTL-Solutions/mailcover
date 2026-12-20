@@ -65,6 +65,7 @@
 
   <h2>What we can't hide</h2>
   <p>To forward a mail, the server has to read where it goes. That is true for every forwarding service. The mail sits in memory only while it is being forwarded, usually a few seconds, and is never written to disk. Then it is gone.</p>
+  <p>Two more things. Whoever knows one of your aliases and gets our data file can read where that one alias goes. And if someone takes over the running server, they see what it forwards from then on.</p>
 
   <h2>Don't trust us</h2>
   <ul>
@@ -79,6 +80,8 @@
 
   <h2>Get started</h2>
   <ol class="steps">
+    <li>Make a key just for mailcover<div class="term"><code>ssh-keygen -t ed25519 -f ~/.ssh/mailcover</code><button type="button">Copy</button></div></li>
+    <li>Use only that key here. Otherwise SSH shows us all your keys, and the one you use for GitHub says who you are.<div class="term"><code>printf 'Host ssh.mailcover.de\n  IdentityFile ~/.ssh/mailcover\n  IdentitiesOnly yes\n' &gt;&gt; ~/.ssh/config</code><button type="button">Copy</button></div></li>
     <li>Buy a voucher<div class="term"><code>ssh ssh.mailcover.de buy 20</code><button type="button">Copy</button></div></li>
     <li>Redeem it<div class="term"><code>ssh ssh.mailcover.de redeem &lt;voucher&gt;</code><button type="button">Copy</button></div></li>
     <li>Verify your address<div class="term"><code>ssh ssh.mailcover.de verify</code><button type="button">Copy</button></div></li>
@@ -94,6 +97,7 @@
     <li><b>Your key, not your name.</b> Your account is your SSH public key. Your own address is stored only as a slow, salted hash: enough to check it is yours, not enough to read it.</li>
     <li><b>Payment stays apart.</b> A voucher is paid in Monero and then redeemed. We see that a voucher was paid, not by whom, and the voucher keeps no link to your account.</li>
     <li><b>Off means off.</b> Deleting an alias overwrites its slot. From then on, mail to it bounces.</li>
+    <li><b>Backups forget too.</b> Once a day the data file is copied, encrypted again, and kept for 7 days. After that, a deleted alias is gone from backups as well.</li>
   </ul>
 
   <footer><a href="https://dgtl24.net/impressum">Imprint</a> · <a href="/privacy">Privacy</a></footer>
