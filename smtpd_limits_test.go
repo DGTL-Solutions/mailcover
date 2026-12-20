@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// ipListener gibt angenommenen Verbindungen eine ausgedachte Absender-IP, der Reihe nach wie mit push
-// angekündigt. Ohne Ankündigung bleibt die echte Adresse.
+// ipListener gives accepted connections a made-up sender IP, in the order announced with push.
+// Without an announcement the real address stays.
 type ipListener struct {
 	net.Listener
 	mu  sync.Mutex
@@ -54,7 +54,7 @@ func (r *rig) dialFrom(t *testing.T, ip string) *smtp.Client {
 	return dialTLS(t, r.addr)
 }
 
-// waitFree wartet, bis der ganze Speicher wieder frei ist.
+// waitFree waits until all of the memory is free again.
 func waitFree(t *testing.T, s *Server, within time.Duration) {
 	t.Helper()
 	end := time.Now().Add(within)
@@ -66,14 +66,14 @@ func waitFree(t *testing.T, s *Server, within time.Duration) {
 			return
 		}
 		if time.Now().After(end) {
-			t.Fatalf("Speicher nach %v nicht frei: %d von %d", within, free, s.Budget)
+			t.Fatalf("memory not free after %v: %d of %d", within, free, s.Budget)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 }
 
 func TestIdleDataFromOneIPLeavesRoomForOthers(t *testing.T) {
-	// MaxSize 1 MB, Budget 6 MB: wie im Betrieb (25 MB, 160 MB) reichen gut 6 Mails ohne SIZE
+	// MaxSize 1 MB, budget 6 MB: as in production (25 MB, 160 MB) a good 6 mails without SIZE fit
 	r := setup(t, &fakeMX{}, func(s *Server) { s.Budget = 6 << 20 })
 	for i := 0; i < 6; i++ {
 		c := r.dialFrom(t, "192.0.2.1")
@@ -82,10 +82,10 @@ func TestIdleDataFromOneIPLeavesRoomForOthers(t *testing.T) {
 		if err := c.Rcpt(r.alias + "@mailcover.test"); err != nil {
 			t.Fatal(err)
 		}
-		_, err := c.Data() // und dann nichts senden
-		// Zwei halten Platz und Speicher, die übrigen warten
+		_, err := c.Data() // and then send nothing
+		// Two hold a slot and memory, the rest wait
 		if i < 2 && err != nil || i >= 2 && code(err) != 451 {
-			t.Fatalf("DATA %d von derselben IP: %v", i+1, err)
+			t.Fatalf("DATA %d from the same IP: %v", i+1, err)
 		}
 	}
 	c := r.dialFrom(t, "198.51.100.7")
@@ -95,11 +95,11 @@ func TestIdleDataFromOneIPLeavesRoomForOthers(t *testing.T) {
 	}
 	w, err := c.Data()
 	if err != nil {
-		t.Fatalf("anderer Absender bekommt bei DATA: %v", err)
+		t.Fatalf("other sender gets at DATA: %v", err)
 	}
 	io.WriteString(w, message)
 	if err := w.Close(); err != nil {
-		t.Fatalf("anderer Absender: %v", err)
+		t.Fatalf("other sender: %v", err)
 	}
 }
 
@@ -113,7 +113,7 @@ func TestIdleDataIsDropped(t *testing.T) {
 	}
 	waitFree(t, r.srv, 3*time.Second)
 	if _, err := c.Text.ReadLine(); err == nil {
-		t.Fatal("Verbindung noch offen")
+		t.Fatal("connection still open")
 	}
 }
 
@@ -126,15 +126,15 @@ func TestSteadySlowDataStillWorks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	io.WriteString(w, "Subject: langsam\r\n\r\n")
-	// net/smtp puffert 4 KB: je Schritt 4 KB, damit jeder Schritt auch ankommt
+	io.WriteString(w, "Subject: slow\r\n\r\n")
+	// net/smtp buffers 4 KB: 4 KB per step, so every step actually arrives
 	chunk := strings.Repeat(strings.Repeat("x", 1022)+"\r\n", 4)
-	for i := 0; i < 8; i++ { // über die Schonfrist hinaus, über der Mindestrate
+	for i := 0; i < 8; i++ { // past the grace period, above the minimum rate
 		io.WriteString(w, chunk)
 		time.Sleep(150 * time.Millisecond)
 	}
 	if err := w.Close(); err != nil {
-		t.Fatalf("langsamer, stetiger Absender: %v", err)
+		t.Fatalf("slow, steady sender: %v", err)
 	}
 }
 
@@ -148,21 +148,21 @@ func TestCappedAllocatesOnce(t *testing.T) {
 		c.Write(chunk)
 	}
 	if c.over || cap(c.b) > need || &c.b[0] != first {
-		t.Fatalf("Puffer neu angelegt oder zu groß: cap %d, need %d, over %v", cap(c.b), need, c.over)
+		t.Fatalf("buffer reallocated or too big: cap %d, need %d, over %v", cap(c.b), need, c.over)
 	}
 	if !bytes.HasPrefix(c.b, []byte("X-Mailcover-Alias: a@mailcover.test\nxxx")) {
-		t.Fatal("Inhalt verändert")
+		t.Fatal("content changed")
 	}
 }
 
-// readsClosed liest, bis der Server schließt, und liefert die Dauer. Fehler, wenn er nach within noch offen ist.
+// readsClosed reads until the server closes and returns the duration. Fails if it is still open after within.
 func readsClosed(t *testing.T, c net.Conn, within time.Duration) time.Duration {
 	t.Helper()
 	start := time.Now()
 	c.SetReadDeadline(start.Add(within))
 	_, err := io.Copy(io.Discard, c)
 	if ne, ok := err.(net.Error); ok && ne.Timeout() {
-		t.Fatalf("Verbindung nach %v noch offen", within)
+		t.Fatalf("connection still open after %v", within)
 	}
 	return time.Since(start)
 }
@@ -184,7 +184,7 @@ func TestSessionMustReachMail(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	go func() { // NOOP hält die Sitzung nicht offen
+	go func() { // NOOP does not keep the session open
 		for i := 0; i < 30; i++ {
 			if _, err := io.WriteString(c, "NOOP\r\n"); err != nil {
 				return
@@ -193,7 +193,7 @@ func TestSessionMustReachMail(t *testing.T) {
 		}
 	}()
 	if d := readsClosed(t, c, 3*time.Second); d < 400*time.Millisecond {
-		t.Fatalf("zu früh geschlossen: %v", d)
+		t.Fatalf("closed too early: %v", d)
 	}
 }
 
@@ -205,9 +205,9 @@ func TestSessionAfterMailMayPause(t *testing.T) {
 	if err := c.Mail("a@b.example"); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(500 * time.Millisecond) // in der Transaktion gilt die normale Frist
+	time.Sleep(500 * time.Millisecond) // inside the transaction the normal timeout applies
 	if err := c.Rcpt(r.alias + "@mailcover.test"); err != nil {
-		t.Fatalf("nach Pause: %v", err)
+		t.Fatalf("after pause: %v", err)
 	}
 	w, err := c.Data()
 	if err != nil {
@@ -263,11 +263,11 @@ func TestDeliveryTimeHidesSharedTarget(t *testing.T) {
 	const delay = 500 * time.Millisecond
 	relay := &slowRelay{delay: delay, started: make(chan string, 1)}
 	r := setup(t, &fakeMX{}, func(s *Server) { s.Relay = relay })
-	same, err := r.srv.DB.AdminAlias(r.key, "geheim@target.test", "")
+	same, err := r.srv.DB.AdminAlias(r.key, "secret@target.test", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := r.srv.DB.AdminAlias(r.key, "anders@target.test", "")
+	other, err := r.srv.DB.AdminAlias(r.key, "other@target.test", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +309,7 @@ func TestRcptLimitHidesSharedTarget(t *testing.T) {
 	r := setup(t, &fakeMX{}, func(s *Server) { s.Relay = &slowRelay{started: make(chan string, 1)} })
 	aliases := []string{r.alias}
 	for len(aliases) < 7 {
-		a, err := r.srv.DB.AdminAlias(r.key, "geheim@target.test", "")
+		a, err := r.srv.DB.AdminAlias(r.key, "secret@target.test", "")
 		if err != nil {
 			t.Fatal(err)
 		}

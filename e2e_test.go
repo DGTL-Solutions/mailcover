@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-// ---------- Test-PKI ----------
+// ---------- Test PKI ----------
 
 func testPKI(t *testing.T, host string) (*x509.CertPool, tls.Certificate) {
 	t.Helper()
@@ -47,7 +47,7 @@ func testPKI(t *testing.T, host string) (*x509.CertPool, tls.Certificate) {
 	return pool, tls.Certificate{Certificate: [][]byte{leafDER}, PrivateKey: leafKey}
 }
 
-// ---------- Fake-Ziel (z. B. Gmail) ----------
+// ---------- Fake target (e.g. Gmail) ----------
 
 type fakeMX struct {
 	addr       string
@@ -110,7 +110,7 @@ func (f *fakeMX) handle(c net.Conn) {
 			tp.PrintfLine("250 ok")
 		case strings.HasPrefix(up, "RCPT TO:"):
 			if f.rejectRcpt {
-				tp.PrintfLine("550 5.1.1 geheim@target.test does not exist")
+				tp.PrintfLine("550 5.1.1 secret@target.test does not exist")
 				continue
 			}
 			f.mu.Lock()
@@ -134,7 +134,7 @@ func (f *fakeMX) handle(c net.Conn) {
 	}
 }
 
-// ---------- Aufbau ----------
+// ---------- Setup ----------
 
 type rig struct {
 	addr  string
@@ -154,7 +154,7 @@ func setup(t *testing.T, mx *fakeMX, opts ...func(*Server)) *rig {
 
 	db, key := newTestDB(t)
 	dir := db.dir
-	alias, err := db.AdminAlias(key, "geheim@target.test", "")
+	alias, err := db.AdminAlias(key, "secret@target.test", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func setup(t *testing.T, mx *fakeMX, opts ...func(*Server)) *rig {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go srv.WatchDB(ctx) // lädt neu wie im Betrieb
+	go srv.WatchDB(ctx) // reloads as in production
 	raw, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -224,8 +224,8 @@ const message = "From: Amazon <shop@amazon.example>\r\n" +
 	"Subject: =?UTF-8?Q?Ihre_Bestellung_f=C3=BCr_Gr=C3=BC=C3=9Fe?=\r\n" +
 	"DKIM-Signature: v=1; a=rsa-sha256; d=amazon.example; s=s; b=AAAA\r\n" +
 	"\r\n" +
-	"Hallo, äöü.\r\n" +
-	".Zeile mit Punkt am Anfang\r\n"
+	"Hello, äöü.\r\n" +
+	".Line with a leading dot\r\n"
 
 // ---------- Tests ----------
 
@@ -247,18 +247,18 @@ func TestForwardUnchanged(t *testing.T) {
 
 	r.mx.mu.Lock()
 	defer r.mx.mu.Unlock()
-	if !strings.Contains(r.mx.to, "geheim@target.test") {
-		t.Fatalf("falsches Ziel: %q", r.mx.to)
+	if !strings.Contains(r.mx.to, "secret@target.test") {
+		t.Fatalf("wrong target: %q", r.mx.to)
 	}
 	if !strings.HasPrefix(r.mx.from, "<b-") || !strings.Contains(r.mx.from, "@mailcover.test>") {
-		t.Fatalf("Envelope-Absender: %q", r.mx.from)
+		t.Fatalf("envelope sender: %q", r.mx.from)
 	}
-	// Inhalt bitgleich (bis auf Zeilenenden, die SMTP ohnehin normalisiert), nur Alias- und Stop-Zeile kommen oben dazu
+	// Content bit-identical (except line endings, which SMTP normalizes anyway), only the alias and stop lines are added at the top
 	want := "X-Mailcover-Alias: " + r.alias + "@mailcover.test\n" +
 		"X-Mailcover-Stop: <mailto:stop-" + r.alias + "@mailcover.test?subject=mailcover%20stop%20" + r.alias + ">\n" +
 		strings.ReplaceAll(message, "\r\n", "\n")
 	if r.mx.body != want {
-		t.Fatalf("Mail verändert:\n%q\n%q", r.mx.body, want)
+		t.Fatalf("mail changed:\n%q\n%q", r.mx.body, want)
 	}
 }
 
@@ -267,7 +267,7 @@ func TestRequiresTLS(t *testing.T) {
 	c, _ := smtp.Dial(r.addr)
 	c.Hello("x")
 	if err := c.Mail("a@b.example"); code(err) != 530 {
-		t.Fatalf("ohne TLS: %v", err)
+		t.Fatalf("without TLS: %v", err)
 	}
 }
 
@@ -276,12 +276,12 @@ func TestUnknownAlias(t *testing.T) {
 	c := dialTLS(t, r.addr)
 	c.Mail("a@b.example")
 	if err := c.Rcpt(newAliasLocal() + "@mailcover.test"); code(err) != 550 {
-		t.Fatalf("ausgedacht: %v", err)
+		t.Fatalf("made up: %v", err)
 	}
 	if err := c.Rcpt("info@mailcover.test"); code(err) != 550 {
 		t.Fatalf("info@: %v", err)
 	}
-	if err := c.Rcpt("x@fremd.example"); code(err) != 550 {
+	if err := c.Rcpt("x@foreign.example"); code(err) != 550 {
 		t.Fatalf("relay: %v", err)
 	}
 }
@@ -294,7 +294,7 @@ func TestOneRecipientPerTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := c.Rcpt(r.alias + "@mailcover.test"); code(err) != 452 {
-		t.Fatalf("zweiter Empfänger: %v", err)
+		t.Fatalf("second recipient: %v", err)
 	}
 }
 
@@ -307,10 +307,10 @@ func TestTargetRejectsWithoutLeak(t *testing.T) {
 	io.WriteString(w, message)
 	err := w.Close()
 	if code(err) != 550 {
-		t.Fatalf("erwartet 550, bekam %v", err)
+		t.Fatalf("expected 550, got %v", err)
 	}
-	if strings.Contains(err.Error(), "geheim") || strings.Contains(err.Error(), "target") {
-		t.Fatalf("Antwort verrät das Ziel: %v", err)
+	if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "target") {
+		t.Fatalf("reply reveals the target: %v", err)
 	}
 }
 
@@ -322,24 +322,24 @@ func TestTargetWithoutTLSIsDeferred(t *testing.T) {
 	w, _ := c.Data()
 	io.WriteString(w, message)
 	if err := w.Close(); code(err) != 451 {
-		t.Fatalf("Ziel ohne TLS: erwartet 451, bekam %v", err)
+		t.Fatalf("target without TLS: expected 451, got %v", err)
 	}
 	if r.mx.got != 0 {
-		t.Fatal("Mail ging im Klartext raus")
+		t.Fatal("mail went out in plaintext")
 	}
 }
 
 func TestTargetDownIsDeferred(t *testing.T) {
 	mx := &fakeMX{}
 	r := setup(t, mx)
-	mx.addr = "127.0.0.1:1" // nichts lauscht
+	mx.addr = "127.0.0.1:1" // nothing listens
 	c := dialTLS(t, r.addr)
 	c.Mail("a@b.example")
 	c.Rcpt(r.alias + "@mailcover.test")
 	w, _ := c.Data()
 	io.WriteString(w, message)
 	if err := w.Close(); code(err) != 451 {
-		t.Fatalf("Ziel weg: erwartet 451, bekam %v", err)
+		t.Fatalf("target gone: expected 451, got %v", err)
 	}
 }
 
@@ -351,12 +351,12 @@ func TestBounceSinkAccepted(t *testing.T) {
 		t.Fatal(err)
 	}
 	w, _ := c.Data()
-	io.WriteString(w, "Subject: bounce\r\n\r\nweg damit\r\n")
+	io.WriteString(w, "Subject: bounce\r\n\r\ndiscard it\r\n")
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if r.mx.got != 0 {
-		t.Fatal("Bounce wurde weitergeleitet")
+		t.Fatal("bounce was forwarded")
 	}
 }
 
@@ -366,29 +366,29 @@ func TestTooBig(t *testing.T) {
 	c.Mail("a@b.example")
 	c.Rcpt(r.alias + "@mailcover.test")
 	w, _ := c.Data()
-	io.WriteString(w, "Subject: gross\r\n\r\n"+strings.Repeat("x", 2<<20)+"\r\n")
+	io.WriteString(w, "Subject: big\r\n\r\n"+strings.Repeat("x", 2<<20)+"\r\n")
 	if err := w.Close(); code(err) != 552 {
-		t.Fatalf("zu groß: %v", err)
+		t.Fatalf("too big: %v", err)
 	}
-	// Sitzung muss danach weiter nutzbar sein
+	// The session must still be usable afterwards
 	if err := c.Reset(); err != nil {
-		t.Fatalf("Sitzung kaputt: %v", err)
+		t.Fatalf("session broken: %v", err)
 	}
 }
 
 func TestTableReloadAfterCLI(t *testing.T) {
 	r := setup(t, &fakeMX{})
-	// Ein zweiter Prozess (die CLI) schreibt in dieselbe Datei
+	// A second process (the CLI) writes to the same file
 	cli, err := OpenDB(r.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cli.Close()
-	alias2, err := cli.AdminAlias(r.key, "zwei@target.test", "")
+	alias2, err := cli.AdminAlias(r.key, "two@target.test", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Der laufende Server muss den neuen Alias ohne Neustart annehmen
+	// The running server must accept the new alias without a restart
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		c := dialTLS(t, r.addr)
@@ -399,7 +399,7 @@ func TestTableReloadAfterCLI(t *testing.T) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("neuer Alias nach 5 s nicht aktiv: %v", err)
+			t.Fatalf("new alias not active after 5 s: %v", err)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -412,7 +412,7 @@ func TestSTSMatch(t *testing.T) {
 		"mx.example.org": true, "evil.example.org": false,
 	} {
 		if p.Match(host) != want {
-			t.Errorf("%s: erwartet %v", host, want)
+			t.Errorf("%s: expected %v", host, want)
 		}
 	}
 }
@@ -426,19 +426,19 @@ func TestRateLimit(t *testing.T) {
 	deliver := func(a string) { s.hourly.add("a:"+a+"@mailcover.test", 1) }
 	for i := 0; i < 3; i++ {
 		if _, _, _, _, _, ok := s.route(alias + "@mailcover.test"); !ok {
-			t.Fatalf("Mail %d abgelehnt", i+1)
+			t.Fatalf("mail %d rejected", i+1)
 		}
 		if _, _, _, _, _, ok := s.route(alias + "@mailcover.test"); !ok {
-			t.Fatal("RCPT ohne Zustellung darf nicht zählen")
+			t.Fatal("RCPT without delivery must not count")
 		}
 		deliver(alias)
 	}
 	if code, _, _, _, _, ok := s.route(alias + "@mailcover.test"); ok || code != 451 {
-		t.Fatalf("Mail 4: ok=%v code=%d, erwartet 451", ok, code)
+		t.Fatalf("mail 4: ok=%v code=%d, expected 451", ok, code)
 	}
 	// The limit is per alias: another alias with the same target stays open
 	if _, _, _, _, _, ok := s.route(alias2 + "@mailcover.test"); !ok {
-		t.Fatal("zweiter Alias abgelehnt")
+		t.Fatal("second alias rejected")
 	}
 }
 
@@ -448,11 +448,11 @@ func TestReadData(t *testing.T) {
 		bare           bool
 	}{
 		{"a\r\nb\r\n.\r\nQUIT\r\n", "a\nb\n", "QUIT\r\n", false},
-		{"..x\r\n.\r\n", ".x\n", "", false},                            // Punkt-Maskierung
-		{"a\n.\nMAIL FROM:<x>\r\n.\r\n", "", "", true},                 // nacktes LF beendet nichts
-		{"a\r\n.\nRCPT\r\n.\r\n", "", "", true},                        // "." mit nacktem LF auch nicht
-		{"a\r.\rRCPT\r\n.\r\n", "", "", true},                          // nacktes CR
-		{"a\n.\r\nRCPT TO:<x>\r\n.\r\nNOOP\r\n", "", "NOOP\r\n", true}, // kein Ende nach nacktem LF
+		{"..x\r\n.\r\n", ".x\n", "", false},                            // dot-stuffing
+		{"a\n.\nMAIL FROM:<x>\r\n.\r\n", "", "", true},                 // bare LF ends nothing
+		{"a\r\n.\nRCPT\r\n.\r\n", "", "", true},                        // nor does "." with bare LF
+		{"a\r.\rRCPT\r\n.\r\n", "", "", true},                          // bare CR
+		{"a\n.\r\nRCPT TO:<x>\r\n.\r\nNOOP\r\n", "", "NOOP\r\n", true}, // no end after bare LF
 	} {
 		var out bytes.Buffer
 		br := bufio.NewReader(strings.NewReader(c.in))

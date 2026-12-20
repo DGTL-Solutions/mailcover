@@ -14,31 +14,31 @@ import (
 	"testing"
 )
 
-// Echte Monero-Adressen sind 95 (Standard) bzw. 106 Zeichen (integriert) lang.
+// Real Monero addresses are 95 (standard) or 106 (integrated) characters long.
 const qrTestURI = "monero:4Ad1x8bqkMYM3tE3wYvF4Gn1GGMmbbrSEoLbfjRpUHH2W9u3tsDGbsuK2ktRBBHtkKbTqbnUwk6EyhsdT8B4Wx7Xs5U3JQMNYSjZ2ZgTRF?tx_amount=0.015"
 
 func TestQRSizes(t *testing.T) {
 	for n, want := range map[int]int{1: 21, 14: 21, 15: 25, 120: 45, 131: 49, 213: 57} {
 		q, err := qrEncode(bytes.Repeat([]byte("a"), n))
 		if err != nil || q.size != want {
-			t.Fatalf("%d Byte: Größe %v, %v, erwartet %d", n, q, err, want)
+			t.Fatalf("%d bytes: size %v, %v, want %d", n, q, err, want)
 		}
 	}
 	if _, err := qrEncode(make([]byte, 214)); err != errQRTooLong {
-		t.Fatal("zu lang angenommen")
+		t.Fatal("too long accepted")
 	}
 	q, _ := qrEncode([]byte(qrTestURI))
 	s := q.String()
 	if lines := strings.Count(s, "\n"); lines != (q.size+8+1)/2 {
-		t.Fatalf("%d Zeilen", lines)
+		t.Fatalf("%d lines", lines)
 	}
 }
 
-// TestQRDecode liest die Codes mit zbarimg zurück, wenn es installiert ist.
+// TestQRDecode reads the codes back with zbarimg if it is installed.
 func TestQRDecode(t *testing.T) {
 	zbar, err := exec.LookPath("zbarimg")
 	if err != nil {
-		t.Skip("zbarimg fehlt")
+		t.Skip("zbarimg missing")
 	}
 	for _, s := range []string{"x", "mailcover", qrTestURI, strings.Repeat("Zz9", 40), strings.Repeat("q", 213)} {
 		q, err := qrEncode([]byte(s))
@@ -68,7 +68,7 @@ func TestQRDecode(t *testing.T) {
 		}
 		out, err := exec.Command(zbar, "--raw", "-q", f).Output()
 		if err != nil || strings.TrimSuffix(string(out), "\n") != s {
-			t.Fatalf("Version %d: %q gelesen, %v", (q.size-17)/4, out, err)
+			t.Fatalf("version %d: read %q, %v", (q.size-17)/4, out, err)
 		}
 	}
 }

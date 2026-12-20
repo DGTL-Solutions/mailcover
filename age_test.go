@@ -33,29 +33,29 @@ func TestAgeRoundtrip(t *testing.T) {
 			t.Fatalf("n=%d: %v", n, err)
 		}
 		if _, err := ageDecrypt(other, ct); err == nil {
-			t.Fatal("fremder Schlüssel entschlüsselt")
+			t.Fatal("foreign key decrypted")
 		}
 		for _, cut := range []int{1, 17, len(ct) / 2} {
 			if cut < len(ct) {
 				if _, err := ageDecrypt(priv, ct[:len(ct)-cut]); err == nil {
-					t.Fatalf("n=%d gekürzt um %d angenommen", n, cut)
+					t.Fatalf("n=%d truncated by %d accepted", n, cut)
 				}
 			}
 		}
 		bad := bytes.Clone(ct)
 		bad[len(bad)-1] ^= 1
 		if _, err := ageDecrypt(priv, bad); err == nil {
-			t.Fatal("verändert angenommen")
+			t.Fatal("modified accepted")
 		}
 	}
 }
 
-// Austausch mit dem echten age: AGE_INTEROP=<dir> schreibt Schlüssel und Datei,
-// liest von dort eine mit age verschlüsselte zurück (siehe Test-Anleitung im Plan).
+// Interop with the real age: AGE_INTEROP=<dir> writes a key and a file there,
+// and reads back a file encrypted with age from there (see the test instructions in the plan).
 func TestAgeInterop(t *testing.T) {
 	dir := os.Getenv("AGE_INTEROP")
 	if dir == "" {
-		t.Skip("AGE_INTEROP nicht gesetzt")
+		t.Skip("AGE_INTEROP not set")
 	}
 	keyFile := filepath.Join(dir, "id")
 	b, err := os.ReadFile(keyFile)

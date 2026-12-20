@@ -39,7 +39,7 @@ func TestNewLookupOffRetarget(t *testing.T) {
 	dir, key := newTestTable(t)
 	var alias string
 	err := update(dir, func(tb *Table) (err error) {
-		alias, err = tb.NewAlias(key, "ich@example.org", "")
+		alias, err = tb.NewAlias(key, "me@example.org", "")
 		return
 	})
 	if err != nil {
@@ -49,27 +49,27 @@ func TestNewLookupOffRetarget(t *testing.T) {
 		t.Fatalf("alias %q", alias)
 	}
 	tb, _ := loadTable(dir)
-	if got, ok := tb.Lookup(alias); !ok || got != "ich@example.org" {
+	if got, ok := tb.Lookup(alias); !ok || got != "me@example.org" {
 		t.Fatalf("lookup = %q %v", got, ok)
 	}
 	if _, ok := tb.Lookup(newAliasLocal()); ok {
-		t.Fatal("ausgedachter Alias gefunden")
+		t.Fatal("made-up alias found")
 	}
 	if n := used(t, tb, key); n != 1 {
-		t.Fatalf("belegt %d", n)
+		t.Fatalf("used %d", n)
 	}
 
-	// Datei ist immer gleich groß und enthält das Ziel nirgends im Klartext
+	// the file always has the same size and never contains the target in plaintext
 	raw, _ := os.ReadFile(filepath.Join(dir, dataFile))
-	if len(raw) != fileLen || bytes.Contains(raw, []byte("ich@example.org")) || bytes.Contains(raw, []byte(alias)) {
-		t.Fatal("Klartext oder falsche Größe in der Datei")
+	if len(raw) != fileLen || bytes.Contains(raw, []byte("me@example.org")) || bytes.Contains(raw, []byte(alias)) {
+		t.Fatal("plaintext or wrong size in the file")
 	}
 
-	if err := update(dir, func(tb *Table) error { return tb.Retarget(key, alias, "neu@example.net") }); err != nil {
+	if err := update(dir, func(tb *Table) error { return tb.Retarget(key, alias, "new@example.net") }); err != nil {
 		t.Fatal(err)
 	}
 	tb, _ = loadTable(dir)
-	if got, _ := tb.Lookup(alias); got != "neu@example.net" {
+	if got, _ := tb.Lookup(alias); got != "new@example.net" {
 		t.Fatalf("retarget: %q", got)
 	}
 
@@ -78,21 +78,21 @@ func TestNewLookupOffRetarget(t *testing.T) {
 	}
 	tb, _ = loadTable(dir)
 	if _, ok := tb.Lookup(alias); ok {
-		t.Fatal("gelöschter Alias lebt noch")
+		t.Fatal("deleted alias still alive")
 	}
 	if n := used(t, tb, key); n != 0 {
-		t.Fatalf("belegt nach off %d", n)
+		t.Fatalf("used after off %d", n)
 	}
 }
 
 func TestWrongOwnerKey(t *testing.T) {
 	dir, _ := newTestTable(t)
 	err := update(dir, func(tb *Table) error {
-		_, err := tb.NewAlias(testKey(), "ich@example.org", "")
+		_, err := tb.NewAlias(testKey(), "me@example.org", "")
 		return err
 	})
 	if err != ErrOwnerKey {
-		t.Fatalf("erwartet ErrOwnerKey, bekam %v", err)
+		t.Fatalf("expected ErrOwnerKey, got %v", err)
 	}
 }
 
@@ -131,31 +131,31 @@ func TestManyAliasesNoOverwrite(t *testing.T) {
 	tb, _ := loadTable(dir)
 	for a, to := range targets {
 		if got, ok := tb.Lookup(a); !ok || got != to {
-			t.Fatalf("%s -> %q, erwartet %q", a, got, to)
+			t.Fatalf("%s -> %q, expected %q", a, got, to)
 		}
 	}
 	if n := used(t, tb, key); n != 500 {
-		t.Fatalf("belegt %d", n)
+		t.Fatalf("used %d", n)
 	}
 }
 
-// Ohne Backup: Nach Verlust der VM werden die Aliasse aus Bitwarden in eine neue Tabelle eingetragen.
+// Without a backup: after losing the VM, the aliases from Bitwarden are entered into a new table.
 func TestRestoreIntoNewTable(t *testing.T) {
 	old, key := newTestTable(t)
 	var alias string
-	update(old, func(tb *Table) (err error) { alias, err = tb.NewAlias(key, "ich@example.org", ""); return })
+	update(old, func(tb *Table) (err error) { alias, err = tb.NewAlias(key, "me@example.org", ""); return })
 
 	fresh, key2 := newTestTable(t)
-	if err := update(fresh, func(tb *Table) error { _, err := tb.NewAlias(key2, "ich@example.org", alias); return err }); err != nil {
+	if err := update(fresh, func(tb *Table) error { _, err := tb.NewAlias(key2, "me@example.org", alias); return err }); err != nil {
 		t.Fatal(err)
 	}
 	tb, _ := loadTable(fresh)
-	if got, ok := tb.Lookup(alias); !ok || got != "ich@example.org" {
+	if got, ok := tb.Lookup(alias); !ok || got != "me@example.org" {
 		t.Fatalf("restore: %q %v", got, ok)
 	}
 	err := update(fresh, func(tb *Table) error { _, err := tb.NewAlias(key2, "x@example.org", alias); return err })
 	if err != ErrExists {
-		t.Fatalf("doppelt eingetragen: %v", err)
+		t.Fatalf("entered twice: %v", err)
 	}
 }
 
@@ -164,11 +164,11 @@ func TestOffNeedsOwnerKey(t *testing.T) {
 	var alias string
 	update(dir, func(tb *Table) (err error) { alias, err = tb.NewAlias(key, "a@example.org", ""); return })
 	if err := update(dir, func(tb *Table) error { return tb.Off(testKey(), alias) }); err != ErrOwnerKey {
-		t.Fatalf("erwartet ErrOwnerKey, bekam %v", err)
+		t.Fatalf("expected ErrOwnerKey, got %v", err)
 	}
 	tb, _ := loadTable(dir)
 	if _, ok := tb.Lookup(alias); !ok {
-		t.Fatal("Alias ohne gültigen Owner-Key gelöscht")
+		t.Fatal("alias deleted without a valid owner key")
 	}
 }
 
@@ -177,9 +177,9 @@ func TestNormalizeAlias(t *testing.T) {
 	if got, ok := normalizeAlias(" " + string(bytes.ToUpper([]byte(a))) + "@Mailcover.de "); !ok || got != a {
 		t.Fatalf("%q %v", got, ok)
 	}
-	for _, bad := range []string{"", "kurz", a + "x", a[:25] + "1", a[:25] + "!"} {
+	for _, bad := range []string{"", "short", a + "x", a[:25] + "1", a[:25] + "!"} {
 		if _, ok := normalizeAlias(bad); ok {
-			t.Fatalf("%q sollte ungültig sein", bad)
+			t.Fatalf("%q should be invalid", bad)
 		}
 	}
 }
@@ -194,7 +194,7 @@ func TestOwners(t *testing.T) {
 	if slot != 1 || len(second) != 32 {
 		t.Fatalf("slot %d len %d", slot, len(second))
 	}
-	// Beide Owner sehen dieselbe Belegung und dürfen anlegen
+	// both owners see the same usage and may create aliases
 	var a1, a2 string
 	update(dir, func(tb *Table) (err error) { a1, err = tb.NewAlias(key, "a@example.org", ""); return })
 	if err := update(dir, func(tb *Table) (err error) { a2, err = tb.NewAlias(second, "b@example.org", ""); return }); err != nil {
@@ -202,24 +202,24 @@ func TestOwners(t *testing.T) {
 	}
 	tb, _ := loadTable(dir)
 	if used(t, tb, key) != 2 || used(t, tb, second) != 2 {
-		t.Fatal("Belegung nicht geteilt")
+		t.Fatal("usage not shared")
 	}
 	if err := update(dir, func(tb *Table) error { return tb.Off(second, a1) }); err != nil {
 		t.Fatal(err)
 	}
-	// Letzten Owner nicht entfernen, zweiten schon; danach ist sein Key wertlos
+	// the last owner cannot be removed, the second one can; afterwards its key is worthless
 	if err := update(dir, func(tb *Table) error { return tb.RemoveOwner(key, 1) }); err != nil {
 		t.Fatal(err)
 	}
 	if err := update(dir, func(tb *Table) error { return tb.Off(second, a2) }); err != ErrOwnerKey {
-		t.Fatalf("entfernter Owner darf noch: %v", err)
+		t.Fatalf("removed owner still allowed: %v", err)
 	}
 	if err := update(dir, func(tb *Table) error { return tb.RemoveOwner(key, 0) }); err == nil {
-		t.Fatal("letzter Owner entfernt")
+		t.Fatal("last owner removed")
 	}
 	tb, _ = loadTable(dir)
 	if got, ok := tb.Lookup(a2); !ok || got != "b@example.org" {
-		t.Fatal("Alias des entfernten Owners muss weiterleiten")
+		t.Fatal("alias of the removed owner must still forward")
 	}
 }
 
@@ -235,6 +235,6 @@ func TestFull(t *testing.T) {
 		return err
 	})
 	if !errors.Is(err, ErrFull) {
-		t.Fatalf("erwartet ErrFull, bekam %v", err)
+		t.Fatalf("expected ErrFull, got %v", err)
 	}
 }

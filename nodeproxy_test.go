@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// Der Proxy prüft Zertifikat und Hostnamen; die Wallet spricht HTTP mit ihm.
+// The proxy checks certificate and hostname; the wallet speaks HTTP to it.
 func TestNodeProxy(t *testing.T) {
 	node := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"height":42}`)
@@ -39,12 +39,12 @@ func TestNodeProxy(t *testing.T) {
 		b, _ := io.ReadAll(res.Body)
 		return string(b), nil
 	}
-	// httptest-Zertifikat gilt für example.com
+	// the httptest certificate is valid for example.com
 	if body, err := get(start("example.com")); err != nil || !strings.Contains(body, "42") {
-		t.Fatalf("richtiger Name: %q %v", body, err)
+		t.Fatalf("right name: %q %v", body, err)
 	}
 	if body, err := get(start("node.example.org")); err == nil {
-		t.Fatalf("falscher Name angenommen: %q", body)
+		t.Fatalf("wrong name accepted: %q", body)
 	}
 	if body, err := get((func() string {
 		l, _ := net.Listen("tcp", "127.0.0.1:0")
@@ -53,6 +53,6 @@ func TestNodeProxy(t *testing.T) {
 		t.Cleanup(func() { l.Close() })
 		return l.Addr().String()
 	})()); err == nil {
-		t.Fatalf("unbekannte CA angenommen: %q", body)
+		t.Fatalf("unknown CA accepted: %q", body)
 	}
 }

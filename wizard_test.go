@@ -11,7 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// screen sammelt, was der Assistent schreibt, ohne Farben.
+// screen collects what the wizard writes, without colors.
 type screen struct {
 	mu  sync.Mutex
 	buf strings.Builder
@@ -32,7 +32,7 @@ func (s *screen) text() string {
 	return reANSI.ReplaceAllString(s.buf.String(), "")
 }
 
-// expect wartet, bis want auf dem Schirm steht, und liefert alles bis dahin.
+// expect waits until want is on the screen and returns everything up to it.
 func (s *screen) expect(t *testing.T, want string) string {
 	t.Helper()
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
@@ -40,7 +40,7 @@ func (s *screen) expect(t *testing.T, want string) string {
 			return out
 		}
 	}
-	t.Fatalf("%q kam nicht, Schirm:\n%s", want, s.text())
+	t.Fatalf("%q never came, screen:\n%s", want, s.text())
 	return ""
 }
 
@@ -49,7 +49,7 @@ func TestWizard(t *testing.T) {
 	f := newFlow(t)
 	dev := newDevice()
 	c, err := ssh.Dial("tcp", f.sshAddr, &ssh.ClientConfig{
-		User: "egal", Auth: []ssh.AuthMethod{ssh.PublicKeys(dev.signer)},
+		User: "any", Auth: []ssh.AuthMethod{ssh.PublicKeys(dev.signer)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second,
 	})
 	if err != nil {
@@ -68,9 +68,9 @@ func TestWizard(t *testing.T) {
 	}
 	key := func(s string) { io.WriteString(in, s) }
 
-	// Kaufen: Auswahl, QR, warten, automatisch eingelöst
+	// Buy: choice, QR, wait, redeemed automatically
 	scr.expect(t, "Pick a package")
-	key("7\r") // ungültig, fragt nochmal
+	key("7\r") // invalid, asks again
 	key("1\r")
 	out := scr.expect(t, "redeem it later with")
 	v := regexp.MustCompile(`g20-[a-z2-7]{26}`).FindString(out)
@@ -78,19 +78,19 @@ func TestWizard(t *testing.T) {
 		t.Fatal(out)
 	}
 	scr.expect(t, "Waiting for your payment")
-	f.pay(v, 15_000_000_000, 999) // 1 Bestätigung
+	f.pay(v, 15_000_000_000, 999) // 1 confirmation
 	scr.expect(t, "confirming 1/3")
 	f.pay(v, 15_000_000_000, 980)
 	scr.expect(t, "Paid. 20 credits")
 
-	// Bestätigen: abgelehnte Mail, nochmal, dann richtig
+	// Confirm: rejected mail, again, then correct
 	out = scr.expect(t, "Waiting for your email")
 	m := reVerify.FindAllStringSubmatch(out, -1)
 	if len(m) != 1 {
 		t.Fatal(out)
 	}
-	if c := f.mail("alice@example.com", m[0][1], signedMail(t, "alice@example.com", m[0][1], "mailcover falsch")); c != 550 {
-		t.Fatalf("falscher Betreff: %d", c)
+	if c := f.mail("alice@example.com", m[0][1], signedMail(t, "alice@example.com", m[0][1], "mailcover wrong")); c != 550 {
+		t.Fatalf("wrong subject: %d", c)
 	}
 	scr.expect(t, "Try again?")
 	key("\r")
@@ -99,13 +99,13 @@ func TestWizard(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if c := f.mail("alice@example.com", m[1][1], signedMail(t, "alice@example.com", m[1][1], m[1][2])); c != 250 {
-		t.Fatalf("Bestätigung: %d", c)
+		t.Fatalf("confirmation: %d", c)
 	}
 	scr.expect(t, "Address confirmed")
 
-	// Erster Alias
+	// First alias
 	scr.expect(t, "which confirmed address?")
-	key("alicx\x7f\x7fce@example.com\r") // mit Löschen
+	key("alicx\x7f\x7fce@example.com\r") // with backspace
 	out = scr.expect(t, "Save this alias")
 	_, after, _ := strings.Cut(out, "Your new alias:")
 	alias := regexp.MustCompile(`[a-z2-7]{26}@mailcover\.test`).FindString(after)
@@ -113,10 +113,10 @@ func TestWizard(t *testing.T) {
 		t.Fatal(out)
 	}
 	if code := f.mail("shop@shop.example", alias, "Subject: hi\n\nx\n"); code != 250 {
-		t.Fatalf("an den Alias: %d", code)
+		t.Fatalf("to the alias: %d", code)
 	}
 
-	// Menü, Status, Ende
+	// Menu, status, end
 	scr.expect(t, "Credits 19, addresses 1 of 3")
 	key("4\r") // status
 	scr.expect(t, "credits:   19")
@@ -126,11 +126,11 @@ func TestWizard(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(scr.text(), "\n") && strings.Count(scr.text(), "\r\n") < strings.Count(scr.text(), "\n") {
-		t.Fatal("Zeilenende ohne CR")
+		t.Fatal("line ending without CR")
 	}
 }
 
-// Ohne Terminal bleibt "ssh host" bei der Hilfe.
+// Without a terminal "ssh host" sticks to the help.
 func TestShellWithoutPTY(t *testing.T) {
 	f := newFlow(t)
 	if out := f.must(newDevice(), ""); !strings.Contains(out, "buy 20|100") {
@@ -138,7 +138,7 @@ func TestShellWithoutPTY(t *testing.T) {
 	}
 }
 
-// pipeChan ist ein ssh.Channel aus einer Pipe: der Test schreibt in w, der Assistent liest.
+// pipeChan is an ssh.Channel made from a pipe: the test writes to w, the wizard reads.
 type pipeChan struct {
 	r *io.PipeReader
 	io.Writer
@@ -150,8 +150,8 @@ func (p pipeChan) CloseWrite() error                              { return nil }
 func (p pipeChan) SendRequest(string, bool, []byte) (bool, error) { return false, nil }
 func (p pipeChan) Stderr() io.ReadWriter                          { return nil }
 
-// Auch beim Warten auf die Zahlung endet der Assistent nach wizardTime, und die Verbindung wird
-// darüber hinaus nicht verlängert. Vorher hielt ein Warten die Verbindung unbegrenzt offen.
+// Even while waiting for the payment the wizard ends after wizardTime, and the connection is not
+// extended beyond that. Before, a wait kept the connection open indefinitely.
 func TestWizardDeadline(t *testing.T) {
 	r, _ := io.Pipe()
 	var mu sync.Mutex
@@ -166,38 +166,38 @@ func TestWizardDeadline(t *testing.T) {
 	start := time.Now()
 	err := tt.wait(10*time.Millisecond, func() (string, bool) { return "waiting", false })
 	if err != errAbort || time.Since(start) > 2*time.Second {
-		t.Fatalf("wait: %v nach %v", err, time.Since(start))
+		t.Fatalf("wait: %v after %v", err, time.Since(start))
 	}
 	if _, err := tt.ask("> "); err != errAbort {
-		t.Fatalf("ask nach Ablauf: %v", err)
+		t.Fatalf("ask after expiry: %v", err)
 	}
 	mu.Lock()
 	defer mu.Unlock()
 	if longest > 300*time.Millisecond {
-		t.Fatalf("Verbindung bis %v verlängert, über das Ende hinaus", longest)
+		t.Fatalf("connection extended until %v, beyond the end", longest)
 	}
 }
 
-// Schickt der Client nach dem Ende weiter, hängt die Lese-Goroutine nicht fest.
+// If the client keeps sending after the end, the read goroutine does not get stuck.
 func TestWizardReaderStops(t *testing.T) {
 	r, w := io.Pipe()
 	tt := newTTY(pipeChan{r, io.Discard}, func(time.Duration) {}, time.Now().Add(time.Hour))
 	tt.close()
-	go w.Write(make([]byte, 4096)) // mehr als der Puffer von t.in
+	go w.Write(make([]byte, 4096)) // more than the buffer of t.in
 	defer w.Close()
-	// Die Goroutine gibt auf und schließt t.in: höchstens der Puffer kommt noch an, nicht alles
+	// The goroutine gives up and closes t.in: at most the buffer still arrives, not everything
 	n := 0
 	for deadline := time.After(2 * time.Second); ; n++ {
 		select {
 		case _, ok := <-tt.in:
 			if !ok {
 				if n >= 4096 {
-					t.Fatalf("nach dem Ende noch alles gelesen: %d", n)
+					t.Fatalf("still read everything after the end: %d", n)
 				}
 				return
 			}
 		case <-deadline:
-			t.Fatal("Lese-Goroutine blockiert")
+			t.Fatal("read goroutine blocked")
 		}
 	}
 }
@@ -207,27 +207,27 @@ func TestWizardSlots(t *testing.T) {
 	for range wizardPerKey {
 		f := wizardSlot("ip:a")
 		if f == nil {
-			t.Fatal("kein Platz")
+			t.Fatal("no slot")
 		}
 		free = append(free, f)
 	}
 	if wizardSlot("ip:a") != nil {
-		t.Fatal("mehr als wizardPerKey je IP")
+		t.Fatal("more than wizardPerKey per IP")
 	}
 	f := wizardSlot("ip:b")
 	if f == nil {
-		t.Fatal("andere IP abgewiesen")
+		t.Fatal("other IP rejected")
 	}
 	f()
 	for _, f := range free {
 		f()
 	}
 	if wizards.Load() != 0 || len(wizardsBy) != 0 {
-		t.Fatalf("Plätze nicht frei: %d %v", wizards.Load(), wizardsBy)
+		t.Fatalf("slots not freed: %d %v", wizards.Load(), wizardsBy)
 	}
 }
 
-// Ein abgewiesener Assistent verlängert die Verbindung nicht, ein zugelassener schon.
+// A rejected wizard does not extend the connection, an admitted one does.
 func TestWizardBusyNoExtend(t *testing.T) {
 	db, _ := newTestDB(t)
 	d := &SSHD{DB: db, Host: "ssh.mailcover.test"}
@@ -258,24 +258,24 @@ func TestWizardBusyNoExtend(t *testing.T) {
 	}
 	var free []func()
 	for range wizardPerKey {
-		free = append(free, wizardSlot("ip:voll"))
+		free = append(free, wizardSlot("ip:full"))
 	}
-	if l := run("ip:voll"); l != 0 {
-		t.Fatalf("abgewiesen, trotzdem bis %v verlängert", l)
+	if l := run("ip:full"); l != 0 {
+		t.Fatalf("rejected, but still extended until %v", l)
 	}
 	for _, f := range free {
 		f()
 	}
-	if l := run("ip:frei"); l < wizardIdle {
-		t.Fatalf("zugelassen, nur bis %v verlängert", l)
+	if l := run("ip:free"); l < wizardIdle {
+		t.Fatalf("admitted, only extended until %v", l)
 	}
 }
 
-// openWizard startet den Assistenten mit Terminal über SSH.
+// openWizard starts the wizard with a terminal over SSH.
 func (f *flow) openWizard(dev device) (*screen, io.Writer) {
 	f.t.Helper()
 	c, err := ssh.Dial("tcp", f.sshAddr, &ssh.ClientConfig{
-		User: "egal", Auth: []ssh.AuthMethod{ssh.PublicKeys(dev.signer)},
+		User: "any", Auth: []ssh.AuthMethod{ssh.PublicKeys(dev.signer)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second,
 	})
 	if err != nil {
@@ -295,7 +295,7 @@ func (f *flow) openWizard(dev device) (*screen, io.Writer) {
 	return scr, in
 }
 
-// Ein gesperrtes Gerät bekommt im laufenden Assistenten keine neue Bestätigung.
+// A revoked device gets no new confirmation in a running wizard.
 func TestWizardRevokedKeyNoNewVerify(t *testing.T) {
 	f := newFlow(t)
 	me, phone := newDevice(), newDevice()
@@ -316,13 +316,13 @@ func TestWizardRevokedKeyNoNewVerify(t *testing.T) {
 		}
 	}
 	f.must(me, "revoke "+n)
-	if c := f.mail("alice@example.com", m[0][1], signedMail(t, "alice@example.com", m[0][1], "mailcover falsch")); c != 550 {
-		t.Fatalf("falscher Betreff: %d", c)
+	if c := f.mail("alice@example.com", m[0][1], signedMail(t, "alice@example.com", m[0][1], "mailcover wrong")); c != 550 {
+		t.Fatalf("wrong subject: %d", c)
 	}
 	scr.expect(t, "Try again?")
 	io.WriteString(in, "\r")
 	out = scr.expect(t, "Bye.")
 	if m := reVerify.FindAllStringSubmatch(out, -1); len(m) != 1 {
-		t.Fatalf("neues Token nach revoke:\n%s", out)
+		t.Fatalf("new token after revoke:\n%s", out)
 	}
 }

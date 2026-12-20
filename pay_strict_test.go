@@ -8,29 +8,29 @@ import (
 	"time"
 )
 
-// Ein Admin-Gutschein hat genau eine gültige Schreibweise und gilt höchstens maxAdminDays.
+// An admin voucher has exactly one valid spelling and is valid for at most maxAdminDays.
 func TestAdminVoucherCanonical(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	p := &Pay{AdminPub: pub}
 	now := time.Now()
 	v := SignAdminVoucher(priv, 5, now.AddDate(0, 0, 30))
 	if c, _, err := p.checkAdmin(v, now); err != nil || c != 5 {
-		t.Fatalf("gültig: %d %v", c, err)
+		t.Fatalf("valid: %d %v", c, err)
 	}
 	const alpha = "abcdefghijklmnopqrstuvwxyz234567"
 	last := strings.IndexByte(alpha, v[len(v)-1])
-	for bits := 1; bits < 4; bits++ { // die unbenutzten Bits im letzten Zeichen
+	for bits := 1; bits < 4; bits++ { // the unused bits in the last character
 		w := v[:len(v)-1] + string(alpha[last^bits])
 		if _, _, err := p.checkAdmin(w, now); err == nil {
-			t.Fatalf("zweite Schreibweise %s angenommen", w)
+			t.Fatalf("second spelling %s accepted", w)
 		}
 	}
 	if _, _, err := p.checkAdmin(SignAdminVoucher(priv, 5, now.AddDate(0, 0, maxAdminDays+5)), now); err == nil {
-		t.Fatal("zu lange gültig")
+		t.Fatal("valid for too long")
 	}
 }
 
-// Bezahlte Gutscheine sind zusätzlich unter ihrer Zahl-ID verbraucht.
+// Paid vouchers are additionally marked used under their payment ID.
 func TestVoucherKeysPaymentID(t *testing.T) {
 	if k := voucherKeys("a-xyz"); len(k) != 1 {
 		t.Fatal(k)
@@ -42,6 +42,6 @@ func TestVoucherKeysPaymentID(t *testing.T) {
 	db, _ := newTestDB(t)
 	db.Redeem(testPub(), "s-abc", 1, 1, time.Now())
 	if !db.VoucherUsed("s-abc") {
-		t.Fatal("nicht vermerkt")
+		t.Fatal("not recorded")
 	}
 }

@@ -2,7 +2,7 @@
 
 package main
 
-// rsa1024min=0 nur im Test: So kann ein 512-Bit-Schlüssel signieren, und es greift unsere eigene Grenze.
+// rsa1024min=0 only in tests: this lets a 512-bit key sign, so our own limit is what applies.
 
 import (
 	"context"
@@ -24,7 +24,7 @@ import (
 
 const (
 	testToken   = "v-abc123@mailcover.de"
-	testSubject = "mailcover bestaetigen"
+	testSubject = "mailcover confirm"
 )
 
 var (
@@ -64,7 +64,7 @@ func edRecord(pub ed25519.PublicKey) string {
 	return "v=DKIM1; k=ed25519; p=" + base64.StdEncoding.EncodeToString(pub)
 }
 
-// testDNS kennt die Selektoren rsa und ed für einige Domains.
+// testDNS knows the selectors rsa and ed for a few domains.
 func testDNS() fakeDNS {
 	f := fakeDNS{}
 	for _, d := range []string{"example.com", "other.org", "badexample.com"} {
@@ -80,17 +80,17 @@ func testDNS() fakeDNS {
 	return f
 }
 
-// tsig beschreibt eine Testsignatur.
+// tsig describes a test signature.
 type tsig struct {
-	key   crypto.Signer // *rsa.PrivateKey oder ed25519.PrivateKey
+	key   crypto.Signer // *rsa.PrivateKey or ed25519.PrivateKey
 	d, s  string
-	canon string // leer = relaxed/relaxed
-	h     string // leer = from:to:subject:date
-	t     int64  // 0 = testNow, -1 = kein t=
-	extra string // weitere Tags, z. B. "l=5; "
+	canon string // empty = relaxed/relaxed
+	h     string // empty = from:to:subject:date
+	t     int64  // 0 = testNow, -1 = no t=
+	extra string // additional tags, e.g. "l=5; "
 }
 
-// signMail setzt eine echte DKIM-Signature oben auf die Mail (LF-Zeilenenden).
+// signMail puts a real DKIM-Signature on top of the mail (LF line endings).
 func signMail(t testing.TB, msg string, o tsig) string {
 	t.Helper()
 	if o.canon == "" {
@@ -147,16 +147,16 @@ func signMail(t testing.TB, msg string, o tsig) string {
 func rsaSig() tsig { return tsig{key: testRSAKey(), s: "rsa"} }
 func edSig() tsig  { return tsig{key: testEdKey, s: "ed"} }
 
-// baseMail ist eine gültige Bestätigungsmail, extra kommt zu den Kopfzeilen.
+// baseMail is a valid confirmation mail, extra is added to the header fields.
 func baseMail(extra string) string {
 	return "From: Alice Example <Alice@Example.com>\n" +
 		"To: Mailcover <" + strings.ToUpper(testToken) + ">\n" +
-		"Subject:  Mailcover Bestaetigen \n" +
+		"Subject:  Mailcover Confirm \n" +
 		"Date: " + testNow.Add(-time.Minute).Format(time.RFC1123Z) + "\n" +
 		"Message-ID: <1@example.com>\n" +
 		extra +
 		"\n" +
-		"Hallo  Welt \t\n\nzweite Zeile\n\n\n"
+		"Hello  World \t\n\nsecond line\n\n\n"
 }
 
 func check(dns fakeDNS, msg string) (string, error) {
@@ -173,20 +173,20 @@ func TestCheckSignedMailValid(t *testing.T) {
 		{"rsa simple", signMail(t, baseMail(""), tsig{key: testRSAKey(), s: "rsa", canon: "simple/simple"})},
 		{"ed25519 relaxed", signMail(t, baseMail(""), edSig())},
 		{"ed25519 simple", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", canon: "simple/simple"})},
-		{"gemischt", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", canon: "relaxed/simple"})},
-		{"nur header-kanonisierung", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", canon: "relaxed"})},
-		{"pkcs1-schlüssel", signMail(t, baseMail(""), tsig{key: testRSAKey(), s: "pkcs1"})},
-		{"ohne t, date signiert", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", t: -1})},
-		{"x in der zukunft", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", extra: fmt.Sprintf("x=%d; ", testNow.Unix()+60)})},
+		{"mixed", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", canon: "relaxed/simple"})},
+		{"header canonicalization only", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", canon: "relaxed"})},
+		{"pkcs1 key", signMail(t, baseMail(""), tsig{key: testRSAKey(), s: "pkcs1"})},
+		{"no t, date signed", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", t: -1})},
+		{"x in the future", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", extra: fmt.Sprintf("x=%d; ", testNow.Unix()+60)})},
 		{"i in subdomain", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", extra: "i=alice@mail.example.com; "})},
-		{"t=s mit i gleich d", signMail(t, baseMail(""), tsig{key: testRSAKey(), s: "strict", extra: "i=@example.com; "})},
-		{"h mit fehlender instanz", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", h: "from:to:subject:date:from:subject:reply-to"})},
+		{"t=s with i equal to d", signMail(t, baseMail(""), tsig{key: testRSAKey(), s: "strict", extra: "i=@example.com; "})},
+		{"h with missing instance", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", h: "from:to:subject:date:from:subject:reply-to"})},
 		{"auto-submitted no", signMail(t, baseMail("Auto-Submitted: no\n"), edSig())},
-		{"zweite gültige signatur reicht", signMail(t, signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", d: "other.org"}), edSig())},
-		{"leerer body", signMail(t, strings.SplitAfter(baseMail(""), "\n\n")[0], rsaSig())},
-		{"ohne leerzeile", signMail(t, strings.TrimSuffix(strings.SplitAfter(baseMail(""), "\n\n")[0], "\n"), edSig())},
-		{"gefaltete kopfzeilen", signMail(t, strings.Replace(baseMail(""), "To: Mailcover", "To:\n\tMailcover", 1), tsig{key: testEdKey, s: "ed", canon: "simple/simple"})},
-		{"5 signaturen", nSigs(t, 5)},
+		{"second valid signature suffices", signMail(t, signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", d: "other.org"}), edSig())},
+		{"empty body", signMail(t, strings.SplitAfter(baseMail(""), "\n\n")[0], rsaSig())},
+		{"no blank line", signMail(t, strings.TrimSuffix(strings.SplitAfter(baseMail(""), "\n\n")[0], "\n"), edSig())},
+		{"folded header fields", signMail(t, strings.Replace(baseMail(""), "To: Mailcover", "To:\n\tMailcover", 1), tsig{key: testEdKey, s: "ed", canon: "simple/simple"})},
+		{"5 signatures", nSigs(t, 5)},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -200,21 +200,21 @@ func TestCheckSignedMailValid(t *testing.T) {
 		})
 	}
 
-	t.Run("übergeordnete domain", func(t *testing.T) {
+	t.Run("parent domain", func(t *testing.T) {
 		msg := signMail(t, strings.Replace(baseMail(""), "Alice@Example.com", "bob@Mail.Example.com", 1), edSig())
 		if from, err := check(dns, msg); err != nil || from != "bob@mail.example.com" {
 			t.Fatalf("from = %q, err = %v", from, err)
 		}
 	})
-	t.Run("crlf statt lf", func(t *testing.T) {
+	t.Run("crlf instead of lf", func(t *testing.T) {
 		msg := strings.ReplaceAll(signMail(t, baseMail(""), rsaSig()), "\n", "\r\n")
 		if _, err := check(dns, msg); err != nil {
 			t.Fatal(err)
 		}
 	})
-	t.Run("relaxed übersteht umformatierung", func(t *testing.T) {
+	t.Run("relaxed survives reformatting", func(t *testing.T) {
 		msg := signMail(t, baseMail(""), edSig())
-		msg = strings.Replace(msg, "Hallo  Welt", "Hallo \t Welt", 1)
+		msg = strings.Replace(msg, "Hello  World", "Hello \t World", 1)
 		msg = strings.Replace(msg, "Subject:  Mailcover", "SUBJECT:Mailcover", 1)
 		if _, err := check(dns, msg); err != nil {
 			t.Fatal(err)
@@ -237,65 +237,65 @@ func TestCheckSignedMailRejects(t *testing.T) {
 		name string
 		msg  string
 	}{
-		{"falscher betreff", signMail(t, strings.Replace(baseMail(""), "Mailcover Bestaetigen", "Hallo", 1), edSig())},
-		{"antwort-betreff", signMail(t, strings.Replace(baseMail(""), "Mailcover Bestaetigen", "Re: mailcover bestaetigen", 1), edSig())},
-		{"kodierter betreff", signMail(t, strings.Replace(baseMail(""), "Mailcover Bestaetigen", "=?utf-8?q?mailcover_bestaetigen?=", 1), edSig())},
-		{"unicode-faltung im betreff", signMail(t, strings.Replace(baseMail(""), "Mailcover Bestaetigen", "mailcover bestaetigenK", 1), edSig())},
-		{"zweites from signiert", signMail(t, baseMail("From: bob@example.com\n"), edSig())},
-		{"zweites from unsigniert", "From: mallory@evil.example\n" + signMail(t, baseMail(""), edSig())},
-		{"zweites to", "To: " + testToken + "\n" + signMail(t, strings.Replace(baseMail(""), strings.ToUpper(testToken), "x@mailcover.de", 1), edSig())},
-		{"zweiter betreff", signMail(t, baseMail("Subject: mailcover bestaetigen\n"), edSig())},
-		{"date fehlt", signMail(t, removeLine(baseMail(""), "Date:"), tsig{key: testEdKey, s: "ed", h: "from:to:subject"})},
-		{"to fehlt", signMail(t, removeLine(baseMail(""), "To:"), edSig())},
-		{"to ohne token", signMail(t, strings.Replace(baseMail(""), strings.ToUpper(testToken), "v-other@mailcover.de", 1), edSig())},
-		{"token nur im namen", signMail(t, strings.Replace(baseMail(""), "To: Mailcover <"+strings.ToUpper(testToken)+">", `To: "`+testToken+`" <x@mailcover.de>`, 1), edSig())},
-		{"fremde domain", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", d: "other.org"})},
-		{"d=badexample.com bei example.com", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", d: "badexample.com"})},
-		{"d=example.com bei badexample.com", signMail(t, strings.Replace(baseMail(""), "Alice@Example.com", "alice@badexample.com", 1), edSig())},
-		{"l= gesetzt", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", extra: "l=10; "})},
-		{"subject nicht signiert", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", h: "from:to:date"})},
-		{"from nicht signiert", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", h: "subject:to:date"})},
-		{"x abgelaufen", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", extra: fmt.Sprintf("x=%d; ", testNow.Unix()-10)})},
-		{"x vor t", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", t: testNow.Unix() + 120, extra: fmt.Sprintf("x=%d; ", testNow.Unix()+60)})},
-		{"t älter als 1h", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", t: old.Unix()})},
-		{"t in der zukunft", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", t: testNow.Add(10 * time.Minute).Unix()})},
-		{"ohne t, date nicht signiert", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", t: -1, h: "from:to:subject"})},
-		{"ohne t, date alt", signMail(t, strings.Replace(baseMail(""), testNow.Add(-time.Minute).Format(time.RFC1123Z), old.Format(time.RFC1123Z), 1), tsig{key: testEdKey, s: "ed", t: -1})},
+		{"wrong subject", signMail(t, strings.Replace(baseMail(""), "Mailcover Confirm", "Hello", 1), edSig())},
+		{"reply subject", signMail(t, strings.Replace(baseMail(""), "Mailcover Confirm", "Re: mailcover confirm", 1), edSig())},
+		{"encoded subject", signMail(t, strings.Replace(baseMail(""), "Mailcover Confirm", "=?utf-8?q?mailcover_confirm?=", 1), edSig())},
+		{"unicode folding in subject", signMail(t, strings.Replace(baseMail(""), "Mailcover Confirm", "mailcover confirmK", 1), edSig())},
+		{"second from signed", signMail(t, baseMail("From: bob@example.com\n"), edSig())},
+		{"second from unsigned", "From: mallory@evil.example\n" + signMail(t, baseMail(""), edSig())},
+		{"second to", "To: " + testToken + "\n" + signMail(t, strings.Replace(baseMail(""), strings.ToUpper(testToken), "x@mailcover.de", 1), edSig())},
+		{"second subject", signMail(t, baseMail("Subject: mailcover confirm\n"), edSig())},
+		{"date missing", signMail(t, removeLine(baseMail(""), "Date:"), tsig{key: testEdKey, s: "ed", h: "from:to:subject"})},
+		{"to missing", signMail(t, removeLine(baseMail(""), "To:"), edSig())},
+		{"to without token", signMail(t, strings.Replace(baseMail(""), strings.ToUpper(testToken), "v-other@mailcover.de", 1), edSig())},
+		{"token only in name", signMail(t, strings.Replace(baseMail(""), "To: Mailcover <"+strings.ToUpper(testToken)+">", `To: "`+testToken+`" <x@mailcover.de>`, 1), edSig())},
+		{"foreign domain", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", d: "other.org"})},
+		{"d=badexample.com for example.com", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", d: "badexample.com"})},
+		{"d=example.com for badexample.com", signMail(t, strings.Replace(baseMail(""), "Alice@Example.com", "alice@badexample.com", 1), edSig())},
+		{"l= set", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", extra: "l=10; "})},
+		{"subject not signed", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", h: "from:to:date"})},
+		{"from not signed", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", h: "subject:to:date"})},
+		{"x expired", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", extra: fmt.Sprintf("x=%d; ", testNow.Unix()-10)})},
+		{"x before t", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", t: testNow.Unix() + 120, extra: fmt.Sprintf("x=%d; ", testNow.Unix()+60)})},
+		{"t older than 1h", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", t: old.Unix()})},
+		{"t in the future", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", t: testNow.Add(10 * time.Minute).Unix()})},
+		{"no t, date not signed", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", t: -1, h: "from:to:subject"})},
+		{"no t, date old", signMail(t, strings.Replace(baseMail(""), testNow.Add(-time.Minute).Format(time.RFC1123Z), old.Format(time.RFC1123Z), 1), tsig{key: testEdKey, s: "ed", t: -1})},
 		{"auto-submitted", signMail(t, baseMail("Auto-Submitted: auto-replied\n"), edSig())},
-		{"auto-submitted unsigniert", "Auto-Submitted: auto-generated\n" + signMail(t, baseMail(""), edSig())},
+		{"auto-submitted unsigned", "Auto-Submitted: auto-generated\n" + signMail(t, baseMail(""), edSig())},
 		{"precedence bulk", signMail(t, baseMail("Precedence: Bulk\n"), edSig())},
 		{"list-id", signMail(t, baseMail("List-Id: <x.example.com>\n"), edSig())},
 		{"in-reply-to", signMail(t, baseMail("In-Reply-To: <0@example.com>\n"), edSig())},
 		{"references", signMail(t, baseMail("References: <0@example.com>\n"), edSig())},
-		{"body geändert", strings.Replace(signMail(t, baseMail(""), edSig()), "zweite Zeile", "zweite Zeile!", 1)},
-		{"body angehängt", signMail(t, baseMail(""), rsaSig()) + "mehr\n"},
-		{"header geändert", strings.Replace(signMail(t, baseMail(""), edSig()), "Mailcover Bestaetigen", "MAILCOVER BESTAETIGEN", 1)},
-		{"simple: leerraum geändert", strings.Replace(signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", canon: "simple/simple"}), "Hallo  Welt", "Hallo Welt", 1)},
-		{"schlüssel widerrufen", signMail(t, baseMail(""), tsig{key: testRSAKey(), s: "revoked"})},
+		{"body changed", strings.Replace(signMail(t, baseMail(""), edSig()), "second line", "second line!", 1)},
+		{"body appended", signMail(t, baseMail(""), rsaSig()) + "more\n"},
+		{"header changed", strings.Replace(signMail(t, baseMail(""), edSig()), "Mailcover Confirm", "MAILCOVER CONFIRM", 1)},
+		{"simple: whitespace changed", strings.Replace(signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", canon: "simple/simple"}), "Hello  World", "Hello World", 1)},
+		{"key revoked", signMail(t, baseMail(""), tsig{key: testRSAKey(), s: "revoked"})},
 		{"rsa 512 bit", signMail(t, baseMail(""), tsig{key: testRSA512(), s: "small"})},
-		{"schlüssel im testmodus", signMail(t, baseMail(""), tsig{key: testRSAKey(), s: "testing"})},
-		{"t=s mit i in subdomain", signMail(t, baseMail(""), tsig{key: testRSAKey(), s: "strict", extra: "i=@mail.example.com; "})},
-		{"i außerhalb von d", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", extra: "i=@evil.example; "})},
-		{"schlüssel nur sha1", signMail(t, baseMail(""), tsig{key: testRSAKey(), s: "sha1"})},
-		{"falscher schlüsseltyp", signMail(t, baseMail(""), tsig{key: testEdKey, s: "rsa"})},
-		{"unbekannter selektor", signMail(t, baseMail(""), tsig{key: testEdKey, s: "nope"})},
-		{"6 signaturen", nSigs(t, 6)},
-		{"keine signatur", baseMail("")},
-		{"from nicht ascii", signMail(t, strings.Replace(baseMail(""), "Alice@Example.com", "jürgen@example.com", 1), edSig())},
-		{"from name nicht ascii", signMail(t, strings.Replace(baseMail(""), "Alice Example", "Jürgen", 1), edSig())},
-		{"gequoteter lokaler teil", signMail(t, strings.Replace(baseMail(""), "Alice@Example.com", `"alice"@example.com`, 1), edSig())},
-		{"gequoteter lokaler teil mit at", signMail(t, strings.Replace(baseMail(""), "Alice@Example.com", `"victim@gmail.com"@example.com`, 1), edSig())},
-		{"from gruppe", signMail(t, strings.Replace(baseMail(""), "From: Alice Example <Alice@Example.com>", "From: Freunde: alice@example.com;", 1), edSig())},
-		{"from zwei adressen", signMail(t, strings.Replace(baseMail(""), "Alice@Example.com>", "Alice@Example.com>, bob@example.com", 1), edSig())},
-		{"from mit route", signMail(t, strings.Replace(baseMail(""), "<Alice@Example.com>", "<@evil.example:alice@example.com>", 1), edSig())},
-		{"nacktes cr", strings.Replace(signMail(t, baseMail(""), edSig()), "Hallo", "Ha\rllo", 1)},
-		{"faltung am anfang", " x\n" + signMail(t, baseMail(""), edSig())},
-		{"kopfzeile ohne doppelpunkt", strings.Replace(signMail(t, baseMail(""), edSig()), "Message-ID:", "Message-ID", 1)},
+		{"key in test mode", signMail(t, baseMail(""), tsig{key: testRSAKey(), s: "testing"})},
+		{"t=s with i in subdomain", signMail(t, baseMail(""), tsig{key: testRSAKey(), s: "strict", extra: "i=@mail.example.com; "})},
+		{"i outside of d", signMail(t, baseMail(""), tsig{key: testEdKey, s: "ed", extra: "i=@evil.example; "})},
+		{"key sha1 only", signMail(t, baseMail(""), tsig{key: testRSAKey(), s: "sha1"})},
+		{"wrong key type", signMail(t, baseMail(""), tsig{key: testEdKey, s: "rsa"})},
+		{"unknown selector", signMail(t, baseMail(""), tsig{key: testEdKey, s: "nope"})},
+		{"6 signatures", nSigs(t, 6)},
+		{"no signature", baseMail("")},
+		{"from not ascii", signMail(t, strings.Replace(baseMail(""), "Alice@Example.com", "jürgen@example.com", 1), edSig())},
+		{"from name not ascii", signMail(t, strings.Replace(baseMail(""), "Alice Example", "Jürgen", 1), edSig())},
+		{"quoted local part", signMail(t, strings.Replace(baseMail(""), "Alice@Example.com", `"alice"@example.com`, 1), edSig())},
+		{"quoted local part with at", signMail(t, strings.Replace(baseMail(""), "Alice@Example.com", `"victim@gmail.com"@example.com`, 1), edSig())},
+		{"from group", signMail(t, strings.Replace(baseMail(""), "From: Alice Example <Alice@Example.com>", "From: Friends: alice@example.com;", 1), edSig())},
+		{"from two addresses", signMail(t, strings.Replace(baseMail(""), "Alice@Example.com>", "Alice@Example.com>, bob@example.com", 1), edSig())},
+		{"from with route", signMail(t, strings.Replace(baseMail(""), "<Alice@Example.com>", "<@evil.example:alice@example.com>", 1), edSig())},
+		{"bare cr", strings.Replace(signMail(t, baseMail(""), edSig()), "Hello", "He\rllo", 1)},
+		{"folding at start", " x\n" + signMail(t, baseMail(""), edSig())},
+		{"header field without colon", strings.Replace(signMail(t, baseMail(""), edSig()), "Message-ID:", "Message-ID", 1)},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			if from, err := check(dns, c.msg); err == nil {
-				t.Fatalf("angenommen: %q", from)
+				t.Fatalf("accepted: %q", from)
 			} else {
 				t.Log(err)
 			}
@@ -323,14 +323,14 @@ func TestCheckSignedMailDNSContext(t *testing.T) {
 	}
 	msg := signMail(t, baseMail(""), edSig())
 	if _, err := checkSignedMail(ctx, []byte(msg), testToken, testSubject, testNow, look); err == nil {
-		t.Fatal("angenommen trotz dns-fehler")
+		t.Fatal("accepted despite dns error")
 	}
 	if got != ctx {
-		t.Fatal("ctx nicht an die dns-abfrage weitergegeben")
+		t.Fatal("ctx not passed to the dns query")
 	}
 }
 
-// RFC 6376 3.4.5: das Beispiel für beide Kanonisierungen.
+// RFC 6376 3.4.5: the example for both canonicalizations.
 func TestDKIMCanonRFC6376(t *testing.T) {
 	m, err := dkimParse([]byte("A: X\r\nB : Y\t\r\n\tZ  \r\n\r\n C \r\nD \t E\r\n\r\n\r\n"))
 	if err != nil {
@@ -367,10 +367,10 @@ func TestDKIMBodyEdgeCases(t *testing.T) {
 	}
 	for _, c := range cases {
 		if got := string(dkimBody([]byte(c.in), false)); got != c.simple {
-			t.Errorf("simple(%q) = %q, erwartet %q", c.in, got, c.simple)
+			t.Errorf("simple(%q) = %q, want %q", c.in, got, c.simple)
 		}
 		if got := string(dkimBody([]byte(c.in), true)); got != c.relaxed {
-			t.Errorf("relaxed(%q) = %q, erwartet %q", c.in, got, c.relaxed)
+			t.Errorf("relaxed(%q) = %q, want %q", c.in, got, c.relaxed)
 		}
 	}
 }
@@ -383,12 +383,12 @@ func TestDKIMStripB(t *testing.T) {
 	}
 	for in, want := range cases {
 		if got := dkimStripB(in); got != want {
-			t.Errorf("dkimStripB(%q) = %q, erwartet %q", in, got, want)
+			t.Errorf("dkimStripB(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
 
-// RFC 8463 Anhang A: echte Testvektoren für Ed25519 und RSA (gleiche Mail, zwei Signaturen).
+// RFC 8463 Appendix A: real test vectors for Ed25519 and RSA (same mail, two signatures).
 const rfc8463Mail = `DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed;
  d=football.example.com; i=@football.example.com;
  q=dns/txt; s=brisbane; t=1528637909; h=from : to :
@@ -444,23 +444,23 @@ func TestDKIMRFC8463(t *testing.T) {
 				t.Fatal(err)
 			}
 			if verify(strings.Replace(rfc8463Mail, "hungry", "Hungry", 1), idx) == nil {
-				t.Fatal("geänderter body angenommen")
+				t.Fatal("changed body accepted")
 			}
 			if verify(strings.Replace(rfc8463Mail, "dinner ready", "dinner  ready", 1), idx) != nil {
-				t.Fatal("relaxed: zusätzlicher leerraum im header abgelehnt")
+				t.Fatal("relaxed: extra whitespace in header rejected")
 			}
 			if verify(strings.Replace(rfc8463Mail, "Joe SixPack <joe@", "Joe SixPack <jo@", 1), idx) == nil {
-				t.Fatal("geändertes from angenommen")
+				t.Fatal("changed from accepted")
 			}
 		})
 	}
-	// Die ganze Prüfung: mit passendem To, Betreff und Zeit angenommen, mit unseren Werten nicht.
+	// The full check: accepted with matching To, subject and time, not with our values.
 	now := time.Unix(1528637909, 0)
 	if _, err := checkSignedMail(context.Background(), []byte(rfc8463Mail), "suzie@shopping.example.net", "Is dinner ready?", now, rfc8463DNS.lookup); err != nil {
-		t.Fatalf("mit passendem betreff und zeit abgelehnt: %v", err)
+		t.Fatalf("rejected with matching subject and time: %v", err)
 	}
 	if _, err := checkSignedMail(context.Background(), []byte(rfc8463Mail), testToken, testSubject, testNow, rfc8463DNS.lookup); err == nil {
-		t.Fatal("rfc-mail mit falschem betreff angenommen")
+		t.Fatal("rfc mail with wrong subject accepted")
 	}
 }
 
@@ -485,7 +485,7 @@ func TestNormAddr(t *testing.T) {
 	}
 	for _, in := range bad {
 		if got, good := normAddr(in); good {
-			t.Errorf("normAddr(%q) = %q, erwartet Fehler", in, got)
+			t.Errorf("normAddr(%q) = %q, want error", in, got)
 		}
 	}
 }
@@ -501,7 +501,7 @@ func FuzzCheckSignedMail(f *testing.F) {
 		from, err := checkSignedMail(context.Background(), msg, testToken, testSubject, testNow, dns.lookup)
 		if err == nil {
 			if n, ok := normAddr(from); !ok || n != from {
-				t.Fatalf("ergebnis nicht normalisiert: %q", from)
+				t.Fatalf("result not normalized: %q", from)
 			}
 		}
 		normAddr(string(msg))
@@ -530,7 +530,7 @@ func TestDKIMTempDNS(t *testing.T) {
 	if _, err := checkSignedMail(context.Background(), []byte(msg), to, "mailcover code", time.Now(), gone); err == nil || errors.Is(err, errDKIMTemp) {
 		t.Fatalf("NXDOMAIN: %v", err)
 	}
-	// retryTXT: erst zwei Fehler, dann die Antwort aus dem warmen Cache
+	// retryTXT: two errors first, then the answer from the warm cache
 	n := 0
 	flaky := retryTXT(func(ctx context.Context, name string) ([]string, error) {
 		if n++; n < 3 {
@@ -541,12 +541,12 @@ func TestDKIMTempDNS(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if _, err := checkSignedMail(ctx, []byte(msg), to, "mailcover code", time.Now(), flaky); err != nil || n != 3 {
-		t.Fatalf("retry: %v nach %d", err, n)
+		t.Fatalf("retry: %v after %d", err, n)
 	}
-	// NXDOMAIN wird nicht wiederholt
+	// NXDOMAIN is not retried
 	n = 0
 	once := retryTXT(func(_ context.Context, name string) ([]string, error) { n++; return gone(nil, name) })
 	if _, err := once(ctx, "x"); err == nil || n != 1 {
-		t.Fatalf("nxdomain wiederholt: %d", n)
+		t.Fatalf("nxdomain retried: %d", n)
 	}
 }

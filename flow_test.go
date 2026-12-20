@@ -1,8 +1,8 @@
 package main
 
-// Der ganze Weg eines neuen Nutzers: SSH-Schlüssel, Gutschein kaufen, zahlen (zwei falsche Wallets),
-// einlösen, Adresse per DKIM-signierter Mail bestätigen, Alias anlegen, Mail weiterleiten, löschen,
-// zweites Gerät, Admin-Gutschein, stop-Adresse.
+// The whole path of a new user: SSH key, buy a voucher, pay (two fake wallets),
+// redeem, confirm an address via DKIM-signed mail, create an alias, forward mail, delete,
+// second device, admin voucher, stop address.
 
 import (
 	"bytes"
@@ -37,7 +37,7 @@ type flow struct {
 	payer    *Pay
 	adminKey ed25519.PrivateKey
 	boxes    *Boxes
-	dnsDown  atomic.Bool // TXT-Abfragen laufen in eine Zeitüberschreitung
+	dnsDown  atomic.Bool // TXT lookups run into a timeout
 }
 
 func newFlow(t *testing.T) *flow {
@@ -109,11 +109,11 @@ func newDevice() device {
 	return device{s, k}
 }
 
-// raw führt einen Befehl aus und liefert stdout und stderr getrennt, als Bytes.
+// raw runs a command and returns stdout and stderr separately, as bytes.
 func (f *flow) raw(dev device, cmd string) ([]byte, string) {
 	f.t.Helper()
 	c, err := ssh.Dial("tcp", f.sshAddr, &ssh.ClientConfig{
-		User: "egal", Auth: []ssh.AuthMethod{ssh.PublicKeys(dev.signer)},
+		User: "any", Auth: []ssh.AuthMethod{ssh.PublicKeys(dev.signer)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second,
 	})
 	if err != nil {
@@ -130,7 +130,7 @@ func (f *flow) raw(dev device, cmd string) ([]byte, string) {
 	return out.Bytes(), errOut.String()
 }
 
-// newAlias legt einen Alias an: stdout ist genau die Adresse, der Hinweis zum Ablegen steht auf stderr.
+// newAlias creates an alias: stdout is exactly the address, the note about saving it goes to stderr.
 func (f *flow) newAlias(dev device, cmd string) string {
 	f.t.Helper()
 	out, errOut := f.raw(dev, cmd)
@@ -144,11 +144,11 @@ func (f *flow) newAlias(dev device, cmd string) string {
 	return strings.TrimSpace(alias)
 }
 
-// ssh führt einen Befehl aus und liefert Ausgabe und Exit-Status.
+// ssh runs a command and returns output and exit status.
 func (f *flow) ssh(dev device, cmd string) (string, int) {
 	f.t.Helper()
 	c, err := ssh.Dial("tcp", f.sshAddr, &ssh.ClientConfig{
-		User: "egal", Auth: []ssh.AuthMethod{ssh.PublicKeys(dev.signer)},
+		User: "any", Auth: []ssh.AuthMethod{ssh.PublicKeys(dev.signer)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second,
 	})
 	if err != nil {
@@ -185,11 +185,11 @@ func (f *flow) fails(dev device, cmd, want string) {
 	f.t.Helper()
 	out, code := f.ssh(dev, cmd)
 	if code != 1 || !strings.Contains(out, want) {
-		f.t.Fatalf("%s: exit %d, %q, erwartet %q", cmd, code, out, want)
+		f.t.Fatalf("%s: exit %d, %q, want %q", cmd, code, out, want)
 	}
 }
 
-// pay lässt beide Wallets dieselbe Zahlung melden.
+// pay makes both wallets report the same payment.
 func (f *flow) pay(voucher string, amount, height uint64) {
 	pid := paymentID(voucher)
 	j := "[" + bulkJSON(hex.EncodeToString(pid[:]), fmt.Sprintf("%064x", height+amount), amount, height, 0, 0) + "]"
@@ -198,13 +198,13 @@ func (f *flow) pay(voucher string, amount, height uint64) {
 		w.payments = j
 		w.mu.Unlock()
 	}
-	// Im Betrieb liegen zwischen Zahlung und Einlösung Minuten, hier nicht: geteilte Abfrage verwerfen
+	// In production minutes pass between payment and redemption, not here: drop the shared query
 	f.payer.mu.Lock()
 	f.payer.view = nil
 	f.payer.mu.Unlock()
 }
 
-// mail schickt eine Mail per SMTP und liefert den Code der Antwort auf DATA.
+// mail sends a mail via SMTP and returns the reply code to DATA.
 func (f *flow) mail(from, rcpt, msg string) int {
 	f.t.Helper()
 	c := dialTLS(f.t, f.smtpAddr)
@@ -228,7 +228,7 @@ func (f *flow) mail(from, rcpt, msg string) int {
 
 func signedMail(t *testing.T, from, to, subject string) string {
 	msg := "From: <" + from + ">\nTo: <" + to + ">\nSubject: " + subject + "\nDate: " +
-		time.Now().Format(time.RFC1123Z) + "\nMessage-ID: <x@example.com>\n\nhallo\n"
+		time.Now().Format(time.RFC1123Z) + "\nMessage-ID: <x@example.com>\n\nhello\n"
 	return signMail(t, msg, tsig{key: testRSAKey(), s: "rsa", t: time.Now().Unix()})
 }
 
@@ -244,14 +244,14 @@ func TestFlowNewUser(t *testing.T) {
 	f.fails(me, "status", "no account")
 	f.fails(me, "new a@example.com", "no account")
 
-	// Kaufen und zahlen
+	// Buy and pay
 	out := f.must(me, "buy 20")
 	voucher := regexp.MustCompile(`g20-[a-z2-7]{26}`).FindString(out)
 	if voucher == "" || !strings.Contains(out, "0.015 XMR") || !strings.Contains(out, "monero:5") {
 		t.Fatal(out)
 	}
 	f.fails(me, "redeem "+voucher, "not paid")
-	f.pay(voucher, 15_000_000_000, 998) // nur 2 Bestätigungen
+	f.pay(voucher, 15_000_000_000, 998) // only 2 confirmations
 	f.fails(me, "redeem "+voucher, "not paid")
 	f.pay(voucher, 10_000_000_000, 980)
 	f.fails(me, "redeem "+voucher, "pay the rest")
@@ -261,50 +261,50 @@ func TestFlowNewUser(t *testing.T) {
 	}
 	f.fails(newDevice(), "redeem "+voucher, "already")
 
-	// Adresse bestätigen
+	// Confirm address
 	f.fails(me, "new alice@example.com", "not confirmed")
 	m := reVerify.FindStringSubmatch(f.must(me, "verify"))
 	if m == nil {
-		t.Fatal("verify-Ausgabe")
+		t.Fatal("verify output")
 	}
-	if c := f.mail("alice@example.com", m[1], signedMail(t, "alice@example.com", m[1], "mailcover falsch")); c != 550 {
-		t.Fatalf("falscher Betreff: %d", c)
+	if c := f.mail("alice@example.com", m[1], signedMail(t, "alice@example.com", m[1], "mailcover wrong")); c != 550 {
+		t.Fatalf("wrong subject: %d", c)
 	}
-	// Das Token ist nach einem Versuch verbraucht
+	// The token is used up after one attempt
 	if c := f.mail("alice@example.com", m[1], signedMail(t, "alice@example.com", m[1], m[2])); c != 550 {
-		t.Fatalf("Token zweimal: %d", c)
+		t.Fatalf("token twice: %d", c)
 	}
 	m = reVerify.FindStringSubmatch(f.must(me, "verify"))
 	if c := f.mail("", m[1], signedMail(t, "alice@example.com", m[1], m[2])); c != 550 {
-		t.Fatalf("leerer Absender: %d", c)
+		t.Fatalf("empty sender: %d", c)
 	}
 	m = reVerify.FindStringSubmatch(f.must(me, "verify"))
-	// DNS gerade weg: vorläufig ablehnen, das Token bleibt für den nächsten Versuch des Absenders
+	// DNS down right now: reject temporarily, the token stays for the sender's next attempt
 	f.dnsDown.Store(true)
 	if c := f.mail("alice@example.com", m[1], signedMail(t, "alice@example.com", m[1], m[2])); c != 451 {
-		t.Fatalf("DNS weg: %d", c)
+		t.Fatalf("DNS down: %d", c)
 	}
 	f.dnsDown.Store(false)
 	if c := f.mail("alice@example.com", m[1], signedMail(t, "alice@example.com", m[1], strings.ToUpper(m[2]))); c != 250 {
-		t.Fatalf("Bestätigung: %d", c)
+		t.Fatalf("confirmation: %d", c)
 	}
 	if out := f.must(me, "status"); !strings.Contains(out, "addresses: 1 of 3") {
 		t.Fatal(out)
 	}
 
-	// Alias anlegen, Mail geht durch, löschen
+	// Create alias, mail goes through, delete
 	alias := f.newAlias(me, "new Alice@Example.com")
 	if !strings.HasSuffix(alias, "@mailcover.test") {
 		t.Fatal(alias)
 	}
-	if c := f.mail("shop@shop.example", alias, "Subject: hi\n\nhallo\n"); c != 250 {
-		t.Fatalf("weiterleiten: %d", c)
+	if c := f.mail("shop@shop.example", alias, "Subject: hi\n\nhello\n"); c != 250 {
+		t.Fatalf("forward: %d", c)
 	}
 	f.mx.mu.Lock()
 	to, body := f.mx.to, f.mx.body
 	f.mx.mu.Unlock()
 	if to != "<alice@example.com>" || !strings.Contains(body, "X-Mailcover-Alias: "+alias) {
-		t.Fatalf("zugestellt an %q: %q", to, body)
+		t.Fatalf("delivered to %q: %q", to, body)
 	}
 	if out := f.must(me, "status"); !strings.Contains(out, "credits:   19") {
 		t.Fatal(out)
@@ -312,11 +312,11 @@ func TestFlowNewUser(t *testing.T) {
 	stranger := newDevice()
 	f.fails(stranger, "off "+alias, "no account")
 	f.must(me, "off "+alias)
-	if c := f.mail("shop@shop.example", alias, "Subject: hi\n\nhallo\n"); c != 550 {
-		t.Fatalf("nach off: %d", c)
+	if c := f.mail("shop@shop.example", alias, "Subject: hi\n\nhello\n"); c != 550 {
+		t.Fatalf("after off: %d", c)
 	}
 
-	// Zweites Gerät
+	// Second device
 	code := regexp.MustCompile(`link ([a-z2-7]{13})`).FindStringSubmatch(f.must(me, "link"))
 	phone := newDevice()
 	f.must(phone, "link "+code[1])
@@ -333,7 +333,7 @@ func TestFlowNewUser(t *testing.T) {
 	}
 	f.must(phone, "revoke "+n)
 	if _, c := f.ssh(me, "status"); c == 0 && n == "1" {
-		t.Fatal("gesperrtes Gerät")
+		t.Fatal("revoked device")
 	}
 }
 
@@ -350,20 +350,20 @@ func TestFlowAdminVoucherAndStop(t *testing.T) {
 	_, other, _ := ed25519.GenerateKey(rand.Reader)
 	f.fails(newDevice(), "redeem "+SignAdminVoucher(other, 100, time.Now().AddDate(0, 0, 1)), "not a valid voucher")
 
-	// Ein Alias an ein Opfer, das ihn per stop-Adresse löscht
+	// An alias to a victim, who deletes it via the stop address
 	alias, _ := f.db.AdminAlias(f.key, "victim@example.com", "")
 	stop := "stop-" + alias + "@mailcover.test"
 	if c := f.mail("mallory@other.org", stop, signedMail(t, "mallory@other.org", stop, "mailcover stop "+alias)); c != 550 {
-		t.Fatalf("fremder stop: %d", c)
+		t.Fatalf("foreign stop: %d", c)
 	}
 	if _, ok := f.db.Lookup(alias); !ok {
-		t.Fatal("fremder stop hat gelöscht")
+		t.Fatal("foreign stop deleted")
 	}
 	if c := f.mail("victim@example.com", stop, signedMail(t, "victim@example.com", stop, "mailcover stop "+alias)); c != 250 {
 		t.Fatalf("stop: %d", c)
 	}
 	if _, ok := f.db.Lookup(alias); ok {
-		t.Fatal("stop hat nicht gelöscht")
+		t.Fatal("stop did not delete")
 	}
 }
 
@@ -372,7 +372,7 @@ func TestFlowUnknownKeysLookAlike(t *testing.T) {
 	a, _ := f.ssh(newDevice(), "status")
 	b, _ := f.ssh(newDevice(), "status")
 	if a != b {
-		t.Fatalf("Antworten für fremde Schlüssel unterscheiden sich: %q %q", a, b)
+		t.Fatalf("replies for unknown keys differ: %q %q", a, b)
 	}
 	if out, c := f.ssh(newDevice(), "rm -rf /"); c != 1 || !strings.Contains(out, "no account") {
 		t.Fatal(out)
@@ -393,21 +393,21 @@ func TestSSHRejectsWeakAndOldAlgorithms(t *testing.T) {
 		return err
 	}
 	if err := try(&ssh.ClientConfig{Config: ssh.Config{KeyExchanges: []string{ssh.KeyExchangeDH14SHA256}}}); err == nil {
-		t.Fatal("DH14 angenommen")
+		t.Fatal("DH14 accepted")
 	}
 	if err := try(&ssh.ClientConfig{Config: ssh.Config{Ciphers: []string{ssh.CipherAES128CTR}}}); err == nil {
-		t.Fatal("AES-CTR angenommen")
+		t.Fatal("AES-CTR accepted")
 	}
 	if err := try(&ssh.ClientConfig{Config: ssh.Config{KeyExchanges: []string{ssh.KeyExchangeMLKEM768X25519}}}); err != nil {
-		t.Fatalf("ML-KEM abgelehnt: %v", err)
+		t.Fatalf("ML-KEM rejected: %v", err)
 	}
 	if err := try(&ssh.ClientConfig{Auth: []ssh.AuthMethod{ssh.Password("x")}}); err == nil {
-		t.Fatal("Passwort angenommen")
+		t.Fatal("password accepted")
 	}
 }
 
-// Geräte kommen und gehen: kein Satz bleibt zurück, ein gesperrter Schlüssel kann gleich neu anfangen,
-// Codes und Sperren sind je Konto und Tag begrenzt.
+// Devices come and go: no record is left behind, a revoked key can start over right away,
+// codes and revokes are limited per account and day.
 func TestFlowDevicesChurn(t *testing.T) {
 	f := newFlow(t)
 	me := newDevice()
@@ -423,10 +423,10 @@ func TestFlowDevicesChurn(t *testing.T) {
 		f.must(me, "revoke 2")
 	}
 	if n := usedAccts(f.db); n != before {
-		t.Fatalf("belegte Konto-Plätze %d, vorher %d", n, before)
+		t.Fatalf("used account slots %d, before %d", n, before)
 	}
 
-	// Altes Gerät (Etikett nur Zufall): nach revoke direkt redeem, ohne vorher einen anderen Befehl
+	// Old device (label only random): redeem right after revoke, without another command first
 	old := newDevice()
 	putOldDevice(t, f.db, a.ID, old.signer.PublicKey().Marshal())
 	f.must(me, "revoke 2")

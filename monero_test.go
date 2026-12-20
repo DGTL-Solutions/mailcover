@@ -27,7 +27,7 @@ func TestBase58RoundTrip(t *testing.T) {
 		b := make([]byte, n)
 		rand.Read(b)
 		if n%7 == 0 {
-			clear(b) // führende Nullen
+			clear(b) // leading zeros
 		}
 		s := b58Encode(b)
 		got, err := b58Decode(s)
@@ -35,10 +35,10 @@ func TestBase58RoundTrip(t *testing.T) {
 			t.Fatalf("n=%d: %x → %q → %x, %v", n, b, s, got, err)
 		}
 		if want := n/8*11 + b58Sizes[n%8]; len(s) != want {
-			t.Fatalf("n=%d: länge %d, erwartet %d", n, len(s), want)
+			t.Fatalf("n=%d: length %d, want %d", n, len(s), want)
 		}
 	}
-	// Bekannter Wert: 8 × 0xff = 2^64-1 als ein Block.
+	// Known value: 8 × 0xff = 2^64-1 as one block.
 	if s := b58Encode(bytes.Repeat([]byte{0xff}, 8)); s != "jpXCZedGfVQ" {
 		t.Fatalf("max-block %q", s)
 	}
@@ -46,16 +46,16 @@ func TestBase58RoundTrip(t *testing.T) {
 
 func TestBase58Errors(t *testing.T) {
 	for _, s := range []string{
-		"0", "11111111110", "O1", "I1", "l1", "1 ", // ungültige Zeichen
-		"1", "1111", "11111111", "111111111111", // ungültige Blocklängen (1, 4, 8, 11+1)
+		"0", "11111111110", "O1", "I1", "l1", "1 ", // invalid characters
+		"1", "1111", "11111111", "111111111111", // invalid block lengths (1, 4, 8, 11+1)
 		"zz",          // 3363 > 255
 		"zzzzzzzzzzz", // 58^11-1 > 2^64-1
 		"jpXCZedGfVR", // 2^64
-		"5R",          // 2 Zeichen, 1 Byte: 256
-		"LUw",         // 3 Zeichen, 2 Byte: 65536
+		"5R",          // 2 characters, 1 byte: 256
+		"LUw",         // 3 characters, 2 bytes: 65536
 	} {
 		if b, err := b58Decode(s); err == nil {
-			t.Errorf("%q: kein fehler, %x", s, b)
+			t.Errorf("%q: no error, %x", s, b)
 		}
 	}
 	if b, err := b58Decode("LUv"); err != nil || !bytes.Equal(b, []byte{0xff, 0xff}) {
@@ -63,9 +63,9 @@ func TestBase58Errors(t *testing.T) {
 	}
 }
 
-// ---------- Adressen ----------
+// ---------- Addresses ----------
 
-// Vektoren aus monero-python, tests/test_address.py:
+// Vectors from monero-python, tests/test_address.py:
 // https://github.com/monero-ecosystem/monero-python/blob/master/tests/test_address.py
 var integratedVectors = []struct {
 	name, std, integrated, spend, view, pid string
@@ -99,14 +99,14 @@ func TestIntegratedAddress(t *testing.T) {
 		if err != nil || got != v.integrated {
 			t.Fatalf("%s: %q %v", v.name, got, err)
 		}
-		// Schlüssel stehen an der erwarteten Stelle.
+		// Keys are at the expected position.
 		raw, err := b58Decode(v.std)
 		if err != nil || hex.EncodeToString(raw[1:33]) != v.spend || hex.EncodeToString(raw[33:65]) != v.view {
-			t.Fatalf("%s: schlüssel %x %v", v.name, raw, err)
+			t.Fatalf("%s: keys %x %v", v.name, raw, err)
 		}
 		raw, _ = b58Decode(got)
 		if hex.EncodeToString(raw[65:73]) != v.pid {
-			t.Fatalf("%s: zahl-id %x", v.name, raw[65:73])
+			t.Fatalf("%s: payment id %x", v.name, raw[65:73])
 		}
 	}
 }
@@ -118,31 +118,31 @@ func TestIntegratedAddressRejects(t *testing.T) {
 		name, addr string
 		net        moneroNet
 	}{
-		{"falsches netz", main.std, moneroStagenet},
-		{"falsches netz 2", stage.std, moneroMainnet},
-		{"integrierte statt standard", main.integrated, moneroMainnet},
-		{"subadresse", "84LooD7i35SFppgf4tQ453Vi3q5WexSUXaVgut69ro8MFnmHwuezAArEZTZyLr9fS6QotjqkSAxSF6d1aDgsPoX849izJ7m", moneroMainnet},
-		{"stagenet-subadresse", "7AeQwvrLtPeYoXVPRkEu8oEL7N9wnqHjYKwSvTf6YKbHgYmw6AJMsjggzVLo21egMK9qcoV1mxCTfP4FbaGb7JEMDfpLetk", moneroStagenet},
-		{"prüfsumme", "47ewoP19TN7JCEnFKUJHAYhGxkeTRH82sf36giEp9AcNfDBfkAtRLX7A6rZz18bbNHPNV7ex6WYbMN3aKisFRJZ8Ebsmgef", moneroMainnet},
-		{"zu kurz", main.std[:94], moneroMainnet},
-		{"leer", "", moneroMainnet},
-		{"kaputt", "whatever", moneroMainnet},
+		{"wrong network", main.std, moneroStagenet},
+		{"wrong network 2", stage.std, moneroMainnet},
+		{"integrated instead of standard", main.integrated, moneroMainnet},
+		{"subaddress", "84LooD7i35SFppgf4tQ453Vi3q5WexSUXaVgut69ro8MFnmHwuezAArEZTZyLr9fS6QotjqkSAxSF6d1aDgsPoX849izJ7m", moneroMainnet},
+		{"stagenet subaddress", "7AeQwvrLtPeYoXVPRkEu8oEL7N9wnqHjYKwSvTf6YKbHgYmw6AJMsjggzVLo21egMK9qcoV1mxCTfP4FbaGb7JEMDfpLetk", moneroStagenet},
+		{"checksum", "47ewoP19TN7JCEnFKUJHAYhGxkeTRH82sf36giEp9AcNfDBfkAtRLX7A6rZz18bbNHPNV7ex6WYbMN3aKisFRJZ8Ebsmgef", moneroMainnet},
+		{"too short", main.std[:94], moneroMainnet},
+		{"empty", "", moneroMainnet},
+		{"garbage", "whatever", moneroMainnet},
 	} {
 		if got, err := integratedAddress(c.addr, c.net, pid); err == nil {
-			t.Errorf("%s: angenommen: %s", c.name, got)
+			t.Errorf("%s: accepted: %s", c.name, got)
 		}
 	}
 }
 
 func TestPaymentID(t *testing.T) {
-	a, b := paymentID("gutschein-a"), paymentID("gutschein-b")
-	if a != paymentID("gutschein-a") {
-		t.Fatal("nicht deterministisch")
+	a, b := paymentID("voucher-a"), paymentID("voucher-b")
+	if a != paymentID("voucher-a") {
+		t.Fatal("not deterministic")
 	}
 	if a == b || a == [8]byte{} {
 		t.Fatalf("%x %x", a, b)
 	}
-	// Integrierte Adresse aus der ID ist gültig und trägt sie.
+	// The integrated address from the ID is valid and carries it.
 	ia, err := integratedAddress(integratedVectors[0].std, moneroMainnet, a)
 	if err != nil {
 		t.Fatal(err)
@@ -153,10 +153,10 @@ func TestPaymentID(t *testing.T) {
 	}
 }
 
-// ---------- Falsche monero-wallet-rpc ----------
+// ---------- Fake monero-wallet-rpc ----------
 
-// fakeWallet verhält sich wie epee (contrib/epee/src/http_auth.cpp): eine Sitzung, nc muss
-// genau dem Zähler entsprechen, sonst 401 mit neuer Nonce (stale=true bei gültiger Antwort).
+// fakeWallet behaves like epee (contrib/epee/src/http_auth.cpp): one session, nc must
+// match the counter exactly, otherwise 401 with a new nonce (stale=true for a valid response).
 type fakeWallet struct {
 	t          *testing.T
 	user, pass string
@@ -172,17 +172,17 @@ type fakeWallet struct {
 	calls    map[string]int
 	params   map[string]json.RawMessage
 	height   uint64
-	payments string // JSON-Liste
-	trans    string // JSON-Liste, "" = Feld fehlt (epee lässt leere Listen weg)
-	huge     int    // >0: so viele Byte Müll im Ergebnis
+	payments string // JSON list
+	trans    string // JSON list, "" = field missing (epee omits empty lists)
+	huge     int    // >0: this many bytes of junk in the result
 	rpcErr   bool
 }
 
 func newFakeWallet(t *testing.T) (*fakeWallet, *Wallet) {
-	f := &fakeWallet{t: t, user: "mc", pass: "geheim", calls: map[string]int{}, params: map[string]json.RawMessage{}, nonce: "n0", payments: "[]"}
+	f := &fakeWallet{t: t, user: "mc", pass: "secret", calls: map[string]int{}, params: map[string]json.RawMessage{}, nonce: "n0", payments: "[]"}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	return f, &Wallet{URL: srv.URL, User: "mc", Pass: "geheim"}
+	return f, &Wallet{URL: srv.URL, User: "mc", Pass: "secret"}
 }
 
 func (f *fakeWallet) newNonce() {
@@ -192,7 +192,7 @@ func (f *fakeWallet) newNonce() {
 	f.counter = 0
 }
 
-// expire verwirft die Nonce, wie nach einem Neustart der Wallet.
+// expire discards the nonce, as after a wallet restart.
 func (f *fakeWallet) expire() {
 	f.mu.Lock()
 	f.newNonce()
@@ -263,7 +263,7 @@ func (f *fakeWallet) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Params  json.RawMessage `json:"params"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.JSONRPC != "2.0" {
-		f.t.Errorf("anfrage kaputt: %v", err)
+		f.t.Errorf("broken request: %v", err)
 		return
 	}
 	f.calls[req.Method]++
@@ -309,7 +309,7 @@ func TestWalletDigestNonceReuse(t *testing.T) {
 			t.Fatalf("%d %v", h, err)
 		}
 	}
-	// Eine Challenge, danach dieselbe Nonce mit nc 1, 2, 3.
+	// One challenge, then the same nonce with nc 1, 2, 3.
 	if f.unauth != 1 || fmt.Sprint(f.ncSeen) != "[1 2 3]" {
 		t.Fatalf("401: %d, nc: %v", f.unauth, f.ncSeen)
 	}
@@ -317,7 +317,7 @@ func TestWalletDigestNonceReuse(t *testing.T) {
 		t.Fatalf("algo %v", f.algos)
 	}
 
-	// Nonce abgelaufen: stale=true, neue Challenge, nc beginnt wieder bei 1.
+	// Nonce expired: stale=true, new challenge, nc starts at 1 again.
 	f.expire()
 	if _, err := w.Height(ctx5(t)); err != nil {
 		t.Fatal(err)
@@ -343,15 +343,15 @@ func TestWalletDigestMD5(t *testing.T) {
 
 func TestWalletDigestWrongPassword(t *testing.T) {
 	f, w := newFakeWallet(t)
-	w.Pass = "falsch"
+	w.Pass = "wrong"
 	_, err := w.Height(ctx5(t))
-	if err == nil || !strings.Contains(err.Error(), "anmeldung abgelehnt") {
+	if err == nil || !strings.Contains(err.Error(), "login rejected") {
 		t.Fatalf("%v", err)
 	}
 	if f.unauth != 2 || f.calls["get_height"] != 0 {
 		t.Fatalf("401: %d, calls: %v", f.unauth, f.calls)
 	}
-	// Ohne Zugangsdaten: ebenfalls abgelehnt, nur eine Anfrage.
+	// Without credentials: also rejected, only one request.
 	f2, w2 := newFakeWallet(t)
 	w2.User, w2.Pass = "", ""
 	if _, err := w2.Height(ctx5(t)); err == nil || f2.unauth != 1 {
@@ -365,7 +365,7 @@ func TestWalletOversizedResponse(t *testing.T) {
 	t.Cleanup(func() { walletMaxBody = old })
 	f, w := newFakeWallet(t)
 	f.huge = 4096
-	if _, err := w.Height(ctx5(t)); err == nil || !strings.Contains(err.Error(), "zu groß") {
+	if _, err := w.Height(ctx5(t)); err == nil || !strings.Contains(err.Error(), "too large") {
 		t.Fatalf("%v", err)
 	}
 	f.huge = 2000
@@ -391,11 +391,11 @@ func TestWalletContextTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	if _, err := w.Height(ctx); err == nil {
-		t.Fatal("kein fehler")
+		t.Fatal("no error")
 	}
 }
 
-// Beispieldaten im Format der Wallet-RPC-Doku (get_bulk_payments, incoming_transfers).
+// Sample data in the format of the wallet RPC docs (get_bulk_payments, incoming_transfers).
 const (
 	txA  = "aa7f6d1e2e5aa7d4bb2c1a95d0b1dd40d9a54b6d0f3d0b0ad9a6b9c8e3e9f9a1"
 	txB  = "bb5e6f3b3f3e2a8f6aa4b1a0c43fd0b4e8bd36b5b1a9bb9b31c8bf1b8b2c3d4e"
@@ -426,20 +426,20 @@ func TestWalletPayments(t *testing.T) {
 	f, w := newFakeWallet(t)
 	long := pidX + strings.Repeat("0", 48)
 	f.payments = "[" + strings.Join([]string{
-		bulkJSON(long, txA, 5000000000000, 3195100, 0, 0),                                // gültig, 32-Byte-Form
-		bulkJSON(pidX, strings.ToUpper(txB), 1200000000000, 3195101, 0, 0),               // gültig, 8-Byte-Form, Hash groß
-		bulkJSON(long, txC, 7000000000000, 3195102, 3195200, 0),                          // Sperrfrist
-		bulkJSON(pidX+strings.Repeat("0", 47)+"1", txD, 1, 3195103, 0, 0),                // lange ID
-		bulkJSON(strings.Repeat("0", 64), txE, 1, 3195104, 0, 0),                         // keine ID
-		bulkJSON("4279257e0a20608", txF, 1, 3195105, 0, 0),                               // 15 Zeichen
-		bulkJSON("4279257e0a20608g", txG, 1, 3195106, 0, 0),                              // kein Hex
-		bulkJSON(long, txH, 1, 3195107, 0, 1),                                            // Subadresse
-		bulkJSON(long, "abc", 1, 3195108, 0, 0),                                          // kaputter Hash
-		bulkJSON(long, strings.Replace(txA, "a", "b", 1), 18446744073709551615, 0, 0, 0), // Höhe 0
+		bulkJSON(long, txA, 5000000000000, 3195100, 0, 0),                                // valid, 32-byte form
+		bulkJSON(pidX, strings.ToUpper(txB), 1200000000000, 3195101, 0, 0),               // valid, 8-byte form, uppercase hash
+		bulkJSON(long, txC, 7000000000000, 3195102, 3195200, 0),                          // unlock time
+		bulkJSON(pidX+strings.Repeat("0", 47)+"1", txD, 1, 3195103, 0, 0),                // long ID
+		bulkJSON(strings.Repeat("0", 64), txE, 1, 3195104, 0, 0),                         // no ID
+		bulkJSON("4279257e0a20608", txF, 1, 3195105, 0, 0),                               // 15 characters
+		bulkJSON("4279257e0a20608g", txG, 1, 3195106, 0, 0),                              // not hex
+		bulkJSON(long, txH, 1, 3195107, 0, 1),                                            // subaddress
+		bulkJSON(long, "abc", 1, 3195108, 0, 0),                                          // broken hash
+		bulkJSON(long, strings.Replace(txA, "a", "b", 1), 18446744073709551615, 0, 0, 0), // height 0
 	}, ",") + "]"
 	f.trans = "[" + strings.Join([]string{
 		transferJSON(txA, keyA, 5000000000000, 3195100),
-		transferJSON(txB, keyB, 1000000000000, 3195101), // zwei Ausgaben in txB
+		transferJSON(txB, keyB, 1000000000000, 3195101), // two outputs in txB
 		transferJSON(txB, keyC, 200000000000, 3195101),
 		transferJSON(txC, keyD, 6999999999999, 3195102),
 	}, ",") + "]"
@@ -470,13 +470,13 @@ func TestWalletPayments(t *testing.T) {
 		t.Fatalf("parameter %s", f.params["incoming_transfers"])
 	}
 
-	// Ohne Ausgaben (Feld fehlt) bleibt OutKey leer, Zahlungen bleiben.
+	// Without outputs (field missing) OutKey stays empty, payments remain.
 	f.trans = ""
 	ps, err = w.Payments(ctx5(t), 3195000)
 	if err != nil || len(ps) != 2 || ps[0].OutKey != "" || ps[1].OutKey != "" {
 		t.Fatalf("%v %v", ps, err)
 	}
-	// Summe der Ausgaben passt nicht: kein OutKey.
+	// Sum of outputs does not match: no OutKey.
 	f.trans = "[" + transferJSON(txA, keyA, 4999999999999, 3195100) + "]"
 	ps, err = w.Payments(ctx5(t), 3195000)
 	if err != nil || ps[0].OutKey != "" {
@@ -484,7 +484,7 @@ func TestWalletPayments(t *testing.T) {
 	}
 }
 
-// ---------- Abgleich ----------
+// ---------- Reconciliation ----------
 
 func pay(tx string, amount, height uint64, key string) Payment {
 	var pid [8]byte
@@ -504,27 +504,27 @@ func TestAgreedDisagreement(t *testing.T) {
 	otherPid := pay(txF, 100, 1000, "")
 	otherPid.PaymentID[0] ^= 1
 	b := []Payment{
-		pay(txA, 100, 1000, keyA), // gleich
-		pay(txB, 101, 1000, ""),   // anderer Betrag
-		pay(txC, 100, 1001, ""),   // andere Höhe
-		// txD fehlt
-		pay(txE, 100, 1000, keyC), // anderer Ausgabeschlüssel
-		otherPid,                  // andere Zahl-ID
+		pay(txA, 100, 1000, keyA), // same
+		pay(txB, 101, 1000, ""),   // different amount
+		pay(txC, 100, 1001, ""),   // different height
+		// txD missing
+		pay(txE, 100, 1000, keyC), // different output key
+		otherPid,                  // different payment ID
 	}
 	got := agreed(a, b, 2000, 2000, 10)
 	if len(got) != 1 || got[0].TxHash != txA {
 		t.Fatalf("%v", got)
 	}
-	// Symmetrisch.
+	// Symmetric.
 	if got := agreed(b, a, 2000, 2000, 10); len(got) != 1 || got[0].TxHash != txA {
 		t.Fatalf("%v", got)
 	}
-	// OutKey nur auf einer Seite: zählt, Schlüssel wird übernommen.
+	// OutKey on one side only: counts, the key is taken over.
 	got = agreed([]Payment{pay(txA, 1, 1000, "")}, []Payment{pay(txA, 1, 1000, keyA)}, 2000, 2000, 10)
 	if len(got) != 1 || got[0].OutKey != keyA {
 		t.Fatalf("%v", got)
 	}
-	// Doppelter Eintrag in einer Wallet: fällt raus.
+	// Duplicate entry in one wallet: dropped.
 	got = agreed([]Payment{pay(txA, 1, 1000, ""), pay(txA, 1, 1000, "")}, []Payment{pay(txA, 1, 1000, "")}, 2000, 2000, 10)
 	if len(got) != 0 {
 		t.Fatalf("%v", got)
@@ -533,32 +533,32 @@ func TestAgreedDisagreement(t *testing.T) {
 
 func TestAgreedConfirmations(t *testing.T) {
 	p := []Payment{pay(txA, 1, 1000, "")}
-	// get_height = oberster Block + 1: Block 1000 bei Höhe 1010 hat 10 Bestätigungen.
+	// get_height = top block + 1: block 1000 at height 1010 has 10 confirmations.
 	if got := agreed(p, p, 1010, 1011, 10); len(got) != 1 {
-		t.Fatalf("10 bestätigungen: %v", got)
+		t.Fatalf("10 confirmations: %v", got)
 	}
-	// Die kleinere Höhe zählt: 1009 → 9.
+	// The lower height counts: 1009 → 9.
 	if got := agreed(p, p, 1011, 1009, 10); len(got) != 0 {
-		t.Fatalf("9 bestätigungen: %v", got)
+		t.Fatalf("9 confirmations: %v", got)
 	}
 	if got := agreed(p, p, 1000, 1000, 0); len(got) != 0 {
-		t.Fatalf("höhe = block: %v", got)
+		t.Fatalf("height = block: %v", got)
 	}
 	if got := agreed(p, p, 900, 2000, 0); len(got) != 0 {
-		t.Fatalf("wallet hinter dem block: %v", got)
+		t.Fatalf("wallet behind the block: %v", got)
 	}
 	z := []Payment{pay(txA, 1, 0, "")}
 	if got := agreed(z, z, 2000, 2000, 0); len(got) != 0 {
-		t.Fatalf("höhe 0: %v", got)
+		t.Fatalf("height 0: %v", got)
 	}
 }
 
 func TestAgreedDuplicateOutKey(t *testing.T) {
-	// Zwei Transaktionen mit demselben Ausgabeschlüssel (Brennfehler): nur die frühere zählt.
+	// Two transactions with the same output key (burning bug): only the earlier one counts.
 	a := []Payment{
 		pay(txB, 500, 1001, keyA),
 		pay(txA, 500, 1000, keyA),
-		pay(txC, 300, 1002, keyB+","+keyA), // teilt einen Schlüssel
+		pay(txC, 300, 1002, keyB+","+keyA), // shares a key
 		pay(txD, 200, 1003, keyC+","+keyD),
 	}
 	got := agreed(a, a, 2000, 2000, 10)
@@ -580,18 +580,18 @@ func TestPaidFor(t *testing.T) {
 		t.Fatalf("%d %d", sum, first)
 	}
 	if sum, _ := paidFor(ps, ps[0].PaymentID); sum != ^uint64(0) {
-		t.Fatalf("überlauf: %d", sum)
+		t.Fatalf("overflow: %d", sum)
 	}
 	if sum, first := paidFor(ps, paymentID("y")); sum != 0 || first != 0 {
 		t.Fatalf("%d %d", sum, first)
 	}
 }
 
-// Zwei Wallets, Payments → agreed → paidFor.
+// Two wallets, Payments → agreed → paidFor.
 func TestMoneroTwoWallets(t *testing.T) {
 	fa, wa := newFakeWallet(t)
 	fb, wb := newFakeWallet(t)
-	pid := paymentID("MC-GUTSCHEIN-1")
+	pid := paymentID("MC-VOUCHER-1")
 	long := hex.EncodeToString(pid[:]) + strings.Repeat("0", 48)
 	fa.height, fb.height = 3195112, 3195115
 	fa.payments = "[" + bulkJSON(long, txA, 5000000000000, 3195100, 0, 0) + "," + bulkJSON(long, txB, 1, 3195103, 0, 0) + "]"
@@ -615,14 +615,14 @@ func TestMoneroTwoWallets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// txB hat erst 9 Bestätigungen (3195112 - 3195103).
+	// txB has only 9 confirmations (3195112 - 3195103).
 	sum, first := paidFor(agreed(pa, pb, ha, hb, 10), pid)
 	if sum != 5000000000000 || first != 3195100 {
 		t.Fatalf("%d %d", sum, first)
 	}
 }
 
-// Hängt eine Wallet hinterher (ihr Node ist ausgefallen), heißt es „noch nicht bereit“, nie „nicht bezahlt“.
+// If a wallet lags (its node is down), the answer is "not ready yet", never "not paid".
 func TestCheckWalletBehind(t *testing.T) {
 	fa, wa := newFakeWallet(t)
 	fb, wb := newFakeWallet(t)
@@ -632,11 +632,11 @@ func TestCheckWalletBehind(t *testing.T) {
 	fa.payments = "[" + bulkJSON(hex.EncodeToString(pid[:]), txA, 15_000_000_000, 990, 0, 0) + "]"
 	p := &Pay{Wallets: [2]*Wallet{wa, wb}}
 	if _, _, err := p.Check(ctx5(t), v, time.Now()); err != errNotReady {
-		t.Fatalf("%v, erwartet errNotReady", err)
+		t.Fatalf("%v, want errNotReady", err)
 	}
 }
 
-// Viele gleichzeitige Einlösungen erfundener Gutscheine fragen die Wallets nur einmal.
+// Many concurrent redemptions of made-up vouchers query the wallets only once.
 func TestCheckSharesWalletRound(t *testing.T) {
 	fa, wa := newFakeWallet(t)
 	fb, wb := newFakeWallet(t)
@@ -647,26 +647,26 @@ func TestCheckSharesWalletRound(t *testing.T) {
 	for range 20 {
 		wg.Go(func() {
 			if _, _, err := p.Check(ctx, "g20-"+randB32(16), time.Now()); err != errNotPaid {
-				t.Errorf("%v, erwartet errNotPaid", err)
+				t.Errorf("%v, want errNotPaid", err)
 			}
 		})
 	}
 	wg.Wait()
 	if _, _, err := p.Check(ctx, "g20-"+randB32(16), time.Now()); err != errNotPaid {
-		t.Fatalf("%v, erwartet errNotPaid", err)
+		t.Fatalf("%v, want errNotPaid", err)
 	}
 	for i, f := range []*fakeWallet{fa, fb} {
 		f.mu.Lock()
 		for _, m := range []string{"get_height", "get_bulk_payments", "incoming_transfers"} {
 			if f.calls[m] != 1 {
-				t.Errorf("wallet %d: %s %d mal, erwartet einmal", i, m, f.calls[m])
+				t.Errorf("wallet %d: %s %d times, want once", i, m, f.calls[m])
 			}
 		}
 		f.mu.Unlock()
 	}
 }
 
-// Auch die Anzeige im Assistenten sagt bei hängender Wallet „nicht bereit“ statt „noch keine Zahlung“.
+// The wizard display also says "not ready" instead of "no payment yet" when a wallet lags.
 func TestProgressWalletBehind(t *testing.T) {
 	fa, wa := newFakeWallet(t)
 	fb, wb := newFakeWallet(t)
@@ -676,7 +676,7 @@ func TestProgressWalletBehind(t *testing.T) {
 	fa.payments = "[" + bulkJSON(hex.EncodeToString(pid[:]), txA, 15_000_000_000, 990, 0, 0) + "]"
 	p := &Pay{Wallets: [2]*Wallet{wa, wb}}
 	if _, err := p.Progress(ctx5(t), v); err != errNotReady {
-		t.Fatalf("%v, erwartet errNotReady", err)
+		t.Fatalf("%v, want errNotReady", err)
 	}
 }
 
@@ -799,12 +799,12 @@ func TestWalletCallEdgeCases(t *testing.T) {
 		body    string
 		wantErr string
 	}{
-		{"missing result", http.StatusOK, `{"id":"0","jsonrpc":"2.0"}`, "ergebnis fehlt"},
-		{"null result", http.StatusOK, `{"id":"0","jsonrpc":"2.0","result":null}`, "ergebnis fehlt"},
-		{"top-level null", http.StatusOK, `null`, "ergebnis fehlt"},
-		{"rpc error", http.StatusOK, `{"id":"0","jsonrpc":"2.0","error":{"code":-13,"message":"No wallet file"}}`, "fehler -13: No wallet file"},
-		{"rpc error with null result before", http.StatusOK, `{"id":"0","jsonrpc":"2.0","result":null,"error":{"code":-13,"message":"No wallet file"}}`, "fehler -13: No wallet file"},
-		{"rpc error with null result after", http.StatusOK, `{"id":"0","jsonrpc":"2.0","error":{"code":-13,"message":"No wallet file"},"result":null}`, "fehler -13: No wallet file"},
+		{"missing result", http.StatusOK, `{"id":"0","jsonrpc":"2.0"}`, "result missing"},
+		{"null result", http.StatusOK, `{"id":"0","jsonrpc":"2.0","result":null}`, "result missing"},
+		{"top-level null", http.StatusOK, `null`, "result missing"},
+		{"rpc error", http.StatusOK, `{"id":"0","jsonrpc":"2.0","error":{"code":-13,"message":"No wallet file"}}`, "error -13: No wallet file"},
+		{"rpc error with null result before", http.StatusOK, `{"id":"0","jsonrpc":"2.0","result":null,"error":{"code":-13,"message":"No wallet file"}}`, "error -13: No wallet file"},
+		{"rpc error with null result after", http.StatusOK, `{"id":"0","jsonrpc":"2.0","error":{"code":-13,"message":"No wallet file"},"result":null}`, "error -13: No wallet file"},
 		{"trailing garbage", http.StatusOK, `{"id":"0","jsonrpc":"2.0","result":{"height":1}} trailing`, "wallet rpc get_height:"},
 		{"http 500", http.StatusInternalServerError, `error`, "http 500"},
 	} {
@@ -838,8 +838,8 @@ func TestWalletCallEdgeCases(t *testing.T) {
 		t.Fatalf("exact max body: out=%+v err=%v", out, err)
 	}
 	set(http.StatusOK, exact+" ")
-	if err := w.call(ctx, "get_height", struct{}{}, &out); err == nil || !strings.Contains(err.Error(), "zu groß") {
-		t.Fatalf("max body + 1: got %v, want zu groß", err)
+	if err := w.call(ctx, "get_height", struct{}{}, &out); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("max body + 1: got %v, want too large", err)
 	}
 }
 
