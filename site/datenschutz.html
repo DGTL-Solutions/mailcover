@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mailcover · Datenschutz</title>
+<meta name="description" content="Datenschutzerklärung von mailcover: was wir verarbeiten und was nicht.">
+<style>
+  :root { color-scheme: light dark; --dim: color-mix(in srgb, CanvasText 55%, Canvas); }
+  * { margin: 0; }
+  body { font: 16px/1.7 system-ui, -apple-system, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 64px 24px; }
+  h1 { font-size: 16px; font-weight: 600; }
+  .lead { color: CanvasText; font-size: 28px; line-height: 1.25; font-weight: 600; letter-spacing: -0.02em; margin: 32px 0 8px; }
+  h2 { font-size: 16px; font-weight: 600; margin: 48px 0 8px; }
+  h3 { font-size: 15px; font-weight: 600; margin: 24px 0 4px; }
+  p, li, address { color: var(--dim); font-style: normal; }
+  p + p { margin-top: 8px; }
+  b { color: CanvasText; font-weight: 600; }
+  ul { padding-left: 20px; margin: 8px 0; }
+  footer { margin-top: 64px; font-size: 14px; color: var(--dim); }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1><a href="/" style="text-decoration:none">mailcover</a></h1>
+  <p class="lead">Datenschutz</p>
+  <p>mailcover ist so gebaut, dass wir möglichst wenig über dich wissen. Diese Erklärung beschreibt, was trotzdem verarbeitet wird, warum, und wie lange.</p>
+
+  <h2>Verantwortlicher</h2>
+  <address>DGTL Solutions GmbH<br>Frankfurter Str. 73, 53773 Hennef<br>E-Mail: <a href="mailto:info@dgtl24.net">info@dgtl24.net</a></address>
+  <p>Ein Datenschutzbeauftragter ist nicht bestellt, weil keine gesetzliche Pflicht dazu besteht.</p>
+
+  <h2>Diese Website</h2>
+  <p>Die Website und das DNS von mailcover.de werden über Cloudflare, Inc., 101 Townsend St, San Francisco, CA 94107, USA, ausgeliefert. Dabei verarbeitet Cloudflare deine IP-Adresse und die üblichen Anfragedaten (aufgerufene Seite, Zeitpunkt, Browserkennung), um die Seite auszuliefern und vor Angriffen zu schützen. Wir haben mit Cloudflare einen Vertrag zur Auftragsverarbeitung geschlossen. Cloudflare ist nach dem EU-US Data Privacy Framework zertifiziert, die Übermittlung in die USA stützt sich auf den Angemessenheitsbeschluss der EU-Kommission.</p>
+  <p>Wir setzen keine Cookies, nutzen keine Analyse und laden nichts von Dritten nach. Wir selbst speichern keine Aufrufe.</p>
+  <p>Rechtsgrundlage ist unser berechtigtes Interesse an einer sicheren und erreichbaren Website (Art. 6 Abs. 1 lit. f DSGVO).</p>
+
+  <h2>Der Dienst</h2>
+  <p>Der Dienst läuft auf einem Server der Hetzner Online GmbH, Industriestr. 25, 91710 Gunzenhausen, in einem Rechenzentrum in Finnland (EU). Mit Hetzner besteht ein Vertrag zur Auftragsverarbeitung. Der Dienst schreibt keine Protokolle über Nutzer, Verbindungen oder Mails.</p>
+
+  <h3>Dein Konto</h3>
+  <ul>
+    <li><b>SSH-Schlüssel.</b> Dein Konto ist dein öffentlicher SSH-Schlüssel. Wir speichern ihn zusammen mit deinem Guthaben, damit du dich anmelden kannst. Einen Namen, ein Passwort oder eine Kontaktadresse brauchen wir nicht.</li>
+    <li><b>Bestätigte Adressen.</b> Wenn du eine Zieladresse bestätigst, speichern wir sie nur als langsamen, gesalzenen Hash. Damit können wir prüfen, ob eine Adresse zu deinem Konto gehört, aber nicht lesen, welche es ist. Zur Bestätigung schickst du uns eine Mail. Sie wird wie unten beschrieben nur im Arbeitsspeicher verarbeitet.</li>
+    <li><b>Aliasse.</b> Für jeden Alias speichern wir die Zieladresse, verschlüsselt mit einem Schlüssel, der aus dem Alias selbst abgeleitet wird. Ohne den Alias können auch wir sie nicht lesen. Eine Liste der Aliasse gibt es nicht.</li>
+  </ul>
+  <p>Rechtsgrundlage ist die Erfüllung des Vertrags mit dir (Art. 6 Abs. 1 lit. b DSGVO). Die Daten bleiben gespeichert, bis du den Alias, die Adresse oder das Gerät löschst.</p>
+
+  <h3>Weiterleitung</h3>
+  <p>Um eine Mail weiterzuleiten, entschlüsselt der Server die Zieladresse des Alias und übergibt die Mail verschlüsselt (TLS) an den Mailserver deines Anbieters. Die Mail liegt dabei nur im Arbeitsspeicher, meist wenige Sekunden, und wird nie auf die Festplatte geschrieben. Danach ist sie weg. Es gibt keine Warteschlange: Ist der Mailserver deines Anbieters nicht erreichbar, lehnen wir die Mail vorläufig ab und der Absender versucht es später erneut.</p>
+  <p>Rechtsgrundlage ist die Erfüllung des Vertrags mit dir (Art. 6 Abs. 1 lit. b DSGVO). Für Absender, die an einen Alias schreiben, ist es unser berechtigtes Interesse und das unserer Kunden, Mails zuzustellen (Art. 6 Abs. 1 lit. f DSGVO).</p>
+
+  <h3>Pull</h3>
+  <p>Mail an einen Pull-Alias wird beim Eingang im Arbeitsspeicher mit deinem Schlüssel verschlüsselt (age) und erst dann gespeichert. Wir können sie nicht öffnen. Sie wird gelöscht, sobald du sie abholst und bestätigst, spätestens nach 72 Stunden. Pull-Mail ist von Sicherungen ausgenommen.</p>
+
+  <h3>IP-Adressen</h3>
+  <p>Bei jeder Verbindung (SSH oder SMTP) sieht der Server die IP-Adresse der Gegenstelle. Wir nutzen sie nur im Arbeitsspeicher für Missbrauchsgrenzen, etwa wie viele Verbindungen oder Daten pro Minute oder Stunde erlaubt sind. Die Zähler verfallen nach höchstens einem Tag und werden nicht gespeichert. Rechtsgrundlage ist unser berechtigtes Interesse an einem Dienst, den niemand lahmlegen oder für Spam missbrauchen kann (Art. 6 Abs. 1 lit. f DSGVO). Über Tor erreichst du den Dienst ohne deine IP-Adresse.</p>
+
+  <h3>Bezahlung</h3>
+  <p>Bezahlt wird mit Monero über einen Gutschein. Wir sehen, dass ein Gutschein bezahlt wurde, aber nicht von wem. Der Gutschein wird mit deinem Konto nicht verknüpft. Eingelöste Gutscheine merken wir uns nur, damit sie nicht zweimal eingelöst werden, und vergessen sie nach etwa fünf Monaten. Für unsere Buchhaltung bewahren wir nur Summen ohne Bezug zu Konten auf (Art. 6 Abs. 1 lit. c DSGVO).</p>
+
+  <h3>Sicherungen</h3>
+  <p>Einmal am Tag wird der Server verschlüsselt gesichert. Jede Sicherung wird nach sieben Tagen gelöscht. Danach ist ein gelöschter Alias auch aus den Sicherungen verschwunden.</p>
+
+  <h3>Missbrauchsmeldungen</h3>
+  <p>Mails an abuse@mailcover.de und postmaster@mailcover.de leiten wir an unser Postfach weiter, bearbeiten sie und löschen sie, wenn der Fall erledigt ist und keine Aufbewahrungspflicht besteht. Rechtsgrundlage ist unser berechtigtes Interesse an einem Dienst ohne Missbrauch (Art. 6 Abs. 1 lit. f DSGVO).</p>
+
+  <h2>Empfänger</h2>
+  <p>Neben Cloudflare und Hetzner als Auftragsverarbeitern erhält niemand deine Daten. Weitergeleitete Mails gehen an den Mailserver der Zieladresse, die du selbst angegeben hast. Wir geben Daten an Behörden nur heraus, wenn wir gesetzlich dazu verpflichtet sind. Was wir nicht gespeichert haben, können wir nicht herausgeben.</p>
+
+  <h2>Deine Rechte</h2>
+  <p>Du hast das Recht auf Auskunft (Art. 15 DSGVO), Berichtigung (Art. 16), Löschung (Art. 17), Einschränkung der Verarbeitung (Art. 18), Datenübertragbarkeit (Art. 20) und Widerspruch gegen Verarbeitungen auf Grundlage berechtigter Interessen (Art. 21). Fast alles davon kannst du selbst über SSH erledigen: <b>status</b> zeigt, was zu deinem Konto gespeichert ist, <b>off</b>, <b>forget</b> und <b>revoke</b> löschen es.</p>
+  <p>Weil wir keine Namen kennen, können wir dich nur über deinen Schlüssel oder deine Aliasse erkennen. Ohne sie können wir Anfragen oft keinem Konto zuordnen (Art. 11 DSGVO).</p>
+  <p>Du kannst dich bei einer Datenschutzaufsichtsbehörde beschweren, zum Beispiel bei der für uns zuständigen Landesbeauftragten für Datenschutz und Informationsfreiheit Nordrhein-Westfalen.</p>
+
+  <p style="margin-top:48px">Stand: Dezember 2026</p>
+
+  <footer><a href="/">Zurück</a> · <a href="/impressum">Impressum</a> · <a href="/agb">AGB</a></footer>
+</main>
+</body>
+</html>

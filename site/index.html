@@ -70,9 +70,9 @@
 
   <h2>Don't trust us</h2>
   <ul>
-    <li><b>Read the code.</b> Public under AGPL at launch.</li>
+    <li><b>Read the code.</b> Public under AGPL on <a href="https://github.com/DGTL-Solutions/mailcover">GitHub</a>.</li>
     <li><b>Check what runs.</b> Every release builds byte for byte the same, and its hash goes into a public log.</li>
-    <li><b>Hide your IP.</b> Reachable over Tor at launch.</li>
+    <li><b>Hide your IP.</b> Reachable over <a href="#tor">Tor</a>.</li>
     <li><b>Run it yourself.</b> One Go program, one data file.</li>
   </ul>
 
@@ -117,7 +117,15 @@
     <li>Fetch and decrypt<div class="term"><code>mailcover sync ~/Mail</code><button type="button">Copy</button></div></li>
   </ol>
 
-  <footer><a href="https://dgtl24.net/impressum">Imprint</a> · <a href="/privacy">Privacy</a></footer>
+  <h2 id="tor">Over Tor</h2>
+  <p>The same service, without your IP. Start Tor (or the Tor Browser, then use port 9150) and add this host:</p>
+  <ol class="steps">
+    <li>Add the onion host<div class="term"><code>printf 'Host mailcover-tor\n  HostName lzo3eibi7kj3y7ik3jdwr3i7amgvfxc3rxpbwngmwnevqoiq4grrflid.onion\n  ProxyCommand nc -X 5 -x 127.0.0.1:9050 %%h %%p\n  IdentityFile ~/.ssh/mailcover\n  IdentitiesOnly yes\n' &gt;&gt; ~/.ssh/config</code><button type="button">Copy</button></div></li>
+    <li>Use it like the normal host<div class="term"><code>ssh mailcover-tor status</code><button type="button">Copy</button></div></li>
+  </ol>
+  <p>Onion address: <code style="word-break:break-all">lzo3eibi7kj3y7ik3jdwr3i7amgvfxc3rxpbwngmwnevqoiq4grrflid.onion</code></p>
+
+  <footer><a href="/impressum">Impressum</a> · <a href="/datenschutz">Datenschutz</a> · <a href="/agb">AGB</a></footer>
 </main>
 <script>
 // Aliasse bestehen aus a-z und 2-7 (Base32), gewürfelt mit dem Zufall des Browsers
