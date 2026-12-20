@@ -15,6 +15,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"io"
 	"math/big"
 	"strings"
 
@@ -83,6 +84,10 @@ func ageTag(sshWire []byte) string {
 
 // ageEncrypt verschlüsselt pt an einen ssh-ed25519-Schlüssel (Wire-Format).
 func ageEncrypt(sshWire, pt []byte) ([]byte, error) {
+	return ageEncryptWithRand(sshWire, pt, rand.Reader)
+}
+
+func ageEncryptWithRand(sshWire, pt []byte, rng io.Reader) ([]byte, error) {
 	pk, err := ssh.ParsePublicKey(sshWire)
 	if err != nil {
 		return nil, err
@@ -100,7 +105,9 @@ func ageEncrypt(sshWire, pt []byte) ([]byte, error) {
 		return nil, err
 	}
 	eph := make([]byte, 32)
-	rand.Read(eph)
+	if _, err := io.ReadFull(rng, eph); err != nil {
+		return nil, err
+	}
 	ours, _ := curve25519.X25519(eph, curve25519.Basepoint)
 	shared, err := curve25519.X25519(eph, their)
 	if err != nil {
@@ -112,7 +119,9 @@ func ageEncrypt(sshWire, pt []byte) ([]byte, error) {
 	}
 	wrapKey := ageHKDF(shared, append(append([]byte{}, ours...), their...), ageEdLabel)
 	fileKey := make([]byte, ageFileKey)
-	rand.Read(fileKey)
+	if _, err := io.ReadFull(rng, fileKey); err != nil {
+		return nil, err
+	}
 	a, _ := chacha20poly1305.New(wrapKey)
 	wrapped := a.Seal(nil, make([]byte, 12), fileKey, nil)
 
@@ -126,10 +135,17 @@ func ageEncrypt(sshWire, pt []byte) ([]byte, error) {
 	h.WriteString(" " + b64.EncodeToString(mac.Sum(nil)) + "\n")
 
 	nonce := make([]byte, ageStreamNo)
-	rand.Read(nonce)
+	if _, err := io.ReadFull(rng, nonce); err != nil {
+		return nil, err
+	}
 	h.Write(nonce)
 	s, _ := chacha20poly1305.New(ageHKDF(fileKey, nonce, "payload"))
-	out := h.Bytes()
+	chunks := 1
+	if len(pt) > 0 {
+		chunks = (len(pt)-1)/ageChunk + 1
+	}
+	out := make([]byte, h.Len(), h.Len()+len(pt)+chunks*chacha20poly1305.Overhead)
+	copy(out, h.Bytes())
 	n := make([]byte, 12)
 	for i := uint64(0); ; i++ {
 		c := pt[:min(len(pt), ageChunk)]
@@ -211,27 +227,36 @@ func ageDecrypt(priv ed25519.PrivateKey, ct []byte) ([]byte, error) {
 	}
 	s, _ := chacha20poly1305.New(ageHKDF(fileKey, rest[:ageStreamNo], "payload"))
 	rest = rest[ageStreamNo:]
-	var out []byte
+	const ctChunk = ageChunk + chacha20poly1305.Overhead
+	if len(rest) < chacha20poly1305.Overhead {
+		return nil, errAge
+	}
+	if rem := len(rest) % ctChunk; rem > 0 && rem < chacha20poly1305.Overhead {
+		return nil, errAge
+	}
+	chunks := (len(rest)-1)/ctChunk + 1
+	out := make([]byte, 0, len(rest)-chunks*chacha20poly1305.Overhead)
 	n := make([]byte, 12)
 	for i := uint64(0); ; i++ {
-		c := rest[:min(len(rest), ageChunk+16)]
+		c := rest[:min(len(rest), ctChunk)]
 		rest = rest[len(c):]
 		binary.BigEndian.PutUint64(n[3:11], i)
 		n[11] = 0
 		if len(rest) == 0 {
 			n[11] = 1
 		}
-		p, err := s.Open(nil, n, c, nil)
+		prevLen := len(out)
+		var err error
+		out, err = s.Open(out, n, c, nil)
 		if err != nil {
 			return nil, errAge
 		}
 		if n[11] == 1 {
-			if len(p) == 0 && i > 0 {
+			if len(out) == prevLen && i > 0 {
 				return nil, errAge
 			}
-			return append(out, p...), nil
+			return out, nil
 		}
-		out = append(out, p...)
 	}
 }
 
