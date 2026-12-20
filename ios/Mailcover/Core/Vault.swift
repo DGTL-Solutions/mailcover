@@ -1,12 +1,11 @@
 import Foundation
 
-/// What only this phone knows: the aliases made here, the addresses confirmed here and the vouchers bought here.
-/// The server keeps no list of aliases and can't show a voucher twice, so this is the only place they are written
-/// down. One file, encrypted by iOS while the phone is locked, left out of iCloud and device backups.
+/// What only this phone knows: the aliases made here and the addresses confirmed here. The server keeps no list of
+/// aliases, so this is the only place they are written down. One file, encrypted by iOS while the phone is locked,
+/// left out of iCloud and device backups.
 struct Vault: Codable, Equatable {
     var aliases: [Alias] = []
     var addresses: [Address] = []
-    var vouchers: [Voucher] = []
 
     struct Alias: Codable, Equatable, Identifiable, Hashable {
         var id: String { address }
@@ -24,15 +23,6 @@ struct Vault: Codable, Equatable {
         var requested: Date
     }
 
-    struct Voucher: Codable, Equatable, Identifiable, Hashable {
-        var id: String { code }
-        var code: String
-        var package: String
-        var xmr: String
-        var moneroAddress: String
-        var created: Date
-        var redeemed: Bool = false
-    }
 }
 
 extension Vault {
@@ -61,12 +51,6 @@ extension Vault {
         if !aliases.isEmpty {
             lines.append("Aliases")
             lines += aliases.map { "\($0.address)  \($0.label.isEmpty ? "" : $0.label + "  ")→ \($0.forwardsTo)" }
-            lines.append("")
-        }
-        let open = vouchers.filter { !$0.redeemed }
-        if !open.isEmpty {
-            lines.append("Vouchers not redeemed yet")
-            lines += open.map { "\($0.code)  (\($0.package) aliases)" }
         }
         return lines.joined(separator: "\n")
     }

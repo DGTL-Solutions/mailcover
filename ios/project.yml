@@ -42,8 +42,6 @@ targets:
         CFBundleDevelopmentRegion: en
         # The app group the account key lives in (Identity.appGroup): it moves along with an app transfer.
         MailcoverAppGroup: group.$(MAILCOVER_BUNDLE_ID)
-        # "Open wallet" asks iOS whether a Monero wallet is installed.
-        LSApplicationQueriesSchemes: [monero]
   MailcoverTests:
     type: bundle.unit-test
     platform: iOS

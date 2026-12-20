@@ -21,7 +21,14 @@ enum Server {
 
     struct Refusal: LocalizedError, Equatable {
         var message: String
-        var errorDescription: String? { message.prefix(1).uppercased() + message.dropFirst() }
+        var errorDescription: String? {
+            // The server's own texts point to its commands (e.g. "buy more: buy 20"); the app names only the fact.
+            var text = Substring(message)
+            for cut in [". ", ":", ", buy"] {
+                if let r = text.range(of: cut) { text = text[..<r.lowerBound] }
+            }
+            return text.prefix(1).uppercased() + text.dropFirst() + "."
+        }
         var noAccount: Bool { message.hasPrefix("no account") }
         var notPaid: Bool { message.hasPrefix("not paid yet") }
         var unknownAlias: Bool { message.hasPrefix("unknown alias") }
@@ -34,13 +41,6 @@ enum Server {
         var devices = 0
         var maxDevices = 8
         var pullUntil: String?
-    }
-
-    struct Quote: Equatable {
-        var voucher: String
-        var xmr: String
-        var address: String
-        var uri: String
     }
 
     struct Confirmation: Equatable {
@@ -74,17 +74,6 @@ enum Server {
             }
         }
         return s
-    }
-
-    static func parseQuote(_ text: String) -> Quote? {
-        func field(_ name: String) -> String? {
-            text.split(separator: "\n").first { $0.hasPrefix(name + ":") }
-                .flatMap { $0.dropFirst(name.count + 1).split(separator: " ").first.map(String.init) }
-        }
-        guard let voucher = field("voucher"), let xmr = field("amount"), let address = field("address"),
-              let uri = field("wallet"), uri.hasPrefix("monero:")
-        else { return nil }
-        return Quote(voucher: voucher, xmr: xmr, address: address, uri: uri)
     }
 
     static func parseConfirmation(_ text: String) -> Confirmation? {

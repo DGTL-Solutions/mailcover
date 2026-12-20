@@ -13,7 +13,6 @@ struct AccountView: View {
                 Section {
                     LabeledContent("Credits", value: "\(model.status.credits)")
                     if let until = model.status.pullUntil { LabeledContent("Pull", value: "until \(until)") }
-                    NavigationLink("Buy more aliases") { BuyView() }
                     NavigationLink("Redeem a voucher") { RedeemView() }
                 } footer: {
                     Text("One credit makes one alias.")
@@ -58,11 +57,10 @@ struct AccountView: View {
                 Section {
                     ShareLink("Export my list", item: model.vault.export)
                 } footer: {
-                    Text("Your aliases and vouchers are kept only on this phone, not in iCloud or backups. Export them to keep a copy.")
+                    Text("Your aliases are kept only on this phone, not in iCloud or backups. Export them to keep a copy.")
                 }
 
                 Section("About") {
-                    Link("mailcover.de", destination: URL(string: "https://mailcover.de")!)
                     Link("Source code", destination: URL(string: "https://github.com/DGTL-Solutions/mailcover")!)
                     Link("Privacy", destination: URL(string: "https://mailcover.de/datenschutz")!)
                     if let key = try? Identity.key() {

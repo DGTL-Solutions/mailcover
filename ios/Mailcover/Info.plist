@@ -20,10 +20,6 @@
 	<string>1</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<key>LSApplicationQueriesSchemes</key>
-	<array>
-		<string>monero</string>
-	</array>
 	<key>MailcoverAppGroup</key>
 	<string>group.$(MAILCOVER_BUNDLE_ID)</string>
 </dict>

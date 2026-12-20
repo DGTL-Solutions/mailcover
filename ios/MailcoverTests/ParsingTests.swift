@@ -10,22 +10,6 @@ struct ParsingTests {
         #expect(s == Server.Status(credits: 19, addresses: 1, maxAddresses: 3, devices: 2, maxDevices: 8, pullUntil: "2027-12-01"))
     }
 
-    @Test func quote() throws {
-        let text = """
-        voucher:  abcd2345efgh
-        amount:   0.012345678901 XMR (pay exactly this)
-        address:  4AdUndXHHZ6cfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv2684Rge
-        wallet:   monero:4AdUndXHHZ6cfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv2684Rge?tx_amount=0.012345678901
-
-        █▀▀▀▀▀█ ▄
-        Save the voucher somewhere safe now.
-        """
-        let q = try #require(Server.parseQuote(text))
-        #expect(q.voucher == "abcd2345efgh")
-        #expect(q.xmr == "0.012345678901")
-        #expect(q.uri.hasPrefix("monero:4AdU"))
-    }
-
     @Test func confirmation() throws {
         let text = "Send one email from the address you want to confirm:\n\n  to:       v-k3p7x2@mailcover.de\n  subject:  mailcover 4821\n\nWithin 30 minutes, nothing else in the subject. Then check: ssh ssh.mailcover.de status"
         #expect(try #require(Server.parseConfirmation(text)) == Server.Confirmation(to: "v-k3p7x2@mailcover.de", subject: "mailcover 4821"))
@@ -46,14 +30,19 @@ struct ParsingTests {
         #expect(!Server.looksLikeEmail("me @example.com"))
     }
 
+    @Test func refusalsNameOnlyTheFact() {
+        #expect(Server.Refusal(message: "no credits left, buy more: buy 20").errorDescription == "No credits left.")
+        #expect(Server.Refusal(message: "no account for this key yet. Start with: ssh ssh.mailcover.de buy 20").errorDescription == "No account for this key yet.")
+        #expect(Server.Refusal(message: "unknown or expired code").errorDescription == "Unknown or expired code.")
+    }
+
     @Test func vaultRoundTrip() throws {
         let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
         var v = Vault()
         v.aliases.append(.init(address: "a@mailcover.de", label: "Shop", forwardsTo: "me@example.com", created: .now))
-        v.vouchers.append(.init(code: "abc", package: "20", xmr: "0.1", moneroAddress: "4x", created: .now))
         try v.save(to: url)
         #expect(Vault.load(from: url).aliases.first?.label == "Shop")
-        #expect(v.export.contains("abc"))
+        #expect(v.export.contains("a@mailcover.de"))
     }
 }
 

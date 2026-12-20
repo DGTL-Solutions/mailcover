@@ -45,29 +45,12 @@ final class AppModel {
         UserDefaults.standard.set(p == .ready, forKey: "hasAccount")
     }
 
-    /// buy 20 | buy 100. The voucher is written down here before it is shown: it exists nowhere else.
-    func buy(_ package: Int) async -> Vault.Voucher? {
-        await perform {
-            let text = try await Server.run("buy \(package)")
-            guard let q = Server.parseQuote(text) else { throw Server.Refusal(message: text) }
-            let v = Vault.Voucher(code: q.voucher, package: String(package), xmr: q.xmr, moneroAddress: q.address,
-                                  created: .now)
-            vault.vouchers.insert(v, at: 0)
-            try vault.save()
-            return v
-        }
-    }
-
     /// Returns true once the credits are on the account.
     func redeem(_ code: String) async -> Bool {
         let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !code.isEmpty, !code.contains(" ") else { return false }
         let ok: Bool? = await perform {
             _ = try await Server.run("redeem \(code)")
-            if let i = vault.vouchers.firstIndex(where: { $0.code == code }) {
-                vault.vouchers[i].redeemed = true
-            }
-            try vault.save()
             await refresh()
             return true
         }

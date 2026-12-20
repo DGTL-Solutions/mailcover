@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// No account for this phone's key yet: buy, redeem a voucher, or join an account from another device.
+/// No account for this phone's key yet: redeem a voucher, or join an account from another device.
 struct WelcomeView: View {
     @Environment(AppModel.self) private var model
 
@@ -21,39 +21,22 @@ struct WelcomeView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         Point(icon: "key", text: "This phone makes its own key. The key is your account: no email, no password.")
                         Point(icon: "lock", text: "Your aliases are listed only here, on this phone. We keep no list.")
-                        Point(icon: "eurosign.circle", text: "€5 for 20 aliases, €15 for 100. Once, paid in Monero.")
                     }
 
                     VStack(spacing: 12) {
-                        NavigationLink { BuyView() } label: {
-                            Text("Buy aliases").frame(maxWidth: .infinity)
+                        NavigationLink { RedeemView() } label: {
+                            Text("Redeem a voucher").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glassProminent)
-                        .controlSize(.large)
-
-                        NavigationLink { RedeemView() } label: {
-                            Text("I have a voucher").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.glass)
                         .controlSize(.large)
 
                         NavigationLink { JoinView() } label: {
                             Text("Use my account from another device").frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderless)
-                        .padding(.top, 4)
+                        .buttonStyle(.glass)
+                        .controlSize(.large)
                     }
 
-                    if !model.vault.vouchers.filter({ !$0.redeemed }).isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Bought on this phone").font(.headline)
-                            ForEach(model.vault.vouchers.filter { !$0.redeemed }) { v in
-                                NavigationLink { VoucherView(voucher: v) } label: {
-                                    LabeledContent("\(v.package) aliases", value: v.created.formatted(date: .abbreviated, time: .shortened))
-                                }
-                            }
-                        }
-                    }
                 }
                 .padding(24)
             }
