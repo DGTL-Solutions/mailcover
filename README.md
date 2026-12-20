@@ -1,174 +1,159 @@
 # mailcover
 
-Zero-Knowledge-Mailaliasse zum Selberhosten. Ein Go-Programm. Keine Datenbank, keine Logs, keine Queue.
-Gespeichert wird eine Datei von 1,3 MB, die ohne den Alias wie Zufall aussieht.
+Zero-Knowledge-Mailaliasse über SSH. Dein SSH-Schlüssel ist dein Konto: keine E-Mail-Adresse, kein
+Passwort, keine Anmeldung im Browser. Bezahlt wird mit Monero. Ein Go-Programm, keine Datenbank, keine Logs,
+keine Queue. Gespeichert wird eine verschlüsselte Datei, die ohne Alias oder Schlüssel nichts verrät.
 
 ```
-Absender ──SMTP:25, nur TLS──▶ [mailcover] ──SMTP, nur TLS mit gültigem Zertifikat──▶ Ziel-MX
+Absender ──SMTP:25, nur TLS──▶ [mailcover] ──SMTP, nur TLS mit gültigem Zertifikat──▶ dein Postfach
                                nur RAM, keine Queue
+                                     │
+                                     └─ Pull: sofort an deinen Schlüssel verschlüsselt ──▶ mailcover sync
 ```
 
-## Wie die Datei funktioniert
+Die ganze Planung mit Bedrohungsmodell und den Ergebnissen der Prüfungen: [docs/v2-plan.md](docs/v2-plan.md).
 
-Die Datei ist eine Wand aus **4.096 Fächern** zu je 328 Byte. Leere Fächer sind Zufall, belegte sind
-verschlüsselt und sehen genauso aus. Die Größe ist immer gleich, egal wie viele Aliasse es gibt.
+## Benutzen
 
 ```
-a    = Alias (Local-Part), 26 Zeichen Base32 = 130 Bit Zufall
-id   = HKDF-SHA256(a, "id")    Fachnummer
-k    = HKDF-SHA256(a, "key")   Schlüssel
-Fach = id ‖ Nonce ‖ XChaCha20-Poly1305(k, Ziel auf 256 Byte aufgefüllt, AD = id)
+ssh ssh.mailcover.de buy 20          Gutschein und Monero-Adresse (20 Aliasse 5 €, 100 Aliasse 15 €)
+ssh ssh.mailcover.de redeem <code>   Guthaben aufs Konto, legt es beim ersten Mal an
+ssh ssh.mailcover.de verify          eine Zieladresse bestätigen (bis zu 3)
+ssh ssh.mailcover.de new du@x.de     neuer Alias, leitet an die bestätigte Adresse weiter
+ssh ssh.mailcover.de off <alias>     Alias löschen
+ssh ssh.mailcover.de status          Guthaben, Adressen, Geräte
+ssh ssh.mailcover.de link            weiteres Gerät hinzufügen
+ssh ssh.mailcover.de                 alle Befehle
 ```
 
-* **Der Alias ist der Schlüssel.** Gespeichert wird er nirgends. Kommt eine Mail, steht er im `RCPT TO`.
-  Daraus berechnet der Server Fachnummer und Schlüssel, öffnet das Fach, leitet weiter und vergisst alles.
-* **Löschen** überschreibt das Fach mit Zufall. Danach ist das Ziel auch mit dem Alias nicht mehr zu finden.
-  Grenze: Auf SSDs und Copy-on-Write-Dateisystemen (ZFS, Btrfs) können alte Blöcke physisch liegen bleiben.
-  Wer sie wiederherstellt und den alten Alias kennt, liest das alte Ziel. Dagegen hilft nur Vollverschlüsselung.
-* **Owner-Key:** Welche Fächer frei sind, steht verschlüsselt im Dateikopf. Öffnen kann ihn nur der
-  Owner-Key. Er liegt nicht auf dem Server, sondern wird aus deinem SSH-Schlüssel abgeleitet (siehe Bedienung).
-  Gebraucht für `new` und `off`, nie zum Weiterleiten.
+**Jeder Alias und jeder Gutschein wird genau einmal angezeigt. Leg ihn sicher ab.** Wir führen keine Liste
+deiner Aliasse und können sie keinem Konto zuordnen, also auch nicht wieder anzeigen. Ein Gutschein ist vor
+dem Einlösen der einzige Beleg deiner Zahlung.
 
-| Wer | sieht |
-|---|---|
-| Dieb mit der Datei | nichts. Kein Ziel, kein Alias, nicht einmal die Anzahl |
-| Dieb mit Datei und einem Alias | das Ziel dieses einen Alias |
-| Wer Aliasse rät | 2¹³⁰ Möglichkeiten, mit Quantenrechner 2⁶⁵ |
-| Absender | nur `@mailcover.de`, auch Fehlermeldungen verraten das Ziel nicht |
-| Wer den laufenden Server übernimmt | Mails, die gerade durchlaufen. Das geht technisch nicht anders |
+Jede weitergeleitete Mail trägt oben `X-Mailcover-Alias` und `X-Mailcover-Stop`. Wer eine Mail vom Ziel
+an `stop-<alias>@mailcover.de` mit dem Betreff `mailcover stop <alias>` schickt, löscht den Alias.
 
-**Warum nicht ganz ohne Datei?** Der Code ist öffentlich. Ohne gespeichertes Geheimnis könnte jeder, der den
-Alias kennt, das Ziel genauso ausrechnen wie der Server. Die einzige Alternative wäre ein Hauptschlüssel
-auf dem Server. Der schützt nicht besser, macht Aliasse über 60 Zeichen lang, und Löschen oder Ziel ändern
-ginge nicht mehr.
+### Pull: Mail, die uns nie im Klartext verlässt
 
-## Was mit einer Mail passiert
+30 € im Jahr, 20 Aliasse inklusive, braucht einen Ed25519-Schlüssel. Mail an einen Pull-Alias wird beim
+Eintreffen mit [age](https://age-encryption.org) an deinen öffentlichen SSH-Schlüssel verschlüsselt und
+liegt höchstens 72 Stunden bei uns.
 
-1. Annahme nur nach `STARTTLS`, sonst `530`.
-2. `RCPT TO` wird sofort geprüft. Unbekannt oder gelöscht ergibt immer `550`. Ein Empfänger pro Zustellung.
-   Höchstens 50 zugestellte Mails pro Alias und Stunde, darüber `451`. Der Zähler steht nur im RAM und
-   verfällt stündlich.
-3. Die Mail liegt nur im RAM, höchstens 25 MB, höchstens 2 gleichzeitig. Zeilenenden nur CRLF: nackte CR
-   oder LF werden abgelehnt (`550`), damit kein SMTP-Smuggling durchgeht.
-4. Noch während der Verbindung geht sie an den MX des Ziels, nur mit TLS und gültigem Zertifikat, bei
-   MTA-STS nur an erlaubte MX. Der Absender bekommt `250` erst, wenn das Ziel `250` sagt. Sonst `550` oder
-   `451`, dann versucht er es selbst erneut.
-5. Die Mail wird nicht verändert, bis auf eine Kopfzeile ganz oben: `X-Mailcover-Alias: <alias>@domain`.
-   So sieht man immer, über welchen Alias sie kam, auch bei BCC und Mailinglisten, und kann danach filtern.
-   Die DKIM-Signatur des Absenders bleibt gültig, weil neue Kopfzeilen nicht signiert sind. Bounces an den
-   Envelope-Absender `b-…@domain`, an `postmaster@` und `abuse@` werden angenommen und verworfen.
+```
+ssh-keygen -t ed25519 -f ~/.ssh/mailcover
+ssh -i ~/.ssh/mailcover ssh.mailcover.de buy pull
+ssh -i ~/.ssh/mailcover ssh.mailcover.de redeem p-…
+ssh -i ~/.ssh/mailcover ssh.mailcover.de new --pull
+mailcover sync ~/Mail                 holen, hier entschlüsseln, in den Maildir, dann auf dem Server löschen
+```
 
-## Installation (Fedora CoreOS auf Proxmox)
+Ohne unser Programm: `ssh … pull > m.tar`, entpacken, `age -d -i ~/.ssh/mailcover <id>.age`, danach
+`ssh … ack <id> …`. Den Maildir lesen mutt, aerc, neomutt oder ein lokaler Dovecot.
+
+### `mailcover sync` installieren und prüfen
+
+Fertige Programme für Linux und macOS (amd64, arm64) liegen bei jedem
+[Release](https://github.com/DGTL-Solutions/mailcover/releases). Vor dem Ausführen prüfen, dass sie aus
+genau diesem Repo und Tag gebaut wurden ([cosign](https://docs.sigstore.dev/cosign/system_config/installation/)):
+
+```bash
+v=v2.0.0; f=mailcover-darwin-arm64
+for x in $f SHA256SUMS SHA256SUMS.sigstore.json; do
+  curl -fsSLO https://github.com/DGTL-Solutions/mailcover/releases/download/$v/$x
+done
+cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity "https://github.com/DGTL-Solutions/mailcover/.github/workflows/release.yml@refs/tags/$v" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+shasum -a 256 -c --ignore-missing SHA256SUMS
+install -m 0755 $f ~/.local/bin/mailcover
+```
+
+Oder selbst bauen, gleiches Ergebnis Byte für Byte: `TARGETS=darwin/arm64 ./deploy/release.sh`
+(braucht Go, die Version steht in `go.mod`).
+
+## Wie die Daten liegen
+
+- **Aliasse:** 130 Bit Zufall. Aus dem Alias leiten sich Fachnummer und Schlüssel ab, im Fach steht das Ziel
+  verschlüsselt. Gespeichert wird der Alias nirgends: Ohne ihn ist das Ziel nicht zu finden.
+- **Konten:** gefunden über einen Hash des öffentlichen SSH-Schlüssels, verschlüsselt damit. Darin
+  Guthaben, Hashes der bestätigten Adressen (Argon2id), zufällige Geräte-Etiketten. Kein Verweis auf Aliasse.
+- **Gutscheine:** werden erst beim Einlösen vermerkt, als Hash. Wer welchen Gutschein bezahlt hat, steht
+  nirgends; die Wallet sieht nur Zahlungen mit Zahl-ID.
+- **Eine Datei**, Plätze werden an Ort und Stelle überschrieben, Änderungen laufen über ein Journal.
+- **Pull:** je Mail eine `.age`-Datei auf einer eigenen Platte ohne Backup.
+
+Was wer trotzdem sieht, steht ehrlich im Bedrohungsmodell ([docs/v2-plan.md](docs/v2-plan.md), Abschnitt 3
+und 17).
+
+## Betrieb
+
+### Neue VM (Fedora CoreOS auf Proxmox)
 
 Die ganze VM steht in einer Butane-Datei: [deploy/fcos/mailcover.bu.in](deploy/fcos/mailcover.bu.in).
-Kein Container, kein Paketmanager: mailcover ist eine statische Datei, systemd sperrt sie ein
-(eigener Benutzer, System nur lesbar, nur das Recht auf Port 25). Firewall in der VM (nftables): rein 25 und
-22 (nur von `SSH_FROM`), raus 25, 53, 80/443, 123. Journal nur im RAM, keine Core Dumps,
-Updates automatisch über Zincati.
+mailcover läuft als statisches Programm unter systemd, die zwei Monero-Wallets (nur zum Ansehen) in Containern.
+Firewall in der VM (nftables), Journal nur im RAM, keine Core Dumps, Updates des Systems über Zincati.
 
 ```bash
-# auf dem Mac: Programm und Ignition bauen (braucht go und butane)
+# Ignition bauen (braucht gpg und butane). RELEASE_FPR: GPG-Schlüssel, der Release-Tags signiert.
 DOMAIN=mailcover.de IP=203.0.113.10/26 GW=203.0.113.1 MAC=00:50:56:xx:xx:xx \
-SSH_KEY=~/.ssh/id_ed25519.pub SSH_FROM=198.51.100.7 ./deploy/fcos/build.sh
+SSH_KEY=~/.ssh/id_ed25519.pub SSH_FROM=198.51.100.7 ADMIN=admin@example.org \
+NODE1=node1.example:18089:<ip>:<tls-sha256> NODE2=node2.example:18089:<ip>:<tls-sha256> \
+RELEASE_FPR=<40 hex> ./deploy/fcos/build.sh
 
-# auf den Proxmox-Host kopieren und VM anlegen (FCOS-Abbild "Proxmox VE", stable)
+# VM anlegen (zweite Platte für Pull, ohne Backup)
 scp deploy/fcos/out/mailcover.ign deploy/fcos/provision-vm.sh root@proxmox:/root/
-ssh root@proxmox ./provision-vm.sh 256 00:50:56:xx:xx:xx /root/mailcover.ign /pfad/fedora-coreos-…-proxmoxve.x86_64.qcow2
-
-# Programm in die VM (auch für Updates), dann einmalig init
-scp deploy/fcos/out/mailcover mailcoveradmin@vm:/tmp/
-ssh mailcoveradmin@vm 'sudo install -m 0755 /tmp/mailcover /usr/local/bin/ && sudo restorecon /usr/local/bin/mailcover'
-mc init                                               # Owner-Key aus deinem SSH-Schlüssel (deploy/mc)
-ssh mailcoveradmin@vm sudo mc dns 203.0.113.10        # Einträge setzen, DNSSEC an
+ssh root@proxmox ./provision-vm.sh <vmid> <mac> /root/mailcover.ign <fcos-proxmoxve.qcow2>
 ```
 
-Bei einem Update danach `sudo systemctl restart mailcover`.
-
-Voraussetzungen: eigene öffentliche IPv4 mit Port 25 rein und raus (Hetzner: Robot-Firewall und Freischaltung
-über den Support) und PTR auf den MX-Namen. Ohne Proxmox geht es auch mit `docker compose`:
-`docker compose run --rm mailcover init`, dann `docker compose up -d`.
-
-## Bedienung
-
-Vom eigenen Rechner mit [deploy/mc](deploy/mc) (nach `~/.local/bin/mc` kopieren, Host `mailcover` in `~/.ssh/config`):
+Beim ersten Start holt sich die VM das neueste signierte Release selbst (siehe Updates). Danach einmalig:
 
 ```bash
-mc new --to du@gmail.com          # neuer Alias
-mc off <alias>                    # löschen
-mc to <alias> --to neu@x.de       # Ziel ändern
-mc check <alias>                  # Ziel anzeigen
+mc init                                              # Datei anlegen, Owner-Key aus deinem SSH-Schlüssel
+printf '%s\n%s\n%s\n' <adresse> <viewkey> <höhe> | ssh mailcover sudo mc-wallet-setup
+# /etc/mailcover-pay.env füllen (Vorlage in der Datei), dann: sudo systemctl restart mailcover
 ```
 
-**Owner-Key aus dem SSH-Schlüssel:** `mc` lässt deinen SSH-Schlüssel einen festen Text unterschreiben, der
-SHA-256 der Unterschrift ist der Owner-Key. RSA- und Ed25519-Unterschriften sind deterministisch, es kommt
-immer derselbe Key heraus. Er wird nirgends gespeichert und geht nur per stdin an die VM. Wer den SSH-Schlüssel
-hat, kann Aliasse anlegen und löschen; der Server allein kann es nicht. Bei einer neuen VM: `mc init`.
+Voraussetzungen: öffentliche IPv4 mit Port 25 rein und raus (Hetzner: Freischaltung über den Support),
+PTR auf den MX-Namen, DNSSEC für die Domain.
 
-**Weitere Personen, nur mit SSH (z. B. iPhone-Kurzbefehl):** Der Benutzer `mcuser` darf per SSH genau zwei
-Befehle: `new <adresse>` und `off <alias>`. Er hat einen eigenen Owner-Platz; dessen Key liegt auf dem Server
-in `/etc/mailcover/owner-mcuser` (nur root), weil ein iPhone keinen Key ableiten kann.
+### Admin
+
+[deploy/mc](deploy/mc) nach `~/.local/bin/mc` kopieren, Host `mailcover` in `~/.ssh/config` (Port 2222,
+Benutzer `mailcoveradmin`, über den Proxmox-Host). Der Owner-Key wird bei jedem Aufruf aus deinem
+SSH-Schlüssel abgeleitet und nirgends gespeichert.
 
 ```bash
-mc owner add    # zeigt Platz und neuen Key einmal an; Key in /etc/mailcover/owner-mcuser in der VM legen
-# öffentlichen SSH-Schlüssel der Person mit "restrict " davor in /var/home/mcuser/.ssh/authorized_keys eintragen
-ssh mcuser@mx.mailcover.de "new sie@example.org"     # → neuer Alias
-ssh mcuser@mx.mailcover.de "off <alias>"
+mc new --to du@x.de          # Alias ohne Konto
+mc off <alias> | mc to <alias> --to neu@x.de | mc check <alias>
+mc account "<ssh-key>" <adresse> <n>   # Konto mit bestätigter Adresse und n Guthaben (z. B. fürs iPhone)
+mc voucher <n> <tage>        # Admin-Gutschein, lokal signiert, höchstens 90 Tage
+mc stats | mc version
+mc update --status | mc update --rollback
 ```
 
-Preis dafür: Wer die Platte stiehlt, kann mit diesem Key ablesen, wie viele Aliasse belegt sind. Jeder
-Schlüssel von `mcuser` kann jeden Alias löschen, den er kennt; Aliasse gehören keinem bestimmten Owner. Ziele und
-Aliasse bleiben geheim. Einer Person den Zugang entziehen: ihre Zeile aus `authorized_keys` löschen.
-Den ganzen SSH-Zugang abschalten: zusätzlich `mc owner off <platz>`. Bestehende Aliasse leiten weiter.
-Der Datenschlüssel der Belegungsliste bleibt dabei derselbe: Mit einer alten Kopie der Datei und dem
-entfernten Key ließe sich weiter die Anzahl ablesen, Ziele und Aliasse nicht. Bis zu 8 Owner-Plätze, leere sehen aus wie Zufall.
+### Updates
 
-Fertiger iPhone-Kurzbefehl: `deploy/ios/neue-tarn-adresse.shortcut.plist`. Am Mac mit iCloud signieren und per
-AirDrop schicken; beim Import fragt er nach der echten Adresse.
-Danach im Schritt „Skript über SSH ausführen“ den öffentlichen Schlüssel teilen und wie oben eintragen.
-
-```sh
-cp deploy/ios/neue-tarn-adresse.shortcut.plist k.shortcut   # sign liest nur Dateien mit Endung .shortcut
-shortcuts sign --mode anyone --input k.shortcut --output "Neue Tarn-Adresse.shortcut"
-```
-
-**Backup:** Die VM läuft im Proxmox-Backup mit Verschlüsselung und kurzer Aufbewahrung (z. B. 7 Tage, damit
-gelöschte Aliasse bald auch aus den Backups verschwinden). Zurück: VM wiederherstellen, fertig. Einzeln geht auch:
-eine gesicherte `aliases.bin` als `/var/lib/mailcover/aliases.bin` ablegen (Besitzer `mailcover`, 0600) und
-mailcover neu starten, die Owner-Keys stecken in der Datei.
-
-**Neue VM, alte weg, kein Backup:** jeden Alias aus Bitwarden wieder eintragen,
-`mc new --to du@gmail.com <alias>`. Ohne `MAILCOVER_OWNER_KEY` (Docker, direkter Aufruf)
-würfelt `init` einen Owner-Key und zeigt ihn einmal an.
-
-## Docker (Alternative)
-
-`FROM scratch`, nur das statische Programm und die CA-Zertifikate. UID 65532, rootless, `read_only`,
-`cap_drop: ALL`, `no-new-privileges`, keine Docker-Logs. Beschreibbar ist nur das Volume mit Tabelle und
-TLS-Schlüssel.
-
-TLS 1.3 bietet `X25519MLKEM768` an, SSH erlaubt nur `mlkem768x25519` und Verwandte.
-
-## Bewusst nicht drin
-
-Weboberfläche, Konten, Bitwarden-API, Antworten unter dem Alias, Spamfilter, Statistiken, Logs.
-
-## Offen
-
-* DANE ausgehend: Ziele, die nur per DANE erreichbar sind, bekommen derzeit `451`.
-* MTA-STS-Policies liegen nur im RAM; nach einem Neustart greift der Schutz erst nach dem nächsten Abruf.
-* Homelab ohne öffentliche IP: blindes Gateway über WireGuard.
-* Eigener DNS-Resolver mit DNSSEC (Unbound).
-* SPF/DMARC eingehend prüfen, gefälschte Absender ablehnen.
-* Öffentliche Version mit Selbstbedienung über SSH und Bezahlung mit Monero: [docs/v2-plan.md](docs/v2-plan.md).
-
-## Für Nicht-Informatiker
-
-[docs/mailcover-einfach-erklaert.excalidraw](docs/mailcover-einfach-erklaert.excalidraw), in [excalidraw.com](https://excalidraw.com) öffnen.
-
-## Entwicklung
+Ein Release entsteht nur aus einem vom Owner signierten Tag:
 
 ```bash
-go test -race ./...
+git tag -s v2.0.1 -m v2.0.1 && git push origin v2.0.1
 ```
 
-Lizenz: AGPL-3.0
+Der Workflow [release.yml](.github/workflows/release.yml) testet, baut reproduzierbar und signiert die
+Prüfsummen über Sigstore. Die VM prüft alle 15 Minuten (`mc-update`) und spielt ein Release nur ein, wenn
+
+1. der Tag mit dem GPG-Schlüssel aus `RELEASE_FPR` signiert ist,
+2. die Prüfsummen vom Release-Workflow genau dieses Tags signiert sind (öffentlich im Log Rekor),
+3. ihr eigener Build aus dem Tag (feste Go-Version, fester Container) denselben SHA-256 ergibt.
+
+Danach Neustart und Prüfung von Port 25 und 22. Kommt der Dienst nicht hoch, geht es automatisch zurück
+auf das vorige Programm, und der Tag wird nicht wieder versucht. Die Datei bleibt bei jedem Update erhalten.
+Ein kompromittiertes CI oder ein gestohlener GitHub-Zugang allein bringt so nichts auf den Server.
+
+Vergleichen, ob ein Release zum Quellcode passt: `./deploy/release.sh --check v2.0.1`.
+
+Die Website unter `site/` geht bei jedem Push auf `main` automatisch live ([site.yml](.github/workflows/site.yml)).
+
+## Lizenz
+
+AGPL-3.0, siehe [LICENSE](LICENSE).
