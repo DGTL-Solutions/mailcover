@@ -125,11 +125,11 @@
   <footer><a href="/impressum">Impressum</a> · <a href="/datenschutz">Datenschutz</a> · <a href="/agb">AGB</a></footer>
 </main>
 <script>
-// Aliasse bestehen aus a-z und 2-7 (Base32), gewürfelt mit dem Zufall des Browsers
+// Aliases consist of a-z and 2-7 (Base32), rolled with the browser's randomness
 const hero = document.querySelector(".hero"), out = document.getElementById("alias");
 const ABC = "abcdefghijklmnopqrstuvwxyz234567";
 const rand = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (x) => ABC[x & 31]).join("");
-// Die Zieladresse in einzelne Zeichen zerlegen, damit sie sich am Ende in Luft auflösen kann
+// Split the target address into single characters so it can vanish into thin air at the end
 const t = hero.querySelector(".t"), bits = [];
 for (const c of t.textContent) {
   const s = document.createElement("span");
@@ -138,7 +138,7 @@ for (const c of t.textContent) {
 }
 t.replaceChildren(...bits);
 bits.push(hero.querySelector(".ok"));
-// Der Strich besteht aus Stücken: er wächst nach unten und zerfällt danach
+// The line is made of pieces: it grows downwards and then falls apart
 const segs = [...hero.querySelectorAll(".flow i")];
 segs.forEach((g, i) => g.style.setProperty("--s", i * 0.06 + "s"));
 bits.push(...segs);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Baut aus index.html, impressum.html, datenschutz.html und agb.html einen Cloudflare Worker (ein Modul, keine Abhängigkeiten).
+"""Builds a Cloudflare Worker (one module, no dependencies) from index.html, impressum.html, datenschutz.html and agb.html.
 
     python3 site/build-worker.py > /tmp/worker.js
 """
@@ -8,9 +8,9 @@ import base64, hashlib, json, pathlib, re
 here = pathlib.Path(__file__).parent
 pages = {"/": (here / "index.html").read_text()}
 pages.update({"/" + n: (here / (n + ".html")).read_text() for n in ("impressum", "datenschutz", "agb")})
-# Alte Pfade leiten weiter
+# Old paths redirect
 moved = {"/privacy": "/datenschutz", "/imprint": "/impressum", "/terms": "/agb"}
-# Nur die eigenen Inline-Skripte sind erlaubt, über ihren Hash in der CSP
+# Only our own inline scripts are allowed, via their hash in the CSP
 hashes = sorted({"'sha256-" + base64.b64encode(hashlib.sha256(m.encode()).digest()).decode() + "'"
                  for html in pages.values() for m in re.findall(r"<script>(.*?)</script>", html, re.S)})
 script_src = "script-src " + " ".join(hashes) + "; " if hashes else ""
