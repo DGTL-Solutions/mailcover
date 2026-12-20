@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func untar(t *testing.T, b []byte) map[string][]byte {
@@ -318,5 +320,149 @@ func TestPullPerSender(t *testing.T) {
 	}
 	if c, _ := s.store("198.51.100.1", target, make([]byte, 3000)); c != 250 {
 		t.Fatalf("anderer Absender: %d", c)
+	}
+}
+
+// pullAccount legt ein Konto mit Pull an und legt eine Mail von size Byte in sein Postfach.
+func pullAccount(f *flow, height uint64, size int) device {
+	f.t.Helper()
+	dev := newDevice()
+	v := regexp.MustCompile(`p-[a-z2-7]{26}`).FindString(f.must(dev, "buy pull"))
+	f.pay(v, 90_000_000_000, height)
+	f.must(dev, "redeem "+v)
+	s, err := f.db.Whoami(dev.signer.PublicKey().Marshal())
+	if err != nil || !s.Has {
+		f.t.Fatal(err)
+	}
+	if err := f.boxes.Store(pullBox(s.Acct), make([]byte, size), time.Now()); err != nil {
+		f.t.Fatal(err)
+	}
+	return dev
+}
+
+// startPull startet pull und liefert stdout, ohne zu lesen. Fertig wird geschlossen, wenn die Sitzung endet.
+func startPull(f *flow, dev device) (io.Reader, <-chan error) {
+	f.t.Helper()
+	c, err := ssh.Dial("tcp", f.sshAddr, &ssh.ClientConfig{
+		User: "egal", Auth: []ssh.AuthMethod{ssh.PublicKeys(dev.signer)},
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { c.Close() })
+	s, _ := c.NewSession()
+	out, _ := s.StdoutPipe()
+	if err := s.Start("pull"); err != nil {
+		f.t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Wait() }()
+	return out, done
+}
+
+func (b *Boxes) running() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.pulls
+}
+
+func waitRunning(t *testing.T, b *Boxes, n int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); b.running() != n; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d Abrufe statt %d", b.running(), n)
+		}
+	}
+}
+
+func shortPull(t *testing.T, idle, max time.Duration) {
+	oi, om := pullIdle, pullMax
+	pullIdle, pullMax = idle, max
+	t.Cleanup(func() { pullIdle, pullMax = oi, om })
+}
+
+// Wer nicht liest, hält keinen der gemeinsamen Abruf-Plätze: Nach pullIdle ohne Fortschritt ist
+// die Verbindung zu, andere Postfächer kommen dran.
+func TestPullStalledClientFreesSlot(t *testing.T) {
+	shortPull(t, time.Second, time.Minute)
+	f := newFlow(t)
+	other := pullAccount(f, 990, 1000)
+	// Mehr als das SSH-Fenster (2 MiB): Der Server bleibt im Schreiben hängen
+	var devs []device
+	for i := range pullPulls {
+		devs = append(devs, pullAccount(f, uint64(980+i), 3<<20))
+	}
+	var stalled []<-chan error
+	for _, dev := range devs {
+		_, done := startPull(f, dev)
+		stalled = append(stalled, done)
+	}
+	waitRunning(t, f.boxes, pullPulls)
+	f.fails(other, "pull", errPullBusy.Error())
+
+	start := time.Now()
+	for _, done := range stalled {
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("hängender Abruf endete ohne Fehler")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("hängender Abruf hält seinen Platz")
+		}
+	}
+	waitRunning(t, f.boxes, 0)
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("Platz erst nach %v frei", d)
+	}
+	if raw, _ := f.raw(other, "pull"); len(untar(t, raw)) != 1 {
+		t.Fatal("anderes Postfach bekommt seine Mail nicht")
+	}
+}
+
+// Wer langsam, aber stetig liest, wird nicht abgeschnitten, auch wenn eine Mail länger als pullIdle dauert.
+func TestPullSlowReaderFinishes(t *testing.T) {
+	shortPull(t, 300*time.Millisecond, time.Minute)
+	f := newFlow(t)
+	out, done := startPull(f, pullAccount(f, 980, 3<<20))
+	// Etwa 1,6 MB/s: Bis der Server die Mail los ist (1 MB über dem Fenster), vergehen etwa 0,6 s
+	var got bytes.Buffer
+	buf := make([]byte, 32<<10)
+	start := time.Now()
+	for {
+		n, err := out.Read(buf)
+		got.Write(buf[:n])
+		if err != nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("abgeschnitten nach %v: %v", time.Since(start), err)
+	}
+	if time.Since(start) < time.Second {
+		t.Fatal("zu schnell gelesen, prüft nichts")
+	}
+	files := untar(t, got.Bytes())
+	if len(files) != 1 {
+		t.Fatalf("%d Dateien", len(files))
+	}
+}
+
+// Auch wer stetig liest, hat höchstens pullMax.
+func TestPullMax(t *testing.T) {
+	shortPull(t, time.Minute, 500*time.Millisecond)
+	f := newFlow(t)
+	out, done := startPull(f, pullAccount(f, 980, 3<<20))
+	buf := make([]byte, 16<<10)
+	for {
+		if _, err := out.Read(buf); err != nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := <-done; err == nil {
+		t.Fatal("Abruf lief über pullMax")
 	}
 }
