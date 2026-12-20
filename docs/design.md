@@ -25,7 +25,8 @@ mail address, statistics, logs, spam filters with content inspection.
 | Admin | OpenSSH on port 2222, only from the Proxmox host |
 | Disk | No full disk encryption (too cumbersome to operate). The protection lies in the files themselves |
 | Payment | Monero via vouchers, one-time payment, no subscription |
-| Prices | 20 aliases 5 €, 100 aliases 15 €. Fixed in XMR, admin adjusts occasionally |
+| Monero | 20 aliases 5 €, 100 aliases 15 €. Fixed in XMR, admin adjusts occasionally |
+| Apple (Germany) | 100 aliases 4.99 €, 500 aliases 14.99 €. Older transactions retain their original credit amounts. |
 | Credit | One point per alias created, deleting refunds nothing |
 | Confirmation | The user sends a mail to mailcover, checked via DKIM. mailcover never sends mails of its own |
 | Targets | An alias forwards only to a confirmed address of its account, at most 3 per account |

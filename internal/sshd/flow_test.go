@@ -77,7 +77,11 @@ func newFlow(t *testing.T) *flow {
 		t.Fatal(err)
 	}
 	f.apple = testutil.NewApplePKI(t, true, true)
-	apple := appstore.New("de.mailcover.app", map[string]uint32{"de.mailcover.app.credits20": 20}, false).WithRoots(f.apple.Roots)
+	apple := appstore.New("de.mailcover.app", map[string]uint32{
+		"de.mailcover.app.credits20":  20,
+		"de.mailcover.app.aliases100": 100,
+		"de.mailcover.app.aliases500": 500,
+	}, false).WithRoots(f.apple.Roots)
 	d := &SSHD{DB: db, Pay: pay, Codes: codes, Domain: "mailcover.test", Host: "ssh.mailcover.test", Version: "test", Keys: keys, NewPerMin: 1000, Boxes: f.boxes, Apple: apple, API: "https://api.mailcover.test"}
 	sl, _ := net.Listen("tcp", "127.0.0.1:0")
 	t.Cleanup(func() { sl.Close() })
@@ -471,6 +475,17 @@ func TestRedeemApple(t *testing.T) {
 	f.fails(me, "redeem-apple "+jws, "already redeemed")
 	f.fails(other, "redeem-apple "+jws, "already redeemed")
 	f.fails(other, "status", "no account")
+	// Both new packages top up the same account and still count only once.
+	for _, tc := range []struct{ id, sku, want string }{
+		{"1000000004", "aliases100", "credits: 120"},
+		{"1000000005", "aliases500", "credits: 620"},
+	} {
+		receipt := f.apple.Sign(t, tx(tc.id, "de.mailcover.app."+tc.sku))
+		if got := strings.TrimSpace(f.must(me, "redeem-apple "+receipt)); got != tc.want {
+			t.Fatalf("%s: got %q", tc.sku, got)
+		}
+		f.fails(other, "redeem-apple "+receipt, "already redeemed")
+	}
 	// Signed by someone else
 	foreign := testutil.NewApplePKI(t, true, true).Sign(t, tx("1000000002", "de.mailcover.app.credits20"))
 	f.fails(other, "redeem-apple "+foreign, "not a valid App Store purchase")

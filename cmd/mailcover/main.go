@@ -339,7 +339,11 @@ func loadApple() *appstore.Verifier {
 	if b == "" {
 		return nil
 	}
-	return appstore.New(b, map[string]uint32{b + ".credits20": 20, b + ".credits100": 100}, os.Getenv("MAILCOVER_APPLE_SANDBOX") == "1")
+	return appstore.New(b, map[string]uint32{
+		// Unfinished purchases from older builds keep their original entitlement.
+		b + ".credits20": 20, b + ".credits100": 100,
+		b + ".aliases100": 100, b + ".aliases500": 500,
+	}, os.Getenv("MAILCOVER_APPLE_SANDBOX") == "1")
 }
 
 // loadPay reads the payment settings from the environment. Without address and prices nothing is sold.

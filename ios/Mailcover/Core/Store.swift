@@ -20,7 +20,7 @@ final class Store {
     private var listening = false
     private static var ids: [String] {
         let bundle = Bundle.main.bundleIdentifier ?? "de.mailcover.app"
-        return [bundle + ".credits20", bundle + ".credits100"]
+        return [bundle + ".aliases100", bundle + ".aliases500"]
     }
 
     /// Loads the products and starts handing over purchases that are not counted yet.
@@ -66,9 +66,9 @@ final class Store {
         }
     }
 
-    /// Answers after which sending again can't help.
+    /// A server rollback can temporarily make a new product unknown. Keep it pending.
     nonisolated static func final(_ message: String) -> Bool {
-        ["this purchase was already redeemed", "not a valid App Store purchase", "unknown product",
+        ["this purchase was already redeemed", "not a valid App Store purchase",
          "this purchase was refunded", "this purchase is too old", "test purchases are not accepted"]
             .contains { message.hasPrefix($0) }
     }
@@ -85,7 +85,7 @@ struct BuyCreditsView: View {
             #if DEBUG
             if model.demo && store.products.isEmpty {
                 // Screenshots: the buttons as the App Store shows them, without StoreKit
-                ForEach([("20 Aliases", "€4.99"), ("100 Aliases", "€14.99")], id: \.0) { name, price in
+                ForEach([("100 Email Aliases", "€4.99"), ("500 Email Aliases", "€14.99")], id: \.0) { name, price in
                     Button {} label: {
                         HStack { Text(name); Spacer(); Text(price) }
                     }

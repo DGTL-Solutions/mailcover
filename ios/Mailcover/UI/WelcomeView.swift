@@ -27,7 +27,7 @@ struct WelcomeView: View {
                     .font(.subheadline)
 
                     VStack(spacing: 8) {
-                        BuyCreditsView(note: "Paid once, through Apple. Apple knows who paid; we only learn that a package was paid.")
+                        BuyCreditsView(note: "Pay once through Apple. Create up to 20 aliases a day. Apple knows who paid. We only see the purchase.")
                         NavigationLink { RedeemView() } label: { Text("Redeem a voucher") }
                             .buttonStyle(.monoOutline)
                         NavigationLink { JoinView() } label: { Text("Use my account from another device") }
