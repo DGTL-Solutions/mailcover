@@ -621,3 +621,61 @@ func TestMoneroTwoWallets(t *testing.T) {
 		t.Fatalf("%d %d", sum, first)
 	}
 }
+
+// Hängt eine Wallet hinterher (ihr Node ist ausgefallen), heißt es „noch nicht bereit“, nie „nicht bezahlt“.
+func TestCheckWalletBehind(t *testing.T) {
+	fa, wa := newFakeWallet(t)
+	fb, wb := newFakeWallet(t)
+	v := "g20-" + randB32(16)
+	pid := paymentID(v)
+	fa.height, fb.height = 1000, 1000-maxLag-1
+	fa.payments = "[" + bulkJSON(hex.EncodeToString(pid[:]), txA, 15_000_000_000, 990, 0, 0) + "]"
+	p := &Pay{Wallets: [2]*Wallet{wa, wb}}
+	if _, _, err := p.Check(ctx5(t), v, time.Now()); err != errNotReady {
+		t.Fatalf("%v, erwartet errNotReady", err)
+	}
+}
+
+// Viele gleichzeitige Einlösungen erfundener Gutscheine fragen die Wallets nur einmal.
+func TestCheckSharesWalletRound(t *testing.T) {
+	fa, wa := newFakeWallet(t)
+	fb, wb := newFakeWallet(t)
+	fa.height, fb.height = 1000, 1000
+	p := &Pay{Wallets: [2]*Wallet{wa, wb}}
+	ctx := ctx5(t)
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			if _, _, err := p.Check(ctx, "g20-"+randB32(16), time.Now()); err != errNotPaid {
+				t.Errorf("%v, erwartet errNotPaid", err)
+			}
+		})
+	}
+	wg.Wait()
+	if _, _, err := p.Check(ctx, "g20-"+randB32(16), time.Now()); err != errNotPaid {
+		t.Fatalf("%v, erwartet errNotPaid", err)
+	}
+	for i, f := range []*fakeWallet{fa, fb} {
+		f.mu.Lock()
+		for _, m := range []string{"get_height", "get_bulk_payments", "incoming_transfers"} {
+			if f.calls[m] != 1 {
+				t.Errorf("wallet %d: %s %d mal, erwartet einmal", i, m, f.calls[m])
+			}
+		}
+		f.mu.Unlock()
+	}
+}
+
+// Auch die Anzeige im Assistenten sagt bei hängender Wallet „nicht bereit“ statt „noch keine Zahlung“.
+func TestProgressWalletBehind(t *testing.T) {
+	fa, wa := newFakeWallet(t)
+	fb, wb := newFakeWallet(t)
+	v := "g20-" + randB32(16)
+	pid := paymentID(v)
+	fa.height, fb.height = 1000, 1000-maxLag-1
+	fa.payments = "[" + bulkJSON(hex.EncodeToString(pid[:]), txA, 15_000_000_000, 990, 0, 0) + "]"
+	p := &Pay{Wallets: [2]*Wallet{wa, wb}}
+	if _, err := p.Progress(ctx5(t), v); err != errNotReady {
+		t.Fatalf("%v, erwartet errNotReady", err)
+	}
+}
