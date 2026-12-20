@@ -313,10 +313,10 @@ nur ihn über 127.0.0.1:53. Kein zentraler Resolver sieht so, welche Domains mai
 |---|---|
 | zugestellte Mails pro Alias | 50 pro Stunde |
 | zugestellte Mails pro Zieladresse | 300 pro Stunde |
-| gleichzeitige Zustellungen pro Zieladresse, pro MX-IP, gesamt | 1, 1, 16 |
+| gleichzeitige Zustellungen pro Zieladresse, pro MX-IP, pro Absender-IP (IPv6 je /64), gesamt | 1, 1, 2, 16 |
 | Speicher für Mails in Zustellung | 256 MB, Plätze nach Größe vergeben |
 | Zustellfrist pro MX, gesamt | 2 Min., 5 Min. |
-| Abbruch bei zu langsamem Ziel | unter 1 KB/s nach 30 s |
+| Abbruch bei zu langsamem Ziel oder Absender (DATA) | unter 1 KB/s nach 30 s |
 | neue Aliasse pro Konto | 20 pro Tag |
 | `buy`, `redeem`, `link <code>` pro IP | je 10 pro Stunde |
 | `verify` pro Konto | 5 pro Tag |

@@ -37,16 +37,24 @@ type Server struct {
 	Relay     interface {
 		Deliver(context.Context, string, []byte) error
 	}
-	conns     chan struct{}
-	inflight  chan struct{}
-	mem       budget
-	busy      busySet // je Zieladresse höchstens eine Zustellung
-	mu        sync.Mutex
-	perIP     map[string]int
-	hourly    *window
-	pullBytes *window // Pull-Bytes je Absender-IP und Stunde
-	cmdTimout time.Duration
+	conns      chan struct{}
+	inflight   chan struct{}
+	mem        budget
+	busy       busySet // je Zieladresse höchstens eine Zustellung
+	mu         sync.Mutex
+	perIP      map[string]int
+	hourly     *window
+	pullBytes  *window       // Pull-Bytes je Absender-IP und Stunde
+	cmdTimout  time.Duration // Frist je Befehl in einer Transaktion
+	idleTimout time.Duration // Frist je Befehl außerhalb einer Transaktion
+	mailTimout time.Duration // bis zum ersten MAIL, danach gilt die volle Sitzungsdauer
+	dataGrace  time.Duration // danach muss DATA mit minDataRate ankommen
 }
+
+const (
+	dataPerIP   = 2    // gleichzeitige Mails im Empfang je Absender (IPv6 je /64), die Platz und Speicher halten
+	minDataRate = 1024 // Byte pro Sekunde, die ein Absender in DATA nach dataGrace mindestens schickt
+)
 
 func (s *Server) init() {
 	if s.MaxConns == 0 {
@@ -79,6 +87,15 @@ func (s *Server) init() {
 	}
 	if s.cmdTimout == 0 {
 		s.cmdTimout = 5 * time.Minute
+	}
+	if s.idleTimout == 0 {
+		s.idleTimout = time.Minute
+	}
+	if s.mailTimout == 0 {
+		s.mailTimout = 2 * time.Minute
+	}
+	if s.dataGrace == 0 {
+		s.dataGrace = 30 * time.Second
 	}
 	s.conns = make(chan struct{}, s.MaxConns)
 	s.inflight = make(chan struct{}, s.Inflight)
@@ -127,24 +144,35 @@ func (s *Server) accept(c net.Conn) {
 		fmt.Fprintf(c, "421 4.3.2 %s busy\r\n", s.Hostname)
 		return
 	}
-	s.mu.Lock()
-	if s.perIP[ip] >= s.MaxPerIP {
-		s.mu.Unlock()
+	if !s.hold(ip, s.MaxPerIP) {
 		fmt.Fprintf(c, "421 4.7.0 %s too many connections\r\n", s.Hostname)
 		return
 	}
-	s.perIP[ip]++
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		if s.perIP[ip]--; s.perIP[ip] <= 0 {
-			delete(s.perIP, ip)
-		}
-		s.mu.Unlock()
-	}()
-	end := time.Now().Add(30 * time.Minute) // harte Obergrenze pro Sitzung
+	defer s.release(ip)
+	now := time.Now()
+	// Bis zum ersten MAIL (das TLS verlangt) nur kurz, danach die harte Obergrenze pro Sitzung
+	end := now.Add(s.mailTimout)
 	c.SetWriteDeadline(end)
-	(&session{s: s, conn: c, end: end, ip: ipKey(c.RemoteAddr())}).run()
+	(&session{s: s, conn: c, end: end, full: now.Add(30 * time.Minute), ip: ipKey(c.RemoteAddr())}).run()
+}
+
+// hold zählt eine Belegung je Schlüssel, höchstens max gleichzeitig.
+func (s *Server) hold(key string, max int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.perIP[key] >= max {
+		return false
+	}
+	s.perIP[key]++
+	return true
+}
+
+func (s *Server) release(key string) {
+	s.mu.Lock()
+	if s.perIP[key]--; s.perIP[key] <= 0 {
+		delete(s.perIP, key)
+	}
+	s.mu.Unlock()
 }
 
 type session struct {
@@ -163,6 +191,7 @@ type session struct {
 	hasRcpt  bool
 	errCount int
 	end      time.Time // Ende der Sitzung, gilt für jede Lese-Frist
+	full     time.Time // Ende der Sitzung ab dem ersten MAIL
 	ip       string    // Absender, IPv6 je /64
 	err      error     // Schreibfehler: Sitzung beenden
 }
@@ -195,7 +224,11 @@ func (ss *session) setConn(c net.Conn) {
 
 // readLine liest höchstens 4 KB pro Zeile, längere Zeilen beenden die Sitzung.
 func (ss *session) readLine() (string, error) {
-	ss.readDeadline(ss.s.cmdTimout)
+	if ss.mail {
+		ss.readDeadline(ss.s.cmdTimout)
+	} else {
+		ss.readDeadline(ss.s.idleTimout)
+	}
 	line, err := ss.br.ReadSlice('\n')
 	if err != nil {
 		return "", err
@@ -283,6 +316,10 @@ func (ss *session) run() {
 					}
 				}
 				ss.mail = true
+				if ss.end.Before(ss.full) {
+					ss.end = ss.full
+					ss.conn.SetWriteDeadline(ss.end)
+				}
 				ss.reply(250, "2.1.0 OK")
 			}
 		case "RCPT":
@@ -355,6 +392,13 @@ func (ss *session) data() {
 		if strings.HasPrefix(ss.target, pullPrefix) {
 			need *= 2 // Klartext und Chiffretext liegen kurz gleichzeitig im Speicher
 		}
+		// Ein Absender allein kann nicht alle Plätze und den ganzen Speicher halten
+		key := "d:" + ss.ip
+		if !s.hold(key, dataPerIP) {
+			ss.reply(451, "4.3.2 Try again later")
+			return
+		}
+		defer s.release(key)
 		select {
 		case s.inflight <- struct{}{}:
 			defer func() { <-s.inflight }()
@@ -389,8 +433,12 @@ func (ss *session) data() {
 		hdr = len(buf.b)
 	}
 	ss.reply(354, "End data with <CR><LF>.<CR><LF>")
-	ss.readDeadline(10 * time.Minute)
-	bare, err := readData(ss.br, w)
+	now := time.Now()
+	end := now.Add(10 * time.Minute)
+	if end.After(ss.end) {
+		end = ss.end
+	}
+	bare, err := readData(&pacedData{br: ss.br, conn: ss.conn, start: now.Add(s.dataGrace), end: end}, w)
 	switch {
 	case err != nil:
 		ss.err = err
@@ -476,7 +524,7 @@ func (s *Server) confirm(kind int, rcpt string, sender bool, msg []byte) (int, s
 // readData liest den DATA-Teil bis zur Zeile ".", streng nach RFC 5321: Zeilenende nur CRLF.
 // Die Mail geht mit LF-Zeilenenden und ohne Punkt-Maskierung an w. bare meldet nackte CR oder LF;
 // die Mail wird dann zu Ende gelesen, damit das Protokoll synchron bleibt, aber nicht zugestellt.
-func readData(r *bufio.Reader, w io.Writer) (bare bool, err error) {
+func readData(r io.ByteReader, w io.Writer) (bare bool, err error) {
 	out := make([]byte, 0, 4096)
 	bol, dot, cr := true, false, false // Zeilenanfang, Zeile bisher nur ".", CR gesehen
 	for {
@@ -517,6 +565,28 @@ func readData(r *bufio.Reader, w io.Writer) (bare bool, err error) {
 			out = out[:0]
 		}
 	}
+}
+
+// pacedData bricht DATA ab, wenn nach der Schonfrist weniger als minDataRate ankommt.
+// So hält niemand Platz und Speicher, ohne die Mail auch zu schicken.
+type pacedData struct {
+	br    *bufio.Reader
+	conn  net.Conn
+	start time.Time // Ende der Schonfrist
+	end   time.Time // späteste Frist
+	n     int64
+}
+
+func (p *pacedData) ReadByte() (byte, error) {
+	if p.br.Buffered() == 0 {
+		dl := p.start.Add(time.Duration(p.n) * time.Second / minDataRate)
+		if dl.After(p.end) {
+			dl = p.end
+		}
+		p.conn.SetReadDeadline(dl)
+	}
+	p.n++
+	return p.br.ReadByte()
 }
 
 const (
@@ -647,6 +717,7 @@ func (s *Server) deliver(target string, msg []byte) (int, string) {
 }
 
 // capped sammelt die Mail bis zur Größengrenze und verwirft den Rest (das Protokoll muss weiterlaufen).
+// Der Puffer entsteht beim ersten Schreiben einmal in voller Größe: So liegt nie mehr im Speicher als reserviert.
 type capped struct {
 	b    []byte
 	max  int64
@@ -655,6 +726,11 @@ type capped struct {
 
 func (c *capped) Write(p []byte) (int, error) {
 	if !c.over {
+		if int64(cap(c.b)) < c.max {
+			b := make([]byte, len(c.b), c.max)
+			copy(b, c.b)
+			c.b = b
+		}
 		if int64(len(c.b)+len(p)) > c.max {
 			c.over = true
 			clear(c.b)

@@ -142,9 +142,11 @@ type rig struct {
 	alias string
 	dir   string
 	key   []byte
+	srv   *Server
+	l     *ipListener
 }
 
-func setup(t *testing.T, mx *fakeMX) *rig {
+func setup(t *testing.T, mx *fakeMX, opts ...func(*Server)) *rig {
 	t.Helper()
 	pool, leaf := testPKI(t, "mx.target.test")
 	mx.cert = leaf
@@ -178,16 +180,20 @@ func setup(t *testing.T, mx *fakeMX) *rig {
 		DB:    db,
 		Codes: NewCodes(),
 	}
+	for _, o := range opts {
+		o(srv)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go srv.WatchDB(ctx) // lädt neu wie im Betrieb
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	raw, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
+	l := &ipListener{Listener: raw}
 	t.Cleanup(func() { l.Close() })
 	go srv.Serve(l)
-	return &rig{addr: l.Addr().String(), mx: mx, alias: alias, dir: dir, key: key}
+	return &rig{addr: l.Addr().String(), mx: mx, alias: alias, dir: dir, key: key, srv: srv, l: l}
 }
 
 func dialTLS(t *testing.T, addr string) *smtp.Client {
