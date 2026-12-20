@@ -103,6 +103,7 @@ und 17).
 Die ganze VM steht in einer Butane-Datei: [deploy/fcos/mailcover.bu.in](deploy/fcos/mailcover.bu.in).
 mailcover läuft als statisches Programm unter systemd, die zwei Monero-Wallets (nur zum Ansehen) in Containern.
 Firewall in der VM (nftables), Journal nur im RAM, keine Core Dumps, Updates des Systems über Zincati.
+Die Container für Unbound und Tor baut die VM jede Woche mit frischen Fedora-Paketen neu.
 
 ```bash
 # Ignition bauen (braucht gpg und butane). RELEASE_FPR: GPG-Schlüssel, der Release-Tags signiert.
