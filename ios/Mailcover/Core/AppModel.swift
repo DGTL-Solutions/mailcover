@@ -42,6 +42,10 @@ final class AppModel {
     let demo = ProcessInfo.processInfo.arguments.contains("-demo")
 
     private func showDemo() {
+        if ProcessInfo.processInfo.arguments.contains("-welcome") {
+            phase = .welcome
+            return
+        }
         let day: TimeInterval = 86400
         vault = Vault(aliases: [
             .init(address: "k3p7x2qvmd4l7wjt5n2bh6rcza@mailcover.de", label: "Bike shop", forwardsTo: "me@example.com", created: .now - 2 * day),

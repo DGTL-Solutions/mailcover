@@ -82,6 +82,18 @@ struct BuyCreditsView: View {
 
     var body: some View {
         VStack(spacing: 10) {
+            #if DEBUG
+            if model.demo && store.products.isEmpty {
+                // Screenshots: the buttons as the App Store shows them, without StoreKit
+                ForEach([("20 Aliases", "€4.99"), ("100 Aliases", "€14.99")], id: \.0) { name, price in
+                    Button {} label: {
+                        HStack { Text(name); Spacer(); Text(price) }.padding(.horizontal, 6).frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .controlSize(.large)
+                }
+            }
+            #endif
             ForEach(store.products) { product in
                 Button {
                     Task { await store.buy(product, model) }
@@ -102,7 +114,7 @@ struct BuyCreditsView: View {
                 .controlSize(.large)
                 .disabled(store.buying != nil)
             }
-            if let note, !store.products.isEmpty {
+            if let note, !store.products.isEmpty || model.demo {
                 Text(note)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
