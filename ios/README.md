@@ -1,6 +1,6 @@
 # mailcover for iPhone and iPad
 
-The same account as `ssh ssh.mailcover.de`, as an app. SwiftUI only, no third-party packages, iOS and iPadOS 26.1 and later.
+The same account as `ssh ssh.mailcover.de`, as an app. SwiftUI only, no third-party packages, iOS and iPadOS 26.1 and later. Black and white like mailcover.de, with the same opening animation.
 
 - **Its own SSH client** ([`Core/SSH`](Mailcover/Core/SSH)), made of Network.framework and CryptoKit: post-quantum key exchange (`mlkem768x25519-sha256`, falling back to `curve25519-sha256`), `aes256-gcm@openssh.com`, and a pinned `ssh-ed25519` host key. A server with a different key never receives anything.
 - **The key is the account.** It is generated on first launch and stored in this device's keychain only. It never goes to iCloud Keychain or a backup. A new phone joins with a link code.
@@ -20,3 +20,10 @@ xcrun swift Scripts/GenerateIcon.swift  # redraws the app icon
 Tests: `xcodebuild -project Mailcover.xcodeproj -scheme Mailcover -destination 'platform=iOS Simulator,name=iPhone 17' test`.
 
 The bundle ID is set only in `project.yml` (`MAILCOVER_BUNDLE_ID`). The account key is kept in the app group `group.<bundle ID>`, so it survives a transfer of the app to another developer account.
+
+## Release
+
+`DIST_CERT_DIR=<folder with dist.key and dist.pem> Scripts/release-appstore.sh` builds, signs with rcodesign and uploads to TestFlight. It reads the App Store Connect API key from `~/.appstoreconnect/asc.env`. `UPLOAD=0` only builds the `.ipa`. The app has to exist in App Store Connect first, and the app group `group.<bundle ID>` has to be assigned to the App ID in the developer portal.
+
+Screenshots and UI checks: launch with `-demo` (Debug builds only). This shows a made-up account and never contacts the server.
+

@@ -24,11 +24,33 @@ final class AppModel {
     init(vault: Vault = .load()) {
         self.vault = vault
         phase = UserDefaults.standard.bool(forKey: "hasAccount") ? .ready : .starting
+        #if DEBUG
+        if demo { showDemo() }
+        #endif
     }
+
+    #if DEBUG
+    /// Launched with -demo (screenshots, UI checks): a made-up account, nothing goes to the server or to disk.
+    let demo = ProcessInfo.processInfo.arguments.contains("-demo")
+
+    private func showDemo() {
+        let day: TimeInterval = 86400
+        vault = Vault(aliases: [
+            .init(address: "k3p7x2qvmd4l7wjt5n2bh6rcza@mailcover.de", label: "Bike shop", forwardsTo: "me@example.com", created: .now - 2 * day),
+            .init(address: "q2m5ztd7hx4wbn3ck6vrj2pl7a@mailcover.de", label: "Newsletter", forwardsTo: "me@example.com", created: .now - 9 * day),
+            .init(address: "w7ra3fkq2zmx5dpt6ch4nly2vb@mailcover.de", label: "Train tickets", forwardsTo: "me@example.com", created: .now - 30 * day),
+        ], addresses: [.init(email: "me@example.com", confirmed: true, requested: .now - 30 * day)])
+        status = Server.Status(credits: 17, addresses: 1, devices: 2)
+        phase = .ready
+    }
+    #else
+    let demo = false
+    #endif
 
     // MARK: Account
 
     func refresh() async {
+        guard !demo else { return }
         do {
             status = Server.parseStatus(try await Server.run("status"))
             setPhase(.ready)

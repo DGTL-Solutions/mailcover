@@ -1,26 +1,27 @@
 import SwiftUI
 
 /// No account for this phone's key yet: redeem a voucher, or join an account from another device.
+/// Laid out like mailcover.de: a small name, one big line, the moving alias, then the two ways in.
 struct WelcomeView: View {
-    @Environment(AppModel.self) private var model
-
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Image(systemName: "envelope.badge.shield.half.filled")
-                            .font(.system(size: 44))
-                            .foregroundStyle(.tint)
-                        Text("Email aliases we know nothing about.")
-                            .font(.largeTitle.bold())
-                        Text("One address per shop. Mail lands in your inbox. Delete it when it gets annoying.")
-                            .foregroundStyle(.secondary)
-                    }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("mailcover").font(.headline)
+                    Text("Email aliases we know nothing about.")
+                        .font(.system(size: 34, weight: .semibold))
+                        .tracking(-0.6)
+                        .padding(.top, 32)
+                    Text("One address per shop. Mail lands in your inbox. Delete it when it gets annoying.")
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 8)
 
-                    VStack(alignment: .leading, spacing: 14) {
-                        Point(icon: "key", text: "This phone makes its own key. The key is your account: no email, no password.")
-                        Point(icon: "lock", text: "Your aliases are listed only here, on this phone. We keep no list.")
+                    HeroView().padding(.vertical, 44)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Point(title: "Your key is your account.", text: "This phone makes its own. No email, no password.")
+                        Point(title: "We keep no list.", text: "Your aliases are listed only here, on this phone.")
+                        Point(title: "Nothing waits on disk.", text: "Mail is passed on as it arrives, then forgotten.")
                     }
 
                     VStack(spacing: 12) {
@@ -28,28 +29,30 @@ struct WelcomeView: View {
                             Text("Redeem a voucher").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glassProminent)
-                        .controlSize(.large)
-
                         NavigationLink { JoinView() } label: {
                             Text("Use my account from another device").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glass)
-                        .controlSize(.large)
                     }
-
+                    .controlSize(.large)
+                    .padding(.top, 40)
                 }
-                .padding(24)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 40)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
             }
-            .refreshable { await model.refresh() }
         }
     }
 }
 
+/// One line as the website writes it: the point in bold, the rest dimmed.
 private struct Point: View {
-    var icon: String
+    var title: LocalizedStringKey
     var text: LocalizedStringKey
 
     var body: some View {
-        Label { Text(text).foregroundStyle(.secondary) } icon: { Image(systemName: icon).foregroundStyle(.tint) }
+        Text("\(Text(title).foregroundStyle(.primary).fontWeight(.semibold)) \(Text(text))")
+            .foregroundStyle(.secondary)
     }
 }

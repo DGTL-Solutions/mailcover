@@ -1,46 +1,39 @@
 // Draws the app icon: xcrun swift Scripts/GenerateIcon.swift (from ios/)
-// Own drawing, no SF Symbols (their license excludes app icons). No alpha channel: the App Store refuses one.
+// The website's ghost, white on black. Own drawing, no SF Symbols (their license excludes app icons).
+// No alpha channel: the App Store refuses one.
 import AppKit
 
 let size = 1024
 let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
                         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
 NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-let full = NSRect(x: 0, y: 0, width: size, height: size)
-NSGradient(colors: [NSColor(srgbRed: 0.06, green: 0.06, blue: 0.08, alpha: 1),
-                    NSColor(srgbRed: 0.13, green: 0.13, blue: 0.16, alpha: 1)])!.draw(in: full, angle: 90)
+NSColor(srgbRed: 0.04, green: 0.04, blue: 0.05, alpha: 1).setFill()
+NSRect(x: 0, y: 0, width: size, height: size).fill()
 
-// The envelope
-let body = NSRect(x: 212, y: 300, width: 600, height: 424)
-let envelope = NSBezierPath(roundedRect: body, xRadius: 56, yRadius: 56)
+// The ghost from mailcover.de (viewBox 20×24), scaled and centred. The SVG's y runs down, AppKit's up.
+let scale: CGFloat = 26, width = 20 * scale, height = 24 * scale
+let ox = (CGFloat(size) - width) / 2, oy = (CGFloat(size) - height) / 2 - 10
+func p(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: ox + x * scale, y: oy + (24 - y) * scale) }
+let ghost = NSBezierPath()
+ghost.move(to: p(3, 22))
+ghost.line(to: p(3, 10))
+ghost.appendArc(withCenter: p(10, 10), radius: 7 * scale, startAngle: 180, endAngle: 0, clockwise: true)
+ghost.line(to: p(17, 22))
+ghost.line(to: p(14.67, 20))
+ghost.line(to: p(12.33, 22))
+ghost.line(to: p(10, 20))
+ghost.line(to: p(7.67, 22))
+ghost.line(to: p(5.33, 20))
+ghost.close()
+ghost.lineWidth = 34
+ghost.lineJoinStyle = .round
 NSColor.white.setStroke()
-envelope.lineWidth = 44
-envelope.stroke()
-let flap = NSBezierPath()
-flap.move(to: NSPoint(x: body.minX + 40, y: body.maxY - 40))
-flap.line(to: NSPoint(x: body.midX, y: body.midY - 10))
-flap.line(to: NSPoint(x: body.maxX - 40, y: body.maxY - 40))
-flap.lineWidth = 44
-flap.lineCapStyle = .round
-flap.lineJoinStyle = .round
-flap.stroke()
-
-// The green dot: delivered, and nothing else known
-let green = NSColor(srgbRed: 0.247, green: 0.725, blue: 0.314, alpha: 1)
-let dot = NSRect(x: body.maxX - 120, y: body.minY - 80, width: 200, height: 200)
-NSColor(srgbRed: 0.09, green: 0.09, blue: 0.11, alpha: 1).setFill()
-NSBezierPath(ovalIn: dot.insetBy(dx: -28, dy: -28)).fill()
-green.setFill()
-NSBezierPath(ovalIn: dot).fill()
-let check = NSBezierPath()
-check.move(to: NSPoint(x: dot.minX + 52, y: dot.midY + 2))
-check.line(to: NSPoint(x: dot.minX + 88, y: dot.midY - 36))
-check.line(to: NSPoint(x: dot.maxX - 48, y: dot.midY + 40))
-check.lineWidth = 26
-check.lineCapStyle = .round
-check.lineJoinStyle = .round
-NSColor.white.setStroke()
-check.stroke()
+ghost.stroke()
+NSColor.white.setFill()
+for x in [7.5, 12.5] as [CGFloat] {
+    let c = p(x, 10)
+    NSBezierPath(ovalIn: NSRect(x: c.x - 26, y: c.y - 26, width: 52, height: 52)).fill()
+}
 
 NSGraphicsContext.current?.flushGraphics()
 let png = NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!

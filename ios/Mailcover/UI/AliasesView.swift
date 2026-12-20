@@ -27,13 +27,19 @@ struct AliasesView: View {
             }
             .overlay {
                 if model.vault.aliases.isEmpty {
-                    ContentUnavailableView {
-                        Label("No aliases yet", systemImage: "envelope.badge.shield.half.filled")
-                    } description: {
-                        Text("Make one for the next shop, newsletter or sign-up. It forwards to your inbox.")
-                    } actions: {
-                        Button("New alias") { creating = true }.buttonStyle(.glassProminent)
+                    VStack(spacing: 28) {
+                        HeroView(target: model.confirmedAddresses.first ?? "you@example.com")
+                        VStack(spacing: 6) {
+                            Text("No aliases yet").font(.headline)
+                            Text("Make one for the next shop, newsletter or sign-up. It forwards to your inbox.")
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        Button("New alias") { creating = true }
+                            .buttonStyle(.glassProminent)
+                            .controlSize(.large)
                     }
+                    .padding(32)
                 } else if shown.isEmpty {
                     ContentUnavailableView.search(text: search)
                 }
