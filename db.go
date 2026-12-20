@@ -20,11 +20,13 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -143,14 +145,15 @@ func unseal(rec, id, k []byte) ([]byte, bool) {
 // ---------- Datei im RAM ----------
 
 type DB struct {
-	mu   sync.RWMutex
-	dir  string
-	f    *os.File
-	data []byte
-	dk   []byte
-	meta []byte
-	gen  uint64
-	idx  [3]map[[idLen]byte]int32
+	mu    sync.RWMutex
+	dir   string
+	f     *os.File
+	data  []byte
+	dk    []byte
+	meta  []byte
+	gen   uint64
+	stale bool // Journal geschrieben, an Ort und Stelle aber nicht sicher: vor dem nächsten Vorgang neu laden
+	idx   [3]map[[idLen]byte]int32
 }
 
 func (db *DB) region(a area, i int) []byte {
@@ -266,10 +269,14 @@ func (db *DB) Refresh() error {
 	if _, err := db.f.ReadAt(g[:], int64(len(magic3))); err != nil {
 		return err
 	}
+	pending, err := db.journalPending()
+	if err != nil {
+		return err
+	}
 	db.mu.RLock()
-	same := binary.BigEndian.Uint64(g[:]) == db.gen
+	same := binary.BigEndian.Uint64(g[:]) == db.gen && !db.stale
 	db.mu.RUnlock()
-	if same {
+	if same && !pending {
 		return nil
 	}
 	db.mu.Lock()
@@ -286,8 +293,9 @@ type change struct {
 
 // txn sammelt Änderungen eines Vorgangs. Sie stehen sofort im RAM, auf die Platte kommen sie alle zusammen.
 type txn struct {
-	db  *DB
-	chg []change
+	db    *DB
+	chg   []change
+	dirty bool // RAM verändert (auch nur die Meta)
 }
 
 func (t *txn) put(a area, i int, rec []byte) {
@@ -299,6 +307,7 @@ func (t *txn) put(a area, i int, rec []byte) {
 	setBit(t.db.meta[a.bm:], i, true)
 	idx[[idLen]byte(rec[:idLen])] = int32(i)
 	t.chg = append(t.chg, change{a.off + i*a.size, rec})
+	t.dirty = true
 }
 
 func (t *txn) free(a area, i int) {
@@ -308,6 +317,7 @@ func (t *txn) free(a area, i int) {
 	copy(t.db.region(a, i), r)
 	setBit(t.db.meta[a.bm:], i, false)
 	t.chg = append(t.chg, change{a.off + i*a.size, r})
+	t.dirty = true
 }
 
 func (t *txn) addCredits(d int64) {
@@ -316,6 +326,7 @@ func (t *txn) addCredits(d int64) {
 		c = 0
 	}
 	binary.BigEndian.PutUint64(t.db.meta[creditOff:], uint64(c))
+	t.dirty = true
 }
 
 // randomFreeSlot wählt einen zufälligen freien Platz, damit die Reihenfolge nichts verrät.
@@ -334,7 +345,10 @@ func (db *DB) randomFreeSlot(a area) (int, error) {
 }
 
 // tx führt fn unter Sperre aus und schreibt die Änderungen ins Journal und dann an Ort und Stelle.
-// Bei einem Fehler wird der Stand von der Platte neu geladen, halbe Änderungen im RAM verschwinden.
+// Vorher wird ein offenes Journal eines abgestürzten anderen Prozesses nachgeholt.
+// Bei einem Fehler in fn wird neu geladen, falls fn den RAM schon geändert hatte.
+// Steht das Journal einmal sicher auf der Platte, gilt der Vorgang als geschehen: Scheitert danach das
+// Schreiben an Ort und Stelle, holt das nächste Laden es aus dem Journal nach.
 func (db *DB) tx(fn func(t *txn) error) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
@@ -343,20 +357,26 @@ func (db *DB) tx(fn func(t *txn) error) error {
 		if _, err := db.f.ReadAt(g[:], int64(len(magic3))); err != nil {
 			return err
 		}
-		if binary.BigEndian.Uint64(g[:]) != db.gen {
+		pending, err := db.journalPending()
+		if err != nil {
+			return err
+		}
+		if pending || db.stale || binary.BigEndian.Uint64(g[:]) != db.gen {
 			if err := db.load(); err != nil {
 				return err
 			}
+			db.stale = false
 		}
 		t := &txn{db: db}
 		if err := fn(t); err != nil {
-			// fn kann den RAM schon geändert haben (auch die Meta), also immer neu laden
-			if lerr := db.load(); lerr != nil {
-				return lerr
+			if t.dirty {
+				if lerr := db.load(); lerr != nil {
+					return lerr
+				}
 			}
 			return err
 		}
-		if len(t.chg) == 0 {
+		if len(t.chg) == 0 && !t.dirty {
 			return nil
 		}
 		db.gen++
@@ -366,7 +386,12 @@ func (db *DB) tx(fn func(t *txn) error) error {
 		rand.Read(h[:nonceLen])
 		aead.Seal(h[nonceLen:nonceLen], h[:nonceLen], db.meta, []byte(magic3))
 		t.chg = append(t.chg, change{len(magic3), db.data[len(magic3) : len(magic3)+8]}, change{metaOff, h})
-		if err := db.commit(t.chg); err != nil {
+		journaled, err := db.commit(t.chg)
+		if err != nil {
+			if journaled {
+				db.stale = true // steht im Journal, wird beim nächsten Vorgang nachgeholt
+				return nil
+			}
 			db.load()
 			return err
 		}
@@ -374,9 +399,19 @@ func (db *DB) tx(fn func(t *txn) error) error {
 	})
 }
 
+// journalPending: liegt ein gültiges, noch nicht gelöschtes Journal in der Datei?
+func (db *DB) journalPending() (bool, error) {
+	var m [4]byte
+	if _, err := db.f.ReadAt(m[:], int64(jrnOff)); err != nil {
+		return false, err
+	}
+	return string(m[:]) == jrnMagic, nil
+}
+
 const jrnMagic = "JRN3"
 
-func (db *DB) commit(chg []change) error {
+// commit liefert journaled = true, sobald das Journal sicher auf der Platte steht.
+func (db *DB) commit(chg []change) (journaled bool, err error) {
 	j := []byte(jrnMagic)
 	j = binary.BigEndian.AppendUint16(j, uint16(len(chg)))
 	for _, c := range chg {
@@ -387,23 +422,25 @@ func (db *DB) commit(chg []change) error {
 	sum := sha256.Sum256(j)
 	j = append(j, sum[:]...)
 	if len(j) > jrnLen {
-		return errors.New("journal zu klein")
+		return false, errors.New("journal zu klein")
 	}
 	if _, err := db.f.WriteAt(j, int64(jrnOff)); err != nil {
-		return err
+		return false, err
 	}
 	if err := db.f.Sync(); err != nil {
-		return err
+		// Ob es auf der Platte steht, ist offen: ungültig machen, dann gilt sicher nichts
+		db.wipeJournal(len(j))
+		return false, err
 	}
 	for _, c := range chg {
 		if _, err := db.f.WriteAt(c.data, int64(c.off)); err != nil {
-			return err
+			return true, err
 		}
 	}
 	if err := db.f.Sync(); err != nil {
-		return err
+		return true, err
 	}
-	return db.wipeJournal(len(j))
+	return true, db.wipeJournal(len(j))
 }
 
 func (db *DB) wipeJournal(n int) error {
@@ -720,7 +757,8 @@ type Account struct {
 	Labels  [maxDev][4]byte   // Geräte-Etiketten, null = leer
 	// Pull: bis zu diesem Tag (seit 1970) bezahlt, und der Ed25519-Schlüssel, an den verschlüsselt wird
 	PullUntil uint32
-	PullKey   [32]byte
+	PullKey   [32]byte // Ed25519, an ihn wird verschlüsselt; null = keiner (Gerät gesperrt)
+	PullLabel [4]byte  // Gerät, dem der Pull-Schlüssel gehört
 }
 
 const (
@@ -738,7 +776,8 @@ func (a *Account) marshal() []byte {
 		p = append(p, l[:]...)
 	}
 	p = binary.BigEndian.AppendUint32(p, a.PullUntil)
-	return append(p, a.PullKey[:]...)
+	p = append(p, a.PullKey[:]...)
+	return append(p, a.PullLabel[:]...)
 }
 
 func unmarshalAcct(id [32]byte, p []byte) (*Account, bool) {
@@ -756,9 +795,10 @@ func unmarshalAcct(id [32]byte, p []byte) (*Account, bool) {
 		o += 4
 	}
 	// Ältere Sätze enden hier, der Rest ist Auffüllung mit Nullen
-	if len(p) >= o+4+32 {
+	if len(p) >= o+4+32+4 {
 		a.PullUntil = binary.BigEndian.Uint32(p[o:])
 		copy(a.PullKey[:], p[o+4:])
+		copy(a.PullLabel[:], p[o+36:])
 	}
 	return a, true
 }
@@ -946,14 +986,14 @@ func (db *DB) NewPullForAccount(acct [32]byte, now time.Time) (string, error) {
 		if !ok {
 			return errNoAccount
 		}
-		if a.PullKey == ([32]byte{}) || int64(a.PullUntil) < now.Unix()/86400 {
+		if int64(a.PullUntil) < now.Unix()/86400 {
 			return errNoPull
 		}
 		if a.Credits == 0 {
 			return ErrNoCredit
 		}
 		var err error
-		if alias, err = t.putPullAlias(pullTarget(a.PullKey)); err != nil {
+		if alias, err = t.putPullAlias(pullTarget(a.ID)); err != nil {
 			return err
 		}
 		a.Credits--
@@ -977,7 +1017,7 @@ func (db *DB) OffForAccount(acct [32]byte, alias string) error {
 	}
 	return db.tx(func(t *txn) error {
 		a, ok := db.account(acct)
-		if !ok || (isPull(target) && target != pullTarget(a.PullKey)) || (!isPull(target) && a.hashIndex(h) < 0) {
+		if !ok || (isPull(target) && target != pullTarget(a.ID)) || (!isPull(target) && a.hashIndex(h) < 0) {
 			return ErrUnknown
 		}
 		i, now, ok := db.findAlias(alias)
@@ -1028,13 +1068,14 @@ func (db *DB) Forget(acct [32]byte, addr string) error {
 }
 
 // LinkKey hängt einen neuen Schlüssel an ein Konto (link <code>).
-func (db *DB) LinkKey(acct [32]byte, pub []byte) error {
+// issuer ist das Gerät, das den Code ausgegeben hat; ist es inzwischen gesperrt, gilt der Code nicht.
+func (db *DB) LinkKey(acct [32]byte, issuer [4]byte, pub []byte) error {
 	return db.tx(func(t *txn) error {
 		if _, _, ok := db.keyRec(pub); ok {
 			return errors.New("this key already has an account")
 		}
 		a, ok := db.account(acct)
-		if !ok {
+		if !ok || !a.hasLabel(issuer) {
 			return errNoAccount
 		}
 		label, ok := newLabel(a)
@@ -1066,6 +1107,10 @@ func (db *DB) Revoke(acct [32]byte, n int) error {
 		}
 		if left == 1 {
 			return errors.New("this is the last device, it stays")
+		}
+		if a.PullLabel == a.Labels[n-1] {
+			// Das gesperrte Gerät hält den Pull-Schlüssel: nichts mehr an ihn verschlüsseln
+			a.PullKey, a.PullLabel = [32]byte{}, [4]byte{}
 		}
 		a.Labels[n-1] = [4]byte{}
 		return t.putAccount(a)
@@ -1103,13 +1148,19 @@ func (db *DB) voucherMonth(i int) uint16 {
 	return binary.BigEndian.Uint16(db.meta[monthOff+2*i:])
 }
 
-// freeOldVouchers gibt Plätze frei, deren Monat mindestens 4 Monate zurückliegt, ohne sie zu öffnen.
+// freeOldVouchers gibt Plätze frei, deren Monat mindestens 5 Monate zurückliegt, ohne sie zu öffnen.
 // Die Einlösefrist ist 90 Tage, danach kann der Gutschein nie wieder gelten.
+// Höchstens maxFree je Vorgang, damit das Journal reicht; der Rest kommt beim nächsten Einlösen dran.
+// Monat + 5: Die Einlösefrist (90 Tage, in Blöcken gemessen und bei langsamen Blöcken länger) ist
+// sicher vorbei, auch bei Einlösen am Monatsende.
 func (t *txn) freeOldVouchers(now time.Time) {
+	const maxFree = 16
 	m := month(now)
-	for i := 0; i < nVouch; i++ {
-		if t.db.used(areaVouch, i) && m >= t.db.voucherMonth(i)+4 {
+	n := 0
+	for i := 0; i < nVouch && n < maxFree; i++ {
+		if t.db.used(areaVouch, i) && m >= t.db.voucherMonth(i)+5 {
 			t.free(areaVouch, i)
+			n++
 		}
 	}
 }
@@ -1127,28 +1178,67 @@ func (db *DB) RedeemPull(pub []byte, voucher string, credits, days uint32, paid 
 	if err != nil {
 		return nil, err
 	}
-	return db.redeem(pub, voucher, credits, paid, now, func(a *Account) {
+	return db.redeem(pub, voucher, credits, paid, now, func(a *Account, label [4]byte) {
 		if a.PullKey == ([32]byte{}) {
-			a.PullKey = edPub
+			a.PullKey, a.PullLabel = edPub, label
 		}
 		a.PullUntil = max(a.PullUntil, uint32(now.Unix()/86400)) + days
 	})
 }
 
-func (db *DB) redeem(pub []byte, voucher string, credits uint32, paid uint64, now time.Time, extra func(*Account)) (*Account, error) {
+// SetPullKey macht den Schlüssel dieses Geräts zum Pull-Schlüssel (pullkey). Neue Pull-Mails werden
+// dann an ihn verschlüsselt, die Aliasse bleiben.
+func (db *DB) SetPullKey(acct [32]byte, label [4]byte, pub []byte) (*Account, error) {
+	edPub, err := pullKeyOf(pub)
+	if err != nil {
+		return nil, err
+	}
+	var out *Account
+	err = db.tx(func(t *txn) error {
+		a, ok := db.account(acct)
+		if !ok {
+			return errNoAccount
+		}
+		if a.PullUntil == 0 {
+			return errNoPull
+		}
+		a.PullKey, a.PullLabel = edPub, label
+		out = a
+		return t.putAccount(a)
+	})
+	return out, err
+}
+
+// voucherKeys: unter diesen Namen wird ein eingelöster Gutschein als verbraucht vermerkt. Bezahlte
+// Gutscheine zusätzlich unter ihrer Zahl-ID: Wer offline zwei Gutscheine mit derselben 8-Byte-ID sucht
+// (Geburtstagssuche), bekommt für eine Zahlung trotzdem nur einen.
+func voucherKeys(v string) []string {
+	if strings.HasPrefix(v, "a-") {
+		return []string{v}
+	}
+	pid := paymentID(v)
+	return []string{v, "pid:" + hex.EncodeToString(pid[:])}
+}
+
+func (db *DB) redeem(pub []byte, voucher string, credits uint32, paid uint64, now time.Time, extra func(*Account, [4]byte)) (*Account, error) {
 	var out *Account
 	err := db.tx(func(t *txn) error {
-		vid, vk := deriveVoucher(voucher)
-		if _, ok := db.find(areaVouch, vid); ok {
-			return ErrUsed
+		keys := voucherKeys(voucher)
+		for _, k := range keys {
+			if id, _ := deriveVoucher(k); db.has(areaVouch, id) {
+				return ErrUsed
+			}
 		}
 		t.freeOldVouchers(now)
-		vi, err := db.randomFreeSlot(areaVouch)
-		if err != nil {
-			return err
+		for _, k := range keys {
+			vid, vk := deriveVoucher(k)
+			vi, err := db.randomFreeSlot(areaVouch)
+			if err != nil {
+				return err
+			}
+			t.put(areaVouch, vi, seal(vouchLen, vid, vk, binary.BigEndian.AppendUint64(nil, paid)))
+			binary.BigEndian.PutUint16(db.meta[monthOff+2*vi:], month(now))
 		}
-		t.put(areaVouch, vi, seal(vouchLen, vid, vk, binary.BigEndian.AppendUint64(nil, paid)))
-		binary.BigEndian.PutUint16(db.meta[monthOff+2*vi:], month(now))
 		acct, label, ok := db.keyRec(pub)
 		var a *Account
 		if ok {
@@ -1157,11 +1247,15 @@ func (db *DB) redeem(pub []byte, voucher string, credits uint32, paid uint64, no
 		if ok && a.hasLabel(label) {
 			a.Credits += credits
 			t.addCredits(int64(credits))
-		} else if a, err = t.createAccount(pub, credits); err != nil {
-			return err
+		} else {
+			var err error
+			if a, err = t.createAccount(pub, credits); err != nil {
+				return err
+			}
+			label = a.Labels[0]
 		}
 		if extra != nil {
-			extra(a)
+			extra(a, label)
 		}
 		out = a
 		return t.putAccount(a)
@@ -1173,8 +1267,16 @@ func (db *DB) redeem(pub []byte, voucher string, credits uint32, paid uint64, no
 func (db *DB) VoucherUsed(voucher string) bool {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
-	id, _ := deriveVoucher(voucher)
-	_, ok := db.find(areaVouch, id)
+	for _, k := range voucherKeys(voucher) {
+		if id, _ := deriveVoucher(k); db.has(areaVouch, id) {
+			return true
+		}
+	}
+	return false
+}
+
+func (db *DB) has(a area, id []byte) bool {
+	_, ok := db.find(a, id)
 	return ok
 }
 
@@ -1213,27 +1315,36 @@ func (db *DB) MigrateV1(ownerKey []byte) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	n := 0
-	err = db.tx(func(t *txn) error {
-		for i := 0; i < slotCount; i++ {
-			if !bit(bm, i) {
-				continue
-			}
-			rec := append([]byte(nil), old.slot(i)...)
-			if _, ok := db.find(areaAlias, rec[:idLen]); ok {
-				continue
-			}
-			j, err := db.randomFreeSlot(areaAlias)
-			if err != nil {
-				return err
-			}
-			t.put(areaAlias, j, rec)
-			n++
+	// In kleinen Vorgängen, damit das Journal reicht. Schon übernommene werden übersprungen,
+	// ein abgebrochener Lauf lässt sich also einfach wiederholen; aliases.bin bleibt bis zum Schluss.
+	var todo []int
+	for i := 0; i < slotCount; i++ {
+		if bit(bm, i) {
+			todo = append(todo, i)
 		}
-		return nil
-	})
-	if err != nil {
-		return 0, err
+	}
+	n := 0
+	for len(todo) > 0 {
+		batch := todo[:min(len(todo), 8)]
+		todo = todo[len(batch):]
+		err = db.tx(func(t *txn) error {
+			for _, i := range batch {
+				rec := append([]byte(nil), old.slot(i)...)
+				if _, ok := db.find(areaAlias, rec[:idLen]); ok {
+					continue
+				}
+				j, err := db.randomFreeSlot(areaAlias)
+				if err != nil {
+					return err
+				}
+				t.put(areaAlias, j, rec)
+				n++
+			}
+			return nil
+		})
+		if err != nil {
+			return n, err
+		}
 	}
 	p := filepath.Join(db.dir, dataFile)
 	r := make([]byte, fileLen)

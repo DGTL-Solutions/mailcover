@@ -334,13 +334,13 @@ func TestFlowAdminVoucherAndStop(t *testing.T) {
 	// Ein Alias an ein Opfer, das ihn per stop-Adresse löscht
 	alias, _ := f.db.AdminAlias(f.key, "victim@example.com", "")
 	stop := "stop-" + alias + "@mailcover.test"
-	if c := f.mail("mallory@other.org", stop, signedMail(t, "mallory@other.org", stop, "mailcover stop")); c != 550 {
+	if c := f.mail("mallory@other.org", stop, signedMail(t, "mallory@other.org", stop, "mailcover stop "+alias)); c != 550 {
 		t.Fatalf("fremder stop: %d", c)
 	}
 	if _, ok := f.db.Lookup(alias); !ok {
 		t.Fatal("fremder stop hat gelöscht")
 	}
-	if c := f.mail("victim@example.com", stop, signedMail(t, "victim@example.com", stop, "mailcover stop")); c != 250 {
+	if c := f.mail("victim@example.com", stop, signedMail(t, "victim@example.com", stop, "mailcover stop "+alias)); c != 250 {
 		t.Fatalf("stop: %d", c)
 	}
 	if _, ok := f.db.Lookup(alias); ok {

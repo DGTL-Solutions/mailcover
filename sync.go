@@ -46,10 +46,13 @@ func cmdSync(args []string) error {
 		return exec.Command("ssh", append([]string{"-i", *keyFile, "-o", "IdentitiesOnly=yes", *host}, cmd...)...)
 	}
 	total, failed := 0, 0
-	for {
-		got, bad, more, err := syncRound(sshCmd("pull"), priv, md)
+	// Der Server liefert pro Runde alles, was da ist. Eine weitere Runde holt, was währenddessen
+	// ankam. Schluss, sobald eine Runde nichts Neues bringt, spätestens nach 10 Runden.
+	for round := 0; round < 10; round++ {
+		got, bad, err := syncRound(sshCmd("pull"), priv, md)
 		total += len(got)
-		failed += bad
+		failed = bad
+		progress := len(got) > 0
 		for len(got) > 0 {
 			n := min(len(got), 100)
 			if out, err := sshCmd(append([]string{"ack"}, got[:n]...)...).CombinedOutput(); err != nil {
@@ -60,7 +63,7 @@ func cmdSync(args []string) error {
 		if err != nil {
 			return err
 		}
-		if !more {
+		if !progress {
 			break
 		}
 	}
@@ -72,15 +75,16 @@ func cmdSync(args []string) error {
 }
 
 // syncRound holt eine Runde. Zurück kommen die IDs, die sicher im Maildir liegen.
-func syncRound(cmd *exec.Cmd, priv ed25519.PrivateKey, md string) (ids []string, bad int, more bool, err error) {
+// Gelöscht wird auf dem Server erst nach fsync von Datei und Verzeichnis.
+func syncRound(cmd *exec.Cmd, priv ed25519.PrivateKey, md string) (ids []string, bad int, err error) {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, 0, false, err
+		return nil, 0, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, 0, false, err
+		return nil, 0, err
 	}
 	tr := tar.NewReader(out)
 	for {
@@ -109,7 +113,7 @@ func syncRound(cmd *exec.Cmd, priv ed25519.PrivateKey, md string) (ids []string,
 		}
 		name := fmt.Sprintf("%d.%s.mailcover", h.ModTime.Unix(), id)
 		tmp := filepath.Join(md, "tmp", name)
-		if werr := os.WriteFile(tmp, pt, 0o600); werr != nil {
+		if werr := writeSynced(tmp, pt); werr != nil {
 			err = werr
 			break
 		}
@@ -123,8 +127,35 @@ func syncRound(cmd *exec.Cmd, priv ed25519.PrivateKey, md string) (ids []string,
 	if werr := cmd.Wait(); werr != nil && err == nil {
 		err = fmt.Errorf("pull: %v: %s", werr, bytes.TrimSpace(stderr.Bytes()))
 	}
-	more = strings.Contains(stderr.String(), "more")
-	return ids, bad, more, err
+	if len(ids) > 0 {
+		if serr := syncDir(filepath.Join(md, "new")); serr != nil {
+			return nil, bad, serr // nichts bestätigen, beim nächsten Mal kommt es noch einmal
+		}
+	}
+	return ids, bad, err
+}
+
+func writeSynced(path string, b []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(b); err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }
 
 func loadEdKey(path string) (ed25519.PrivateKey, error) {

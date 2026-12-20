@@ -34,6 +34,7 @@ const (
 	dkimMaxRSA    = 8192 // größere Schlüssel kosten nur Rechenzeit
 	dkimMaxMsg    = 1 << 20
 	dkimMaxFields = 1000
+	dkimMaxFolds  = 200
 	dkimMaxH      = 100 // Einträge in h=
 	dkimMaxKeys   = 10  // TXT-Einträge pro Selektor
 	dkimFWS       = " \t\r\n"
@@ -304,7 +305,10 @@ func dkimParse(msg []byte) (*dkimMsg, error) {
 	} else if !bytes.HasSuffix(hdr, dkimCRLF) {
 		hdr = append(hdr, dkimCRLF...)
 	}
+	// Faltungszeilen werden als Teilstücke gesammelt und am Ende einmal zusammengesetzt (linear, nicht
+	// quadratisch); höchstens dkimMaxFolds je Kopfzeile.
 	var fields []dkimField
+	var parts [][]string
 	for len(hdr) > 0 {
 		i := bytes.Index(hdr, dkimCRLF)
 		line := string(hdr[:i+2])
@@ -313,7 +317,10 @@ func dkimParse(msg []byte) (*dkimMsg, error) {
 			if len(fields) == 0 {
 				return nil, errors.New("faltung ohne kopfzeile")
 			}
-			fields[len(fields)-1].raw += line
+			if len(parts[len(parts)-1]) >= dkimMaxFolds {
+				return nil, errors.New("zu viele faltungen")
+			}
+			parts[len(parts)-1] = append(parts[len(parts)-1], line)
 			continue
 		}
 		name, _, ok := strings.Cut(line, ":")
@@ -324,7 +331,11 @@ func dkimParse(msg []byte) (*dkimMsg, error) {
 		if len(fields) >= dkimMaxFields {
 			return nil, errors.New("zu viele kopfzeilen")
 		}
-		fields = append(fields, dkimField{name: strings.ToLower(name), raw: line})
+		fields = append(fields, dkimField{name: strings.ToLower(name)})
+		parts = append(parts, []string{line})
+	}
+	for i := range fields {
+		fields[i].raw = strings.Join(parts[i], "")
 	}
 	for i := range fields {
 		_, v, _ := strings.Cut(fields[i].raw, ":")

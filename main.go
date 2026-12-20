@@ -618,8 +618,8 @@ func cmdVoucher(args []string) error {
 	}
 	n, err1 := strconv.ParseUint(args[1], 10, 16)
 	days, err2 := strconv.Atoi(args[2])
-	if err1 != nil || err2 != nil || n == 0 || days < 1 {
-		return errors.New("voucher <datei> <aliasse> <tage>")
+	if err1 != nil || err2 != nil || n == 0 || days < 1 || days > maxAdminDays {
+		return fmt.Errorf("voucher <datei> <aliasse> <tage>, höchstens %d Tage", maxAdminDays)
 	}
 	fmt.Println(SignAdminVoucher(ed25519.NewKeyFromSeed(seed), uint16(n), time.Now().AddDate(0, 0, days)))
 	return nil

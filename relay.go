@@ -13,12 +13,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/smtp"
 	"net/textproto"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -55,7 +57,7 @@ func NewRelay(hostname, domain string, res *net.Resolver) *Relay {
 	if res == nil {
 		res = net.DefaultResolver
 	}
-	d := &net.Dialer{Timeout: 30 * time.Second, Resolver: res}
+	d := &net.Dialer{Timeout: 30 * time.Second, Resolver: res, Control: publicOnly}
 	return &Relay{
 		Hostname: hostname,
 		Domain:   domain,
@@ -263,7 +265,7 @@ func NewSTSCache(res *net.Resolver) *STSCache {
 	if res == nil {
 		res = net.DefaultResolver
 	}
-	d := &net.Dialer{Timeout: 15 * time.Second, Resolver: res}
+	d := &net.Dialer{Timeout: 15 * time.Second, Resolver: res, Control: publicOnly}
 	return &STSCache{
 		m: map[string]*STSPolicy{},
 		Client: &http.Client{
@@ -273,6 +275,25 @@ func NewSTSCache(res *net.Resolver) *STSCache {
 		},
 		TXT: res.LookupTXT,
 	}
+}
+
+// publicOnly verhindert Verbindungen zu eigenen oder privaten Adressen. MX- und A-Einträge bestimmt
+// der Absender-Empfänger, sie dürfen nicht auf 127.0.0.1, das LAN oder den Hoster zeigen.
+func publicOnly(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return err
+	}
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
+		netip.MustParsePrefix("100.64.0.0/10").Contains(ip) || netip.MustParsePrefix("fc00::/7").Contains(ip) {
+		return fmt.Errorf("%s ist keine öffentliche Adresse", ip)
+	}
+	return nil
 }
 
 // localResolver fragt nur den eigenen Resolver unter addr (z. B. Unbound auf 127.0.0.1:5353).
@@ -327,21 +348,31 @@ func (s *STSCache) fetch(ctx context.Context, domain string) *STSPolicy {
 	if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/plain") {
 		return nil
 	}
+	return parseSTS(io.LimitReader(res.Body, 64*1024), time.Now())
+}
+
+// parseSTS liest eine Policy nach RFC 8461 3.2. Unvollständig oder doppelt: nil.
+func parseSTS(r io.Reader, now time.Time) *STSPolicy {
 	p := &STSPolicy{}
-	version := false
-	maxAge := int64(86400) // ohne max_age: ein Tag
-	sc := bufio.NewScanner(io.LimitReader(res.Body, 64*1024))
+	version, mode, maxAge := false, "", int64(-1)
+	seen := map[string]bool{}
+	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		k, v, ok := strings.Cut(sc.Text(), ":")
 		if !ok {
 			continue
 		}
 		v = strings.TrimSpace(v)
-		switch strings.TrimSpace(k) {
+		k = strings.TrimSpace(k)
+		if k != "mx" && seen[k] {
+			return nil // doppelte Felder: lieber die alte Policy behalten
+		}
+		seen[k] = true
+		switch k {
 		case "version":
 			version = v == "STSv1"
 		case "mode":
-			p.Enforce = v == "enforce"
+			mode = v
 		case "mx":
 			p.MX = append(p.MX, v)
 		case "max_age":
@@ -350,9 +381,13 @@ func (s *STSCache) fetch(ctx context.Context, domain string) *STSPolicy {
 			}
 		}
 	}
-	if !version {
+	// RFC 8461 3.2: version, mode, max_age Pflicht, mx bei enforce und testing. Eine unvollständige
+	// (etwa abgeschnittene) Policy ersetzt die bisherige nicht.
+	if sc.Err() != nil || !version || maxAge < 0 ||
+		(mode != "enforce" && mode != "testing" && mode != "none") || (mode != "none" && len(p.MX) == 0) {
 		return nil
 	}
-	p.Expires = time.Now().Add(time.Duration(maxAge) * time.Second)
+	p.Enforce = mode == "enforce"
+	p.Expires = now.Add(time.Duration(maxAge) * time.Second)
 	return p
 }

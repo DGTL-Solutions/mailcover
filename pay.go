@@ -179,7 +179,11 @@ func (p *Pay) Check(ctx context.Context, voucher string, now time.Time) (uint32,
 	if lo > first+redeemDays*blocksPerDay {
 		return 0, 0, errExpired
 	}
-	if price := p.Prices.price(pkg, now); sum < price {
+	price := p.Prices.price(pkg, now)
+	if price == 0 {
+		return 0, 0, errVoucher // Paket nicht im Verkauf, etwa Pull ohne Preis
+	}
+	if sum < price {
 		return 0, 0, fmt.Errorf("received %s XMR of %s, pay the rest to the same address", fmtXMR(sum), fmtXMR(price))
 	}
 	return pkg, sum, nil
@@ -191,7 +195,10 @@ func (p *Pay) Check(ctx context.Context, voucher string, now time.Time) (uint32,
 //
 // Signiert auf dem Mac, die VM kennt nur den öffentlichen Schlüssel.
 
-const adminCtx = "mailcover admin voucher v1\x00"
+const (
+	adminCtx     = "mailcover admin voucher v1\x00"
+	maxAdminDays = 90
+)
 
 func SignAdminVoucher(priv ed25519.PrivateKey, credits uint16, expires time.Time) string {
 	b := binary.BigEndian.AppendUint16(nil, credits)
@@ -204,16 +211,24 @@ func SignAdminVoucher(priv ed25519.PrivateKey, credits uint16, expires time.Time
 }
 
 func (p *Pay) checkAdmin(v string, now time.Time) (uint32, uint64, error) {
-	raw, err := b32.DecodeString(strings.TrimPrefix(v, "a-"))
-	if err != nil || len(raw) != 22+64 || p.AdminPub == nil {
+	enc := strings.TrimPrefix(v, "a-")
+	raw, err := b32.DecodeString(enc)
+	// Nur die eine kanonische Schreibweise: Base32 ignoriert die unbenutzten Bits im letzten Zeichen,
+	// sonst gäbe es vier Schreibweisen desselben Gutscheins und jede würde einzeln eingelöst.
+	if err != nil || len(raw) != 22+64 || p.AdminPub == nil || b32.EncodeToString(raw) != enc {
 		return 0, 0, errVoucher
 	}
 	body, sig := raw[:22], raw[22:]
 	if !ed25519.Verify(p.AdminPub, append([]byte(adminCtx), body...), sig) {
 		return 0, 0, errVoucher
 	}
-	if int64(binary.BigEndian.Uint32(body[2:]))*86400 < now.Unix() {
+	exp := int64(binary.BigEndian.Uint32(body[2:])) * 86400
+	if exp < now.Unix() {
 		return 0, 0, errExpired
+	}
+	// Länger als maxAdminDays darf keiner gelten: verbrauchte Gutscheine werden nach 5 Monaten vergessen
+	if exp > now.Unix()+(maxAdminDays+1)*86400 {
+		return 0, 0, errVoucher
 	}
 	return uint32(binary.BigEndian.Uint16(body)), 0, nil
 }

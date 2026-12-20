@@ -170,7 +170,7 @@ func paymentID(voucher string) [8]byte {
 // ---------- monero-wallet-rpc ----------
 
 // walletMaxBody begrenzt jede Antwort der Wallet.
-var walletMaxBody int64 = 16 << 20
+var walletMaxBody int64 = 64 << 20 // incoming_transfers wächst mit jeder Zahlung
 
 var walletHTTP = &http.Client{
 	Timeout:       30 * time.Second,

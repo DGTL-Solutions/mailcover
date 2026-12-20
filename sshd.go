@@ -179,7 +179,11 @@ func (d *SSHD) accept(c net.Conn) {
 	}
 	limitKey := "ip:" + ip
 	if d.Tor {
+		// Über Tor kommen alle von 127.0.0.1: Grenzen je Schlüssel statt je IP
 		limitKey = "key:" + string(pub)
+		if !d.perMin.take("tor:"+string(pub), d.NewPerMin) {
+			return
+		}
 	}
 	served := false
 	for nc := range chans {
@@ -278,6 +282,7 @@ Pull, for mail that never leaves us in plain text (€30 a year, 20 aliases incl
   ` + h + ` buy pull            voucher for one year of pull
   ` + h + ` new --pull          new alias, mail is encrypted to your key on arrival
   ` + h + ` pull | ack <id>..   fetch encrypted mail (tar of .age files), then delete it
+  ` + h + ` pullkey             encrypt new pull mail to this device's key
   mailcover sync ~/Mail     does both and decrypts into a Maildir
   Kept 72 hours at most. Needs an ed25519 key.
 `
@@ -309,12 +314,12 @@ func (d *SSHD) run(pub []byte, limitKey, line string) (string, int) {
 		if !d.perHour.take("link:"+limitKey, 10) {
 			return "too many attempts, try again in an hour", 1
 		}
-		acct, ok := d.Codes.TakeLink(strings.ToLower(args[0]))
+		acct, issuer, ok := d.Codes.TakeLink(strings.ToLower(args[0]))
 		if !ok {
 			return "unknown or expired code", 1
 		}
-		if err := d.DB.LinkKey(acct, pub); err != nil {
-			return fail(err)
+		if err := d.DB.LinkKey(acct, issuer, pub); err != nil {
+			return "unknown or expired code", 1
 		}
 		return "linked. This device can now use the account.", 0
 	}
@@ -345,10 +350,17 @@ func (d *SSHD) run(pub []byte, limitKey, line string) (string, int) {
 		}
 		out := fmt.Sprintf("credits:   %d\naddresses: %d of %d confirmed\ndevices:   %d of %d", a.Credits, addrs, maxAddr, devs, maxDev)
 		if a.PullUntil > 0 {
-			out += "\npull:      until " + time.Unix(int64(a.PullUntil)*86400, 0).UTC().Format("2006-01-02")
+			out += "\npull:      until " + day(a.PullUntil)
 			if d.Boxes != nil {
-				size, n := d.Boxes.Usage(a.PullKey)
+				d.syncBox(a)
+				size, n := d.Boxes.Usage(pullBox(a.ID))
 				out += fmt.Sprintf(", %d waiting (%d KB)", n, size>>10)
+			}
+			switch {
+			case a.PullKey == ([32]byte{}):
+				out += "\n           no pull key: mail waits at the sender. On the device that should read it: ssh " + d.Host + " pullkey"
+			case a.PullLabel == s.Label:
+				out += "\n           this device holds the pull key"
 			}
 		}
 		return out, 0
@@ -375,16 +387,27 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 		}
 		alias, err := d.DB.NewPullForAccount(s.Acct, time.Now())
 		if err != nil {
-			d.perDay.add("new:"+string(s.Acct[:]), -1)
 			return fail(err)
+		}
+		if a, ok := d.DB.Account(s.Acct); ok {
+			d.syncBox(a)
 		}
 		return alias + "@" + d.Domain, 0
 	case cmd == "ack" && len(args) > 0 && d.Boxes != nil:
 		a, ok := d.DB.Account(s.Acct)
-		if !ok || a.PullKey == ([32]byte{}) {
+		if !ok || a.PullUntil == 0 {
 			return fail(errNoPull)
 		}
-		return fmt.Sprintf("deleted %d", d.Boxes.Ack(a.PullKey, args)), 0
+		return fmt.Sprintf("deleted %d", d.Boxes.Ack(pullBox(a.ID), args)), 0
+	case cmd == "pullkey" && len(args) == 0 && d.Boxes != nil:
+		a, err := d.DB.SetPullKey(s.Acct, s.Label, pub)
+		if err != nil {
+			return fail(err)
+		}
+		if err := d.syncBox(a); err != nil {
+			return "try again in a minute", 1
+		}
+		return "pull mail is now encrypted to this device's key. Mail that already waits stays encrypted to the old one.", 0
 	case cmd == "new" && len(args) == 1:
 		addr, ok := normAddr(args[0])
 		if !ok || strings.HasSuffix(addr, "@"+d.Domain) {
@@ -395,10 +418,11 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 		}
 		alias, err := d.DB.NewForAccount(s.Acct, addr)
 		if err != nil {
-			d.perDay.add("new:"+string(s.Acct[:]), -1)
 			return fail(err)
 		}
 		return alias + "@" + d.Domain, 0
+	case (cmd == "off" || cmd == "forget") && !d.perHour.take("change:"+string(s.Acct[:]), 60):
+		return "too many changes, try again in an hour", 1
 	case cmd == "off" && len(args) == 1:
 		a, ok := normalizeAlias(args[0])
 		if !ok {
@@ -418,7 +442,7 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 		}
 		return "forgotten. Aliases to this address keep forwarding until deleted by the recipient (stop address).", 0
 	case cmd == "link" && len(args) == 0:
-		return fmt.Sprintf("On the new device, within 10 minutes:\n  ssh %s link %s", d.Host, d.Codes.NewLink(s.Acct)), 0
+		return fmt.Sprintf("On the new device, within 10 minutes:\n  ssh %s link %s", d.Host, d.Codes.NewLink(s.Acct, s.Label)), 0
 	case cmd == "keys" && len(args) == 0:
 		a, ok := d.DB.Account(s.Acct)
 		if !ok {
@@ -443,6 +467,10 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 		}
 		if err := d.DB.Revoke(s.Acct, n); err != nil {
 			return fail(err)
+		}
+		if a, ok := d.DB.Account(s.Acct); ok && a.PullUntil > 0 && a.PullKey == ([32]byte{}) {
+			d.syncBox(a)
+			return "revoked. It held the pull key: new pull mail waits at the sender until another device runs: ssh " + d.Host + " pullkey", 0
 		}
 		return "revoked", 0
 	}
@@ -500,12 +528,19 @@ func (d *SSHD) redeem(pub []byte, v string) (string, int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	now := time.Now()
+	// Vor der Zahlungsprüfung, damit der Gutschein in diesen Fällen gültig bleibt
 	if strings.HasPrefix(v, "p-") {
 		if d.Boxes == nil {
 			return "pull is not available", 1
 		}
 		if _, err := pullKeyOf(pub); err != nil {
-			return err.Error(), 1 // vor der Zahlungsprüfung, damit der Gutschein gültig bleibt
+			return err.Error(), 1
+		}
+		if s, err := d.DB.Whoami(pub); err == nil {
+			a, ok := d.DB.Account(s.Acct)
+			if (!s.Has || !ok || a.PullUntil == 0) && !d.Boxes.CanSell(now) {
+				return "pull is full right now. Your voucher stays valid for 90 days, please try again later.", 1
+			}
 		}
 	}
 	credits, paid, err := d.Pay.Check(ctx, v, now)
@@ -517,11 +552,8 @@ func (d *SSHD) redeem(pub []byte, v string) (string, int) {
 		if err != nil {
 			return err.Error(), 1
 		}
-		if err := d.Boxes.Renew(a.PullKey, a.PullUntil); err != nil {
-			return "try again in a minute", 1
-		}
-		return fmt.Sprintf("credits: %d\npull until %s\nNext: ssh %s new --pull",
-			a.Credits, time.Unix(int64(a.PullUntil)*86400, 0).UTC().Format("2006-01-02"), d.Host), 0
+		d.syncBox(a) // scheitert das, holt es der nächste Pull-Befehl nach
+		return fmt.Sprintf("credits: %d\npull until %s\nNext: ssh %s new --pull", a.Credits, day(a.PullUntil), d.Host), 0
 	}
 	a, err := d.DB.Redeem(pub, v, credits, paid, now)
 	if err != nil {
@@ -530,8 +562,18 @@ func (d *SSHD) redeem(pub []byte, v string) (string, int) {
 	return fmt.Sprintf("credits: %d\nNext, confirm the address aliases should forward to:\n  ssh %s verify", a.Credits, d.Host), 0
 }
 
-// pull schreibt die wartenden Mails als tar auf stdout: <id>.age, Zeit = Ankunft.
-// Gelöscht wird erst mit ack. Ist mehr da als eine Runde, steht "more" auf stderr.
+func day(d uint32) string { return time.Unix(int64(d)*86400, 0).UTC().Format("2006-01-02") }
+
+// syncBox bringt das Postfach auf den Stand des Kontos (Ablauf, Schlüssel).
+func (d *SSHD) syncBox(a *Account) error {
+	if d.Boxes == nil || a.PullUntil == 0 {
+		return nil
+	}
+	return d.Boxes.Sync(pullBox(a.ID), a.PullKey, a.PullUntil)
+}
+
+// pull schreibt die wartenden Mails als tar auf stdout: <id>.age, Zeit = Ankunft. Eine Mail nach der
+// anderen von der Platte, nie alle im Speicher. Gelöscht wird erst mit ack.
 func (d *SSHD) pull(ch ssh.Channel, pub []byte) (string, int) {
 	if d.Boxes == nil {
 		return "pull is not available", 1
@@ -541,28 +583,24 @@ func (d *SSHD) pull(ch ssh.Channel, pub []byte) (string, int) {
 		return "no account for this key yet. Start with: ssh " + d.Host + " buy pull", 1
 	}
 	a, ok := d.DB.Account(s.Acct)
-	if !ok || a.PullKey == ([32]byte{}) {
+	if !ok || a.PullUntil == 0 {
 		return errNoPull.Error(), 1
 	}
-	list, more, err := d.Boxes.List(a.PullKey)
-	if err != nil {
-		return "try again in a minute", 1
-	}
+	d.syncBox(a)
 	tw := tar.NewWriter(ch)
-	for _, m := range list {
-		h := &tar.Header{Name: m.ID + ".age", Mode: 0o600, Size: int64(len(m.Data)), ModTime: m.Time.UTC().Truncate(time.Second), Format: tar.FormatPAX}
-		if tw.WriteHeader(h) != nil {
-			return "", 1
+	err = d.Boxes.Pull(pullBox(a.ID), time.Now(), func(e pullEntry, data []byte) error {
+		h := &tar.Header{Name: e.ID + ".age", Mode: 0o600, Size: int64(len(data)), ModTime: e.Time.UTC().Truncate(time.Second), Format: tar.FormatPAX}
+		if err := tw.WriteHeader(h); err != nil {
+			return err
 		}
-		if _, err := tw.Write(m.Data); err != nil {
-			return "", 1
-		}
+		_, err := tw.Write(data)
+		return err
+	})
+	if errors.Is(err, errPullBusy) {
+		return err.Error(), 1
 	}
-	if tw.Close() != nil {
+	if err != nil || tw.Close() != nil {
 		return "", 1
-	}
-	if more {
-		ch.Stderr().Write([]byte("more\n"))
 	}
 	return "", 0
 }

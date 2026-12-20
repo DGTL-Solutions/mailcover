@@ -215,7 +215,7 @@ storage:
             chain output {
               type filter hook output priority 0; policy drop;
               ct state established,related accept
-              oif lo tcp dport { 18083, 18084 } meta skuid != { 0, 2000 } drop
+              oif lo tcp dport { 18083, 18084, 18091, 18092 } meta skuid != { 0, 2000 } drop
               oif lo meta l4proto { tcp, udp } th dport 5353 meta skuid != { 0, 2000 } drop
               oif lo accept
               meta l4proto { icmp, ipv6-icmp } accept
@@ -265,7 +265,7 @@ storage:
         inline: |
           [Unit]
           Description=mailcover: eigener Resolver
-          Requires=mailcover-images.service
+          Requires=mailcover-images.service nftables.service
           After=mailcover-images.service nftables.service
           [Container]
           Image=localhost/mc-unbound:latest
@@ -288,7 +288,7 @@ storage:
         inline: |
           [Unit]
           Description=mailcover: Onion-Dienst
-          Requires=mailcover-images.service
+          Requires=mailcover-images.service nftables.service
           After=mailcover-images.service nftables.service
           [Container]
           Image=localhost/mc-tor:latest
@@ -311,7 +311,7 @@ storage:
         inline: |
           [Unit]
           Description=mailcover: Wallet 1 (nur ansehen)
-          Requires=mailcover-images.service
+          Requires=mailcover-images.service nftables.service
           After=mailcover-images.service nftables.service
           ConditionPathExists=/var/lib/mc-wallet1/mc
           [Container]
@@ -339,7 +339,7 @@ storage:
         inline: |
           [Unit]
           Description=mailcover: Wallet 2 (nur ansehen)
-          Requires=mailcover-images.service
+          Requires=mailcover-images.service nftables.service
           After=mailcover-images.service nftables.service
           ConditionPathExists=/var/lib/mc-wallet2/mc
           [Container]
@@ -392,6 +392,14 @@ systemd:
       enabled: true
     - name: auditd.service
       mask: true
+    - name: sshd.service
+      dropins:
+        - name: 10-nftables.conf
+          contents: |
+            # Ohne Firewall kein Admin-Zugang von außen
+            [Unit]
+            Requires=nftables.service
+            After=nftables.service
     - name: mailcover-sshd-port.service
       enabled: true
       contents: |
@@ -426,7 +434,8 @@ systemd:
         [Unit]
         RequiresMountsFor=/var/lib/mailcover-pull
         Description=mailcover
-        Wants=network-online.target nftables.service mc-unbound.service
+        Wants=network-online.target mc-unbound.service
+        Requires=nftables.service
         After=network-online.target nftables.service mc-unbound.service
         # Läuft erst, wenn das Programm da ist und "sudo mc init" lief.
         ConditionPathExists=/usr/local/bin/mailcover

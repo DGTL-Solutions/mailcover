@@ -29,6 +29,18 @@ func (w *window) take(key string, max int) bool {
 	return true
 }
 
+// peek liest den Zähler, ohne einen Eintrag anzulegen.
+func (w *window) peek(key string) int {
+	k := sha256.Sum256([]byte(key))
+	now := time.Now().UnixNano() / int64(w.span)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if now != w.cur {
+		return 0
+	}
+	return w.n[k]
+}
+
 // add erhöht den Zähler um d und liefert den neuen Stand.
 func (w *window) add(key string, d int) int {
 	k := sha256.Sum256([]byte(key))
@@ -84,6 +96,19 @@ func (b *busySet) claim(key string) bool {
 	return true
 }
 
+// wait wartet bis zu d auf den Platz. So sieht ein Absender nicht, ob gerade eine andere Mail an
+// dasselbe Ziel unterwegs ist (das würde verraten, dass zwei Aliasse dasselbe Ziel haben).
+func (b *busySet) wait(key string, d time.Duration) bool {
+	end := time.Now().Add(d)
+	for !b.claim(key) {
+		if time.Now().After(end) {
+			return false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return true
+}
+
 func (b *busySet) release(key string) {
 	k := sha256.Sum256([]byte(key))
 	b.mu.Lock()
@@ -94,9 +119,10 @@ func (b *busySet) release(key string) {
 // ---------- Bestätigung und Geräte ----------
 
 type pending struct {
-	acct [32]byte
-	code string
-	exp  time.Time
+	acct   [32]byte
+	issuer [4]byte // nur Link-Codes
+	code   string
+	exp    time.Time
 }
 
 // Codes hält offene Bestätigungs-Token (verify) und Link-Codes (link). Einmal benutzbar.
@@ -145,7 +171,7 @@ func (c *Codes) NewVerify(acct [32]byte) (token, code string, ok bool) {
 		return "", "", false
 	}
 	token, code = randB32(16), randB32(7)[:10]
-	c.verify[token] = pending{acct, code, now.Add(30 * time.Minute)}
+	c.verify[token] = pending{acct: acct, code: code, exp: now.Add(30 * time.Minute)}
 	return token, code, true
 }
 
@@ -167,20 +193,21 @@ func (c *Codes) TakeVerify(token string) (pending, bool) {
 }
 
 // NewLink legt einen Code mit 64 Bit für 10 Minuten an.
-func (c *Codes) NewLink(acct [32]byte) string {
+// issuer ist das Gerät, das ihn ausgibt: wird es gesperrt, gilt der Code nicht mehr.
+func (c *Codes) NewLink(acct [32]byte, issuer [4]byte) string {
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.sweep(now)
 	code := randB32(8)[:13]
-	c.link[code] = pending{acct: acct, exp: now.Add(10 * time.Minute)}
+	c.link[code] = pending{acct: acct, issuer: issuer, exp: now.Add(10 * time.Minute)}
 	return code
 }
 
-func (c *Codes) TakeLink(code string) ([32]byte, bool) {
+func (c *Codes) TakeLink(code string) ([32]byte, [4]byte, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	p, ok := c.link[code]
 	delete(c.link, code)
-	return p.acct, ok && time.Now().Before(p.exp)
+	return p.acct, p.issuer, ok && time.Now().Before(p.exp)
 }

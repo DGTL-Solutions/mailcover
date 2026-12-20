@@ -1,11 +1,19 @@
 package main
 
 // Pull: Mails an Pull-Aliasse gehen nicht weiter, sondern werden beim Empfang im Speicher an den
-// Ed25519-Schlüssel des Kontos verschlüsselt (age) und erst dann geschrieben. Auf der Platte liegt
-// nur Chiffretext, höchstens PullTTL lang; abgeholt und mit ack gelöscht wird über SSH.
+// Pull-Schlüssel des Kontos verschlüsselt (age, ssh-ed25519) und erst dann geschrieben. Auf der Platte
+// liegt nur Chiffretext, höchstens PullTTL lang; abgeholt und mit ack gelöscht wird über SSH.
 //
-// Ein Postfach ist ein Ordner, sein Name ein HMAC aus dk und Schlüssel: ohne dk nicht zuzuordnen.
-// Darin "until" (bezahlt bis, Tage seit 1970) und die Mails als <id>.age.
+// Postfach: Jedes Konto hat eine feste Postfach-Kennung box = KDF(Konto-ID). Sie steht im Ziel der
+// Pull-Aliasse ("pull:<box>"). Der Ordner heißt HMAC(dk, box), darin "until" (bezahlt bis, Tage seit
+// 1970), "key" (Pull-Schlüssel, hex) und die Mails als <id>.age. Ein anderes Konto mit demselben
+// SSH-Schlüssel hat eine andere box, kommt also nie an dieses Postfach. Den Schlüssel kann das Konto
+// wechseln (pullkey), die Aliasse bleiben.
+//
+// Gegen Vollspammen: Jedes bezahlte Postfach hat einen garantierten Boden (pullFloor). Darüber wächst
+// es bis Quota nur aus dem gemeinsamen Rest, und nur solange allen anderen bezahlten Postfächern ihr
+// Boden frei bleibt. Verkauft wird Pull nur, solange alle Böden zusammen höchstens die halbe
+// Kapazität belegen (CanSell). Gezählt wird belegter Plattenplatz (Blöcke), nicht Dateigröße.
 
 import (
 	"crypto/ed25519"
@@ -31,33 +39,36 @@ const (
 	PullTTL     = 72 * time.Hour
 	pullQuota   = 200 << 20 // je Postfach
 	pullGrace   = 30        // Tage nach Ablauf, dann wird der Ordner gelöscht
-	pullBatch   = 64 << 20  // höchstens so viel je pull
 	pullCredits = 20        // im Pull-Jahr enthaltene Aliasse
 	pullDays    = 365
 	pullReserve = 2 << 30   // so viel bleibt auf der Pull-Platte immer frei, gehört zu keinem Postfach
-	pullFloor   = 30 << 20  // eine Mail in voller Größe (25 MB) passt immer; so viel bekommt jedes bezahlte Postfach immer, egal was andere tun
+	pullFloor   = 30 << 20  // eine Mail in voller Größe (25 MB) passt immer
 	pullPerIP   = 100 << 20 // je Absender-IP (IPv6 je /64) und Stunde in Pull-Postfächer
+	pullPulls   = 4         // gleichzeitige pull-Abrufe insgesamt, je Postfach einer
 )
 
 var (
 	errNeedEd25519 = errors.New("pull needs an ed25519 key: ssh-keygen -t ed25519 -f ~/.ssh/mailcover")
 	errBoxFull     = errors.New("mailbox full, pull first")
 	errBoxExpired  = errors.New("mailbox expired")
+	errBoxNoKey    = errors.New("mailbox has no key")
 	errDiskFull    = errors.New("pull disk full")
+	errPullBusy    = errors.New("a pull is already running, try again in a minute")
 )
 
 func isPull(target string) bool { return strings.HasPrefix(target, pullPrefix) }
 
-func pullTarget(k [32]byte) string { return pullPrefix + hex.EncodeToString(k[:]) }
+// pullBox ist die feste Postfach-Kennung eines Kontos.
+func pullBox(acct [32]byte) string { return hex.EncodeToString(kdf(acct[:], "pullbox", 16)) }
 
-func pullKeyFromTarget(target string) ([32]byte, bool) {
-	var k [32]byte
-	b, err := hex.DecodeString(strings.TrimPrefix(target, pullPrefix))
-	if !isPull(target) || err != nil || len(b) != 32 {
-		return k, false
+func pullTarget(acct [32]byte) string { return pullPrefix + pullBox(acct) }
+
+func boxFromTarget(target string) (string, bool) {
+	box := strings.TrimPrefix(target, pullPrefix)
+	if b, err := hex.DecodeString(box); !isPull(target) || err != nil || len(b) != 16 {
+		return "", false
 	}
-	copy(k[:], b)
-	return k, true
+	return box, true
 }
 
 // pullKeyOf holt den rohen Ed25519-Schlüssel aus einem SSH-Schlüssel im Wire-Format.
@@ -84,40 +95,39 @@ func sshWire(k [32]byte) []byte {
 	return pk.Marshal()
 }
 
-// BoxID ist der Ordnername eines Postfachs.
-func (db *DB) BoxID(k [32]byte) string {
+// boxDir ist der Ordnername eines Postfachs.
+func (db *DB) boxDir(box string) string {
 	db.mu.RLock()
 	m := hmac.New(sha256.New, db.dk)
 	db.mu.RUnlock()
 	m.Write([]byte("mailcover/v2/box"))
-	m.Write(k[:])
+	m.Write([]byte(box))
 	return hex.EncodeToString(m.Sum(nil)[:16])
 }
 
+// alloc schätzt den belegten Plattenplatz einer Datei: auf 4 KiB gerundet plus ein Block Verwaltung.
+func alloc(n int64) int64 { return (n+4095)&^4095 + 4096 }
+
 // Boxes verwaltet die Postfächer unter Dir.
-//
-// Gegen Vollspammen: Jedes bezahlte Postfach hat einen garantierten Boden (pullFloor). Darüber
-// wächst es bis Quota nur aus dem gemeinsamen Rest, und nur solange allen anderen bezahlten
-// Postfächern ihr Boden frei bleibt. Wer viele Postfächer flutet, füllt also höchstens den Rest;
-// kein Postfach fällt dadurch unter seinen Boden. Verkauft wird Pull nur, solange die Böden
-// aller Postfächer zusammen höchstens die halbe Kapazität belegen (CanSell).
 type Boxes struct {
 	Dir   string
 	DB    *DB
 	Quota int64 // je Postfach, 0 = pullQuota
 	Floor int64 // garantiert je Postfach, 0 = pullFloor
 	Cap   int64 // für Pull nutzbar, 0 = Plattengröße minus pullReserve
+
 	mu    sync.Mutex
 	idx   map[string]*boxState // Ordnername -> Stand, beim ersten Zugriff von der Platte gelesen
 	total int64
+	pulls int
 }
 
 type boxState struct {
-	used  int64
-	until uint32
+	used    int64 // belegt, inklusive reservierter Schreibvorgänge
+	until   uint32
+	key     [32]byte
+	pulling bool
 }
-
-func (b *Boxes) dir(k [32]byte) string { return filepath.Join(b.Dir, b.DB.BoxID(k)) }
 
 func (b *Boxes) limits() (quota, floor int64) {
 	quota, floor = b.Quota, b.Floor
@@ -147,11 +157,11 @@ func (b *Boxes) load() {
 			continue
 		}
 		d := filepath.Join(b.Dir, bx.Name())
-		st := &boxState{until: readUntil(d)}
+		st := &boxState{until: readUntil(d), key: readKey(d)}
 		ents, _ := os.ReadDir(d)
 		for _, e := range ents {
 			if i, err := e.Info(); err == nil && strings.HasSuffix(e.Name(), ".age") {
-				st.used += i.Size()
+				st.used += alloc(i.Size())
 			}
 		}
 		b.idx[bx.Name()] = st
@@ -180,18 +190,49 @@ func (b *Boxes) reservedFor(self string, today uint32, floor int64) int64 {
 	return r
 }
 
-// Renew setzt das bezahlte Ende eines Postfachs und legt es an.
-func (b *Boxes) Renew(k [32]byte, until uint32) error {
-	d := b.dir(k)
+// Sync bringt Ablauf und Schlüssel des Postfachs auf den Stand des Kontos und legt es an.
+// Wird nach jedem Einlösen und bei jedem Pull-Befehl aufgerufen, ein Fehler heilt sich so beim
+// nächsten Mal. Ein leerer Schlüssel nimmt ihn weg (Gerät gesperrt): dann wartet Post (4xx).
+func (b *Boxes) Sync(box string, key [32]byte, until uint32) error {
+	name := b.DB.boxDir(box)
+	d := filepath.Join(b.Dir, name)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	st := b.state(name)
+	if st.until == until && st.key == key {
+		if _, err := os.Stat(d); err == nil {
+			return nil
+		}
+	}
 	if err := os.MkdirAll(d, 0o700); err != nil {
 		return err
 	}
 	if err := writeFileAtomic(filepath.Join(d, "until"), []byte(strconv.FormatUint(uint64(until), 10))); err != nil {
 		return err
 	}
+	if key == ([32]byte{}) {
+		if err := os.Remove(filepath.Join(d, "key")); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	} else if err := writeFileAtomic(filepath.Join(d, "key"), []byte(hex.EncodeToString(key[:]))); err != nil {
+		return err
+	}
+	st.until, st.key = until, key
+	return nil
+}
+
+// State: bezahlt und mit Schlüssel? Für route, damit abgelaufen wie unbekannt aussieht.
+func (b *Boxes) State(box string, now time.Time) error {
+	name := b.DB.boxDir(box)
 	b.mu.Lock()
-	b.state(filepath.Base(d)).until = until
-	b.mu.Unlock()
+	defer b.mu.Unlock()
+	st := b.state(name)
+	switch {
+	case st.until < uint32(now.Unix()/86400):
+		return errBoxExpired
+	case st.key == ([32]byte{}):
+		return errBoxNoKey
+	}
 	return nil
 }
 
@@ -221,102 +262,138 @@ func readUntil(d string) uint32 {
 	return uint32(n)
 }
 
-// Store verschlüsselt msg an k und legt es ab. msg wird danach gelöscht.
-func (b *Boxes) Store(k [32]byte, msg []byte, now time.Time) error {
-	d := b.dir(k)
-	name := filepath.Base(d)
+func readKey(d string) [32]byte {
+	var k [32]byte
+	s, err := os.ReadFile(filepath.Join(d, "key"))
+	if err != nil {
+		return k
+	}
+	if b, err := hex.DecodeString(strings.TrimSpace(string(s))); err == nil && len(b) == 32 {
+		copy(k[:], b)
+	}
+	return k
+}
+
+// Store verschlüsselt msg an den Schlüssel des Postfachs und legt es ab. msg wird danach gelöscht.
+func (b *Boxes) Store(box string, msg []byte, now time.Time) error {
+	defer clear(msg)
+	name := b.DB.boxDir(box)
+	d := filepath.Join(b.Dir, name)
 	today := uint32(now.Unix() / 86400)
 	b.mu.Lock()
-	paid := b.state(name).until >= today
+	st := b.state(name)
+	until, key := st.until, st.key
 	b.mu.Unlock()
-	if !paid {
-		clear(msg)
+	if until < today {
 		return errBoxExpired
 	}
-	ct, err := ageEncrypt(sshWire(k), msg)
-	clear(msg)
+	if key == ([32]byte{}) {
+		return errBoxNoKey
+	}
+	ct, err := ageEncrypt(sshWire(key), msg)
 	if err != nil {
 		return err
 	}
-	n := int64(len(ct))
+	n := alloc(int64(len(ct)))
+
+	// Platz unter der Sperre reservieren, geschrieben wird ohne sie
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	st := b.state(name)
 	quota, floor := b.limits()
 	switch {
 	case st.used+n > quota:
+		b.mu.Unlock()
 		return errBoxFull
 	case st.used+n <= floor:
 		// garantiert
 	case b.total+n+b.reservedFor(name, today, floor) > b.Cap:
+		b.mu.Unlock()
 		return errDiskFull
 	}
 	// Letzte Sicherung, falls die Platte anders voll ist als gedacht
 	if free, err := diskFree(b.Dir); err != nil || free < uint64(n)+pullReserve/4 {
+		b.mu.Unlock()
 		return errDiskFull
-	}
-	id := make([]byte, 16)
-	rand.Read(id)
-	if err := writeFileAtomic(filepath.Join(d, hex.EncodeToString(id)+".age"), ct); err != nil {
-		return err
 	}
 	st.used += n
 	b.total += n
+	b.mu.Unlock()
+
+	id := make([]byte, 16)
+	rand.Read(id)
+	if err := writeFileAtomic(filepath.Join(d, hex.EncodeToString(id)+".age"), ct); err != nil {
+		b.mu.Lock()
+		st.used -= n
+		b.total -= n
+		b.mu.Unlock()
+		return err
+	}
 	return nil
 }
 
-type pulled struct {
+type pullEntry struct {
 	ID   string
-	Data []byte
+	Size int64
 	Time time.Time
 }
 
-// List liefert die ältesten Mails bis zusammen pullBatch, und ob noch mehr da sind.
-func (b *Boxes) List(k [32]byte) ([]pulled, bool, error) {
-	d := b.dir(k)
+// Pull ruft fn für jede wartende Mail auf, älteste zuerst, eine nach der anderen von der Platte.
+// Je Postfach läuft höchstens ein Abruf, insgesamt höchstens pullPulls. Älter als PullTTL wird
+// nicht mehr geliefert, auch wenn das Aufräumen noch nicht lief.
+func (b *Boxes) Pull(box string, now time.Time, fn func(e pullEntry, data []byte) error) error {
+	name := b.DB.boxDir(box)
+	d := filepath.Join(b.Dir, name)
+	b.mu.Lock()
+	st := b.state(name)
+	if st.pulling || b.pulls >= pullPulls {
+		b.mu.Unlock()
+		return errPullBusy
+	}
+	st.pulling = true
+	b.pulls++
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		st.pulling = false
+		b.pulls--
+		b.mu.Unlock()
+	}()
+
 	ents, err := os.ReadDir(d)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
+		return nil
 	}
 	if err != nil {
-		return nil, false, err
+		return err
 	}
-	type f struct {
-		name string
-		t    time.Time
-	}
-	var fs []f
+	var list []pullEntry
 	for _, e := range ents {
 		if !strings.HasSuffix(e.Name(), ".age") {
 			continue
 		}
-		if i, err := e.Info(); err == nil {
-			fs = append(fs, f{e.Name(), i.ModTime()})
+		if i, err := e.Info(); err == nil && now.Sub(i.ModTime()) <= PullTTL {
+			list = append(list, pullEntry{strings.TrimSuffix(e.Name(), ".age"), i.Size(), i.ModTime()})
 		}
 	}
-	sort.Slice(fs, func(i, j int) bool { return fs[i].t.Before(fs[j].t) })
-	var out []pulled
-	size := 0
-	for _, x := range fs {
-		data, err := os.ReadFile(filepath.Join(d, x.name))
+	sort.Slice(list, func(i, j int) bool { return list[i].Time.Before(list[j].Time) })
+	for _, e := range list {
+		data, err := os.ReadFile(filepath.Join(d, e.ID+".age"))
 		if err != nil {
-			continue
+			continue // inzwischen gelöscht
 		}
-		if size > 0 && size+len(data) > pullBatch {
-			return out, true, nil
+		if err := fn(e, data); err != nil {
+			return err
 		}
-		size += len(data)
-		out = append(out, pulled{strings.TrimSuffix(x.name, ".age"), data, x.t})
 	}
-	return out, false, nil
+	return nil
 }
 
 // Ack löscht abgeholte Mails. Unbekannte IDs werden still übergangen.
-func (b *Boxes) Ack(k [32]byte, ids []string) int {
-	d := b.dir(k)
+func (b *Boxes) Ack(box string, ids []string) int {
+	name := b.DB.boxDir(box)
+	d := filepath.Join(b.Dir, name)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	st := b.state(filepath.Base(d))
+	st := b.state(name)
 	n := 0
 	for _, id := range ids {
 		if len(id) != 32 {
@@ -332,22 +409,22 @@ func (b *Boxes) Ack(k [32]byte, ids []string) int {
 	return n
 }
 
-// remove löscht eine Datei und zieht ihre Größe ab. Nur unter b.mu.
+// remove löscht eine Datei und zieht ihren Platz ab. Nur unter b.mu.
 func (b *Boxes) remove(st *boxState, path string) bool {
 	i, err := os.Stat(path)
 	if err != nil || os.Remove(path) != nil {
 		return false
 	}
 	if strings.HasSuffix(path, ".age") {
-		st.used -= i.Size()
-		b.total -= i.Size()
+		st.used -= alloc(i.Size())
+		b.total -= alloc(i.Size())
 	}
 	return true
 }
 
-// Usage: belegte Bytes und Anzahl Mails.
-func (b *Boxes) Usage(k [32]byte) (int64, int) {
-	ents, _ := os.ReadDir(b.dir(k))
+// Usage: Größe und Anzahl der wartenden Mails.
+func (b *Boxes) Usage(box string) (int64, int) {
+	ents, _ := os.ReadDir(filepath.Join(b.Dir, b.DB.boxDir(box)))
 	var sum int64
 	n := 0
 	for _, e := range ents {
@@ -361,6 +438,7 @@ func (b *Boxes) Usage(k [32]byte) (int64, int) {
 
 // Sweep löscht Mails älter als PullTTL und Postfächer, die seit pullGrace Tagen abgelaufen sind.
 // Danach wird der Stand neu von der Platte gelesen, damit sich keine Zählfehler halten.
+// Laufende Schreibvorgänge zählen dabei kurz nicht mit; der Fehler ist höchstens eine Mail je Postfach.
 func (b *Boxes) Sweep(now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -373,13 +451,25 @@ func (b *Boxes) Sweep(now time.Time) {
 		}
 		ents, _ := os.ReadDir(d)
 		for _, e := range ents {
-			if i, err := e.Info(); err == nil && e.Name() != "until" && now.Sub(i.ModTime()) > PullTTL {
+			if e.Name() == "until" || e.Name() == "key" {
+				continue
+			}
+			if i, err := e.Info(); err == nil && now.Sub(i.ModTime()) > PullTTL {
 				b.remove(st, filepath.Join(d, e.Name()))
 			}
 		}
 	}
+	pulling := map[string]bool{}
+	for name, st := range b.idx {
+		if st.pulling {
+			pulling[name] = true
+		}
+	}
 	b.idx = nil
 	b.load()
+	for name := range pulling {
+		b.state(name).pulling = true
+	}
 }
 
 // diskFree liefert die freien Bytes der Platte unter dir. Eine Variable, damit Tests sie ersetzen können.
@@ -400,23 +490,34 @@ var diskSize = func(dir string) (uint64, error) {
 	return st.Blocks * uint64(st.Bsize), nil
 }
 
-// writeFileAtomic schreibt über eine Zwischendatei, damit nie eine halbe Mail sichtbar ist.
+// writeFileAtomic schreibt über eine Zwischendatei mit eigenem Namen und fsync, damit nie eine halbe
+// Datei sichtbar ist und gleichzeitige Schreiber sich nicht in die Quere kommen.
 func writeFileAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {
 		return err
 	}
+	tmp := f.Name()
 	_, err = f.Write(data)
+	if err == nil {
+		err = f.Chmod(0o600)
+	}
 	if err == nil {
 		err = f.Sync()
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
 	if err != nil {
 		os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, path)
+	if dir, err := os.Open(filepath.Dir(path)); err == nil {
+		dir.Sync()
+		dir.Close()
+	}
+	return nil
 }

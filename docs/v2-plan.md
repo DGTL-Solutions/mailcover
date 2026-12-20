@@ -69,6 +69,14 @@ an Ort und Stelle, statt neue Kopien der Datei anzulegen.
   Aliasse oft aus einer Beschwerde. Geschützt ist die Gesamtheit, nicht der einzelne bekannte Alias.
 - Wer Datei und öffentlichen Schlüssel hat, kann mit einem Versuch prüfen, ob eine vermutete Adresse zum
   Konto gehört. Argon2id schützt nur gegen das Auslesen aller Adressen.
+- Wer zwei Backups (oder Snapshots) vergleicht, sieht, welche Plätze sich zusammen geändert haben, etwa
+  zwei Aliasse, die in derselben Minute entstanden. Das Schreiben an Ort und Stelle begrenzt das auf die
+  geänderten Plätze, verhindert es nicht.
+- Wer das Ziel-Postfach mitliest (geteiltes Postfach, Familie, Firma), kann über `stop-…@` Aliasse dorthin
+  löschen. Gewollt: Das Ziel entscheidet, ob es Post will.
+- Der lokale Teil wird klein geschrieben verglichen (`Abc@` = `abc@`), wie bei fast allen Anbietern.
+- DKIM-Prüfung nimmt RSA-Schlüssel ab 1024 Bit an, weil manche große Absender noch solche nutzen. Ein
+  1024-Bit-Schlüssel ist für Staaten knackbar; der Schaden wäre eine fremd bestätigte Zieladresse.
 
 ## 4. Ablauf für Nutzer
 
@@ -275,7 +283,9 @@ nur ihn über 127.0.0.1:53. Kein zentraler Resolver sieht so, welche Domains mai
 - **Opfer-Notbremse:**
   - `abuse@` und `postmaster@` gehen an die Adresse des Admins.
   - `stop-<alias>@mailcover.de`: Eine Mail vom Ziel dieses Alias, mit denselben Regeln wie in Abschnitt 8
-    (`To` enthält die stop-Adresse, Betreff `mailcover stop`), löscht den Alias. `X-Mailcover-Alias` zeigt jedem Empfänger den Alias.
+    (`To` enthält die stop-Adresse, Betreff `mailcover stop <alias>`), löscht den Alias. Der Alias im Betreff
+    bindet die Signatur an diesen Alias, auch wenn der Anbieter `To` nicht signiert. Weitergeleitete Mails
+    tragen dafür `X-Mailcover-Stop` mit fertigem mailto-Link. `X-Mailcover-Alias` zeigt jedem Empfänger den Alias.
   - Admin kann jeden Alias löschen, den er kennt.
 - **Grenzen, nur im RAM:**
 
@@ -447,6 +457,17 @@ Jeder Abschnitt: Tests, `go vet`, staticcheck, govulncheck, Race-Detector.
 | Wallet auf tmpfs hätte nach jedem Neustart stundenlang gelesen | Cache auf der verschlüsselten Platte |
 | Port 2222 von SELinux blockiert | CIL-Modul |
 | RSA ab 3072 hätte gängige Schlüssel ausgesperrt | RSA ab 2048, ECDSA P-256 erlaubt |
+| Ab 54 Gutscheinen im Monat wäre Einlösen am Journal gescheitert (3. Runde) | höchstens 16 Plätze je Vorgang freigeben, Migration in Schritten |
+| Zwei Gutscheine mit gleicher Zahl-ID hätten eine Zahlung doppelt gezählt (3. Runde) | auch die Zahl-ID wird als verbraucht vermerkt |
+| Paket ohne Preis ließ sich ohne Zahlung einlösen (3. Runde) | Preis 0 heißt: nicht im Verkauf |
+| Admin-Gutscheine hatten vier Schreibweisen (3. Runde) | nur die kanonische Base32-Form, höchstens 90 Tage |
+| Gesperrtes Gerät behielt den Pull-Schlüssel (3. Runde) | `revoke` nimmt ihn weg, Post wartet beim Absender bis `pullkey` |
+| `pull` lud ein Postfach ganz in den Speicher (3. Runde) | eine Mail nach der anderen, je Postfach ein Abruf, 4 gesamt |
+| DKIM-Falten quadratisch, Journal eines anderen Prozesses nicht eingespielt (3. Runde) | linear, Journal vor jedem Vorgang prüfen |
+| Groß- und Kleinschreibung umging Grenzen, stop-Mail für fremden Alias wiederverwendbar (3. Runde) | Adresse kanonisch, Alias im stop-Betreff |
+| MX und MTA-STS konnten auf interne Adressen zeigen (3. Runde) | nur öffentliche Adressen, Policy streng nach RFC 8461 |
+| `sync` löschte vor fsync, Schleife ohne Fortschritt (3. Runde) | erst fsync, dann ack; Schluss ohne Fortschritt |
+| Dienste liefen auch ohne Firewall (3. Runde) | `Requires=nftables.service` |
 
 ## 17. Pull
 
@@ -467,12 +488,13 @@ Roh geht es auch ohne unser Programm: `ssh … pull` gibt ein tar mit `<id>.age`
 
 **Technik**
 
-- Pull-Alias: derselbe Alias-Satz, Ziel `pull:<Ed25519-Schlüssel hex>`. Mit bekanntem Alias und der Datei
-  erfährt man den öffentlichen Schlüssel, nicht mehr (wie bei Weiterleitungen die Adresse).
+- Pull-Alias: derselbe Alias-Satz, Ziel `pull:<Postfach>`. Das Postfach ist eine zufällig wirkende ID, aus
+  der Konto-ID abgeleitet. Mit bekanntem Alias und der Datei erfährt man nur sie, weder Schlüssel noch Konto.
 - Verschlüsselung: age v1 mit `ssh-ed25519`-Empfänger (X25519 aus dem Ed25519-Schlüssel, ChaCha20-Poly1305,
   64-KiB-Blöcke). Eigene Umsetzung in `age.go`, nur `x/crypto`; gegen filippo.io/age in beide Richtungen
   geprüft. Die `X-Mailcover-Alias`-Kopfzeile ist mitverschlüsselt.
-- Postfach: Ordner `HMAC(dk, Schlüssel)`, darin `until` (bezahlt bis) und `<zufällige id>.age`. Geschrieben
+- Postfach: Ordner `HMAC(dk, Postfach)`, darin `until` (bezahlt bis), `key` (öffentlicher Pull-Schlüssel)
+  und `<zufällige id>.age`. `until` und `key` folgen dem Konto bei jedem Einlösen und jedem Befehl. Geschrieben
   über Zwischendatei und rename, nie halb.
 - **Gegen Vollspammen der Pull-Platte** (alle Ablehnungen vorübergehend, 4xx, der Absender versucht später):
   - Je Postfach höchstens 200 MB.
@@ -488,15 +510,21 @@ Roh geht es auch ohne unser Programm: `ssh … pull` gibt ein tar mit `<id>.age`
 - Abgelaufen oder nie bezahlt: 550 wie unbekannt. Nach 72 h löscht der Server jede Mail, abgeholt oder nicht.
   Postfächer 30 Tage nach Ablauf ganz.
 - Pull-Platte: eigene virtuelle Platte (scsi1, `backup=0`), sonst läge Chiffretext 7 Tage im PBS-Backup.
-- Konto-Satz: `PullUntil` (Tag) und `PullKey` (32 B) im bisher freien Rest, alte Sätze lesen sich weiter.
+- Konto-Satz: `PullUntil` (Tag), `PullKey` (32 B) und das Etikett des Geräts, dem er gehört, im bisher
+  freien Rest, alte Sätze lesen sich weiter.
 - Jedes Gerät des Kontos kann abholen und löschen, entschlüsseln nur der Pull-Schlüssel. Wer auf mehreren
-  Rechnern lesen will, kopiert diesen Schlüssel.
-- `pull` liefert höchstens 64 MB je Aufruf, `more` auf stderr sagt, dass noch etwas wartet.
+  Rechnern lesen will, kopiert diesen Schlüssel. `pullkey` macht das aktuelle Gerät zum Pull-Schlüssel
+  (gilt für neue Post). `revoke` des Geräts mit dem Pull-Schlüssel nimmt ihn weg: Neue Post bekommt dann
+  450 und wartet beim Absender, bis ein Gerät `pullkey` ausführt.
+- `pull` liefert alles Wartende als tar, eine Mail nach der anderen von der Platte. Je Postfach läuft ein
+  Abruf, insgesamt vier. `mailcover sync` bestätigt erst nach fsync von Datei und Ordner.
 - Pull braucht einen Ed25519-Schlüssel. RSA und ECDSA bekommen beim Einlösen eine klare Meldung, bevor die
   Zahlung geprüft wird, der Gutschein bleibt gültig.
 
 **Was bleibt sichtbar:** Zahl der Pull-Postfächer, ihre Laufzeit, Zahl und Größe der wartenden Mails und
-ihre Ankunftszeit, und dass ein Konto zu einer bestimmten Zeit abholt. Inhalt, Absender und Betreff nicht.
+ihre Ankunftszeit, und dass ein Konto zu einer bestimmten Zeit abholt. Wer die Platte hat, sieht im Ordner
+den öffentlichen Pull-Schlüssel; mit dem öffentlichen SSH-Schlüssel eines Verdächtigen kann er so prüfen,
+ob dessen Postfach dabei ist. Inhalt, Absender und Betreff nicht.
 
 **Später:** IMAP-Server im Client (`mailcover sync --imap`), damit Mail-Programme direkt lesen. Bis dahin:
 Maildir, das mutt, aerc, neomutt und Dovecot lokal lesen.

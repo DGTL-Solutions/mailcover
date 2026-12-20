@@ -299,7 +299,7 @@ func (ss *session) run() {
 				ss.reply(501, "5.5.4 Syntax error in RCPT")
 				continue
 			}
-			code, text, kind, target, ok := ss.s.route(addr)
+			code, text, kind, target, canon, ok := ss.s.route(addr)
 			if !ok {
 				ss.errCount++
 				if ss.errCount > 10 {
@@ -309,7 +309,7 @@ func (ss *session) run() {
 				ss.reply(code, text)
 				continue
 			}
-			ss.hasRcpt, ss.rcpt, ss.kind, ss.target = true, addr, kind, target
+			ss.hasRcpt, ss.rcpt, ss.kind, ss.target = true, canon, kind, target
 			ss.reply(250, "2.1.5 OK")
 		case "DATA":
 			if !ss.hasRcpt {
@@ -351,11 +351,6 @@ func (ss *session) data() {
 		if ss.size > 0 {
 			need = ss.size + 64<<10
 		}
-		if !s.busy.claim(ss.target) {
-			ss.reply(451, "4.3.2 Try again later")
-			return
-		}
-		defer s.busy.release(ss.target)
 		select {
 		case s.inflight <- struct{}{}:
 			defer func() { <-s.inflight }()
@@ -368,10 +363,16 @@ func (ss *session) data() {
 			return
 		}
 		defer s.mem.give(need)
-		// Die einzige Änderung an der Mail: oben eine Kopfzeile mit dem Alias, damit der Empfänger
+		// Die einzigen Änderungen an der Mail: oben Kopfzeilen mit dem Alias und der Stopp-Adresse, damit der Empfänger
 		// immer sieht, worüber sie kam (auch bei BCC und Listen). Neue Kopfzeilen sind nicht
 		// DKIM-signiert, die Signatur des Absenders bleibt gültig.
-		buf = &capped{max: need, b: []byte("X-Mailcover-Alias: " + strings.ToLower(ss.rcpt) + "\n")}
+		// Dazu, wie der Empfänger den Alias abstellt, auch wenn er kein Konto hat.
+		head := "X-Mailcover-Alias: " + ss.rcpt + "\n"
+		if ss.kind == kindForward {
+			local := ss.rcpt[:strings.IndexByte(ss.rcpt, '@')]
+			head += "X-Mailcover-Stop: <mailto:stop-" + ss.rcpt + "?subject=mailcover%20stop%20" + local + ">\n"
+		}
+		buf = &capped{max: need, b: []byte(head)}
 	case kindVerify, kindStop:
 		buf = &capped{max: 64 << 10}
 	}
@@ -403,13 +404,24 @@ func (ss *session) data() {
 	default:
 		var code int
 		var text string
+		// Je Ziel eine Zustellung zugleich. Erst nach DATA und mit Warten, damit niemand an einer
+		// schnellen Ablehnung erkennt, dass gerade etwas an dasselbe Ziel geht.
+		if !s.busy.wait(ss.target, 2*time.Minute) {
+			ss.reply(451, "4.3.2 Try again later")
+			return
+		}
+		defer s.busy.release(ss.target)
 		if isPull(ss.target) {
 			code, text = s.store(ss.ip, ss.target, buf.b)
 		} else {
 			code, text = s.deliver(ss.target, buf.b)
 		}
 		if code == 250 {
-			s.hourly.add("a:"+strings.ToLower(ss.rcpt), 1)
+			key := "a:" + ss.rcpt
+			if ss.kind == kindAdmin {
+				key = "a:admin"
+			}
+			s.hourly.add(key, 1)
 			s.hourly.add("t:"+ss.target, 1)
 		}
 		ss.reply(code, text)
@@ -437,8 +449,10 @@ func (s *Server) confirm(kind int, rcpt string, sender bool, msg []byte) (int, s
 		if !sender {
 			return 550, "5.7.1 Not confirmed"
 		}
-		from, err := checkSignedMail(ctx, msg, to, "mailcover stop", time.Now(), s.TXT)
-		if err != nil || s.DB.DropAlias(strings.TrimPrefix(local, "stop-"), from) != nil {
+		// Der Betreff nennt den Alias und ist signiert: Eine Stopp-Mail gilt so nur für diesen einen Alias
+		alias := strings.TrimPrefix(local, "stop-")
+		from, err := checkSignedMail(ctx, msg, to, "mailcover stop "+alias, time.Now(), s.TXT)
+		if err != nil || s.DB.DropAlias(alias, from) != nil {
 			return 550, "5.7.1 Not confirmed"
 		}
 		return 250, "2.0.0 Alias deleted"
@@ -500,74 +514,100 @@ const (
 )
 
 // route prüft den Empfänger. Unbekannt, gesperrt und „nie existiert“ sehen gleich aus.
-func (s *Server) route(addr string) (code int, text string, kind int, target string, ok bool) {
+// canon ist der Empfänger in fester Schreibweise; nach ihr wird gezählt und sie steht in der Kopfzeile.
+func (s *Server) route(addr string) (code int, text string, kind int, target, canon string, ok bool) {
 	at := strings.LastIndexByte(addr, '@')
 	if at < 1 || !strings.EqualFold(addr[at+1:], s.Domain) {
-		return 550, "5.7.1 Relaying denied", 0, "", false
+		return 550, "5.7.1 Relaying denied", 0, "", "", false
 	}
 	local := strings.ToLower(addr[:at])
-	unknown := func() (int, string, int, string, bool) { return 550, "5.1.1 User unknown", 0, "", false }
+	domain := strings.ToLower(s.Domain)
+	unknown := func() (int, string, int, string, string, bool) {
+		return 550, "5.1.1 User unknown", 0, "", "", false
+	}
+	limited := func() (int, string, int, string, string, bool) {
+		return 451, "4.7.0 Too many messages for this address, try again later", 0, "", "", false
+	}
 	switch {
 	case local == "postmaster" || local == "abuse":
 		if s.Admin == "" {
-			return 0, "", kindSink, "", true
+			return 0, "", kindSink, "", local + "@" + domain, true
 		}
-		return 0, "", kindAdmin, s.Admin, true
+		if s.hourly.peek("a:admin") >= s.PerHour {
+			return limited()
+		}
+		return 0, "", kindAdmin, s.Admin, local + "@" + domain, true
 	case strings.HasPrefix(local, "b-"):
 		// Bounces an unsere Envelope-Absender werden angenommen und verworfen
-		return 0, "", kindSink, "", true
+		return 0, "", kindSink, "", local + "@" + domain, true
 	case strings.HasPrefix(local, "v-"):
 		if !s.Codes.HasVerify(local[2:]) {
 			return unknown()
 		}
-		return 0, "", kindVerify, "", true
+		return 0, "", kindVerify, "", local + "@" + domain, true
 	case strings.HasPrefix(local, "stop-"):
 		a, valid := normalizeAlias(local[5:])
-		if !valid {
+		if !valid || strings.ContainsRune(local[5:], '@') {
 			return unknown()
 		}
 		if _, found := s.DB.Lookup(a); !found {
 			return unknown()
 		}
-		return 0, "", kindStop, "", true
+		return 0, "", kindStop, "", "stop-" + a + "@" + domain, true
 	}
 	a, valid := normalizeAlias(local)
-	if !valid {
+	if !valid || strings.ContainsRune(local, '@') {
 		return unknown()
 	}
+	canon = a + "@" + domain
 	target, found := s.DB.Lookup(a)
-	if !found || (isPull(target) && s.Boxes == nil) {
+	if !found {
 		return unknown()
 	}
-	if s.hourly.add("a:"+local+"@"+strings.ToLower(s.Domain), 0) >= s.PerHour ||
-		s.hourly.add("t:"+target, 0) >= s.PerTarget {
-		return 451, "4.7.0 Too many messages for this address, try again later", 0, "", false
+	if isPull(target) {
+		box, ok := boxFromTarget(target)
+		if !ok || s.Boxes == nil {
+			return unknown()
+		}
+		switch err := s.Boxes.State(box, time.Now()); {
+		case errors.Is(err, errBoxNoKey):
+			return 450, "4.2.1 Mailbox unavailable, try again later", 0, "", "", false
+		case err != nil:
+			return unknown() // abgelaufen sieht aus wie unbekannt
+		}
 	}
-	return 0, "", kindForward, target, true
+	if s.hourly.peek("a:"+canon) >= s.PerHour || s.hourly.peek("t:"+target) >= s.PerTarget {
+		return limited()
+	}
+	return 0, "", kindForward, target, canon, true
 }
 
 // store legt eine Pull-Mail verschlüsselt ab. Abgelaufen sieht aus wie unbekannt.
 func (s *Server) store(ip, target string, msg []byte) (int, string) {
-	k, ok := pullKeyFromTarget(target)
+	box, ok := boxFromTarget(target)
 	if !ok {
 		clear(msg)
 		return 451, "4.3.0 Try again later"
 	}
-	// Ein Absender füllt in der Stunde höchstens pullPerIP, gezählt in KB
+	// Ein Absender füllt in der Stunde höchstens PullPerIP, gezählt in KB. Erst zählen, dann prüfen,
+	// damit parallele Verbindungen nicht gemeinsam darüber kommen.
 	kb := len(msg)>>10 + 1
-	if int64(s.pullBytes.add(ip, 0)+kb) > s.PullPerIP>>10 {
+	if int64(s.pullBytes.add(ip, kb)) > s.PullPerIP>>10 {
+		s.pullBytes.add(ip, -kb)
 		clear(msg)
 		return 451, "4.7.0 Too much mail from you, try again later"
 	}
-	err := s.Boxes.Store(k, msg, time.Now())
-	if err == nil {
-		s.pullBytes.add(ip, kb)
+	err := s.Boxes.Store(box, msg, time.Now())
+	if err != nil {
+		s.pullBytes.add(ip, -kb)
 	}
 	switch {
 	case err == nil:
 		return 250, "2.0.0 OK"
 	case errors.Is(err, errBoxExpired):
 		return 550, "5.1.1 User unknown"
+	case errors.Is(err, errBoxNoKey):
+		return 450, "4.2.1 Mailbox unavailable, try again later"
 	case errors.Is(err, errBoxFull):
 		return 452, "4.2.2 Mailbox full"
 	case errors.Is(err, errDiskFull):

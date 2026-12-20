@@ -247,8 +247,10 @@ func TestForwardUnchanged(t *testing.T) {
 	if !strings.HasPrefix(r.mx.from, "<b-") || !strings.Contains(r.mx.from, "@mailcover.test>") {
 		t.Fatalf("Envelope-Absender: %q", r.mx.from)
 	}
-	// Inhalt bitgleich (bis auf Zeilenenden, die SMTP ohnehin normalisiert), nur die Alias-Zeile kommt oben dazu
-	want := "X-Mailcover-Alias: " + r.alias + "@mailcover.test\n" + strings.ReplaceAll(message, "\r\n", "\n")
+	// Inhalt bitgleich (bis auf Zeilenenden, die SMTP ohnehin normalisiert), nur Alias- und Stop-Zeile kommen oben dazu
+	want := "X-Mailcover-Alias: " + r.alias + "@mailcover.test\n" +
+		"X-Mailcover-Stop: <mailto:stop-" + r.alias + "@mailcover.test?subject=mailcover%20stop%20" + r.alias + ">\n" +
+		strings.ReplaceAll(message, "\r\n", "\n")
 	if r.mx.body != want {
 		t.Fatalf("Mail verändert:\n%q\n%q", r.mx.body, want)
 	}
@@ -417,23 +419,23 @@ func TestRateLimit(t *testing.T) {
 	s.init()
 	deliver := func(a string) { s.hourly.add("a:"+a+"@mailcover.test", 1); s.hourly.add("t:x@example.org", 1) }
 	for i := 0; i < 3; i++ {
-		if _, _, _, _, ok := s.route(alias + "@mailcover.test"); !ok {
+		if _, _, _, _, _, ok := s.route(alias + "@mailcover.test"); !ok {
 			t.Fatalf("Mail %d abgelehnt", i+1)
 		}
-		if _, _, _, _, ok := s.route(alias + "@mailcover.test"); !ok {
+		if _, _, _, _, _, ok := s.route(alias + "@mailcover.test"); !ok {
 			t.Fatal("RCPT ohne Zustellung darf nicht zählen")
 		}
 		deliver(alias)
 	}
-	if code, _, _, _, ok := s.route(alias + "@mailcover.test"); ok || code != 451 {
+	if code, _, _, _, _, ok := s.route(alias + "@mailcover.test"); ok || code != 451 {
 		t.Fatalf("Mail 4: ok=%v code=%d, erwartet 451", ok, code)
 	}
 	// Grenze je Zieladresse greift auch über einen anderen Alias
-	if _, _, _, _, ok := s.route(alias2 + "@mailcover.test"); !ok {
+	if _, _, _, _, _, ok := s.route(alias2 + "@mailcover.test"); !ok {
 		t.Fatal("zweiter Alias abgelehnt")
 	}
 	deliver(alias2)
-	if code, _, _, _, ok := s.route(alias2 + "@mailcover.test"); ok || code != 451 {
+	if code, _, _, _, _, ok := s.route(alias2 + "@mailcover.test"); ok || code != 451 {
 		t.Fatalf("Zieladresse: ok=%v code=%d, erwartet 451", ok, code)
 	}
 }

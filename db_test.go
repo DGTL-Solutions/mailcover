@@ -131,10 +131,13 @@ func TestDBDevices(t *testing.T) {
 	db, _ := newTestDB(t)
 	p1, p2 := testPub(), testPub()
 	a, _ := db.Redeem(p1, "g1", 5, 1, time.Now())
-	if err := db.LinkKey(a.ID, p2); err != nil {
+	if err := db.LinkKey(a.ID, a.Labels[0], p2); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.LinkKey(a.ID, p2); err == nil {
+	if err := db.LinkKey(a.ID, [4]byte{9, 9, 9, 9}, testPub()); err == nil {
+		t.Fatal("Verknüpfung über ein unbekanntes Gerät")
+	}
+	if err := db.LinkKey(a.ID, a.Labels[0], p2); err == nil {
 		t.Fatal("Schlüssel doppelt verknüpft")
 	}
 	s2, _ := db.Whoami(p2)
@@ -289,13 +292,14 @@ func TestDBVoucherExpiry(t *testing.T) {
 	if !db.VoucherUsed("g-old") {
 		t.Fatal("nicht vermerkt")
 	}
-	db.Redeem(testPub(), "g-a", 1, 1, jan.AddDate(0, 3, 0))
+	// Gutscheine gelten bis zu drei Monate, Zahlungen ohne Gutschein kommen bis zu 90 Tage später
+	db.Redeem(testPub(), "g-a", 1, 1, jan.AddDate(0, 4, 0))
 	if !db.VoucherUsed("g-old") {
-		t.Fatal("nach 3 Monaten schon frei")
+		t.Fatal("nach 4 Monaten schon frei")
 	}
-	db.Redeem(testPub(), "g-b", 1, 1, jan.AddDate(0, 4, 0))
+	db.Redeem(testPub(), "g-b", 1, 1, jan.AddDate(0, 6, 0))
 	if db.VoucherUsed("g-old") {
-		t.Fatal("nach 4 Monaten noch belegt")
+		t.Fatal("nach 6 Monaten noch belegt")
 	}
 }
 
