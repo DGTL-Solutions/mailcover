@@ -121,6 +121,20 @@ func (f *flow) raw(dev device, cmd string) ([]byte, string) {
 	return out.Bytes(), errOut.String()
 }
 
+// newAlias legt einen Alias an: stdout ist genau die Adresse, der Hinweis zum Ablegen steht auf stderr.
+func (f *flow) newAlias(dev device, cmd string) string {
+	f.t.Helper()
+	out, errOut := f.raw(dev, cmd)
+	alias := string(out)
+	if !strings.HasSuffix(alias, "@mailcover.test\n") || strings.Count(alias, "\n") != 1 {
+		f.t.Fatalf("%s: stdout %q", cmd, alias)
+	}
+	if errOut != aliasNote {
+		f.t.Fatalf("%s: stderr %q", cmd, errOut)
+	}
+	return strings.TrimSpace(alias)
+}
+
 // ssh führt einen Befehl aus und liefert Ausgabe und Exit-Status.
 func (f *flow) ssh(dev device, cmd string) (string, int) {
 	f.t.Helper()
@@ -260,7 +274,7 @@ func TestFlowNewUser(t *testing.T) {
 	}
 
 	// Alias anlegen, Mail geht durch, löschen
-	alias := strings.TrimSpace(f.must(me, "new Alice@Example.com"))
+	alias := f.newAlias(me, "new Alice@Example.com")
 	if !strings.HasSuffix(alias, "@mailcover.test") {
 		t.Fatal(alias)
 	}
@@ -288,7 +302,7 @@ func TestFlowNewUser(t *testing.T) {
 	phone := newDevice()
 	f.must(phone, "link "+code[1])
 	f.fails(newDevice(), "link "+code[1], "unknown or expired")
-	a2 := strings.TrimSpace(f.must(phone, "new alice@example.com"))
+	a2 := f.newAlias(phone, "new alice@example.com")
 	f.must(me, "off "+a2)
 	keys := f.must(phone, "keys")
 	if strings.Count(keys, "\n") != 2 || !strings.Contains(keys, "(this device)") {

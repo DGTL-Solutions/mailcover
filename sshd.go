@@ -230,6 +230,10 @@ func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, lim
 		}
 		if code == 0 {
 			ch.Write([]byte(out))
+			// Der Hinweis geht auf stderr: stdout bleibt genau der Alias, Kurzbefehle kopieren ihn so
+			if f := strings.Fields(cmd); len(f) > 0 && strings.EqualFold(f[0], "new") {
+				ch.Stderr().Write([]byte(aliasNote))
+			}
 		} else {
 			ch.Stderr().Write([]byte(out))
 		}
@@ -237,6 +241,12 @@ func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, lim
 		return
 	}
 }
+
+// aliasNote steht unter jedem neuen Alias. Er stimmt so: Ein Konto kennt seine Aliasse nicht, es gibt
+// keine Liste und keinen Befehl, der sie zeigt. Der Alias selbst ist der Schlüssel zu seinem Eintrag.
+const aliasNote = `Save this alias somewhere safe now. We keep no list of your aliases,
+so we cannot show it to you again or find it for you.
+`
 
 func printable(s string) bool {
 	for i := 0; i < len(s); i++ {
@@ -261,6 +271,8 @@ func (d *SSHD) help() string {
   ` + h + ` link [code]         add another device
   ` + h + ` keys | revoke <n>   list or remove devices
   ` + h + ` version             running build
+
+Every alias and voucher is shown once. Save it: we keep no list and cannot look it up.
 
 Pull, for mail that never leaves us in plain text (€30 a year, 20 aliases included):
   ` + h + ` buy pull            voucher for one year of pull
@@ -468,7 +480,8 @@ amount:   %s XMR (more is not refunded)
 address:  %s
 wallet:   monero:%s?tx_amount=%s
 
-Keep the voucher, it is the only proof of payment. After paying, wait about
+Save the voucher somewhere safe now. It is the only proof of payment: we do not
+store it before you redeem it, so we cannot show it to you again. After paying, wait about
 20 minutes (10 confirmations), then:
 
   ssh %s redeem %s

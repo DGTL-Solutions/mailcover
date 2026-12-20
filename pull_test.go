@@ -44,7 +44,7 @@ func TestFlowPull(t *testing.T) {
 	if out := f.must(me, "redeem "+v); !strings.Contains(out, "credits: 20") || !strings.Contains(out, "pull until") {
 		t.Fatal(out)
 	}
-	alias := strings.TrimSpace(f.must(me, "new --pull"))
+	alias := f.newAlias(me, "new --pull")
 	if c := f.mail("shop@shop.example", alias, "Subject: geheim\n\nder Inhalt\n"); c != 250 {
 		t.Fatalf("pull-Mail: %d", c)
 	}
