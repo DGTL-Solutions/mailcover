@@ -10,7 +10,7 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>WFCommentActionText</key>
-				<string>mailcover: erstellt eine neue Tarn-Adresse, die an deine echte Adresse weiterleitet. Die Adresse landet in der Zwischenablage.</string>
+				<string>mailcover: creates a new alias address that forwards to your real address. The alias is copied to the clipboard.</string>
 			</dict>
 		</dict>
 		<dict>
@@ -21,7 +21,7 @@
 				<key>UUID</key>
 				<string>4D75C775-1B20-4848-A79E-95BCF515419E</string>
 				<key>WFTextActionText</key>
-				<string>deine@adresse.de</string>
+				<string>you@example.com</string>
 			</dict>
 		</dict>
 		<dict>
@@ -112,7 +112,7 @@
 					<string>WFTextTokenString</string>
 				</dict>
 				<key>WFNotificationActionTitle</key>
-				<string>Tarn-Adresse kopiert</string>
+				<string>Alias copied</string>
 			</dict>
 		</dict>
 	</array>
@@ -139,7 +139,7 @@
 			<key>ParameterKey</key>
 			<string>WFTextActionText</string>
 			<key>Text</key>
-			<string>An welche echte E-Mail-Adresse sollen deine Tarn-Adressen weiterleiten?</string>
+			<string>Which real email address should your aliases forward to?</string>
 		</dict>
 	</array>
 	<key>WFWorkflowInputContentItemClasses</key>

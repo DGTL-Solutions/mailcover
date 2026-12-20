@@ -1,19 +1,19 @@
-# mailcover auf Fedora CoreOS. Vorlage: build.sh setzt die @…@-Werte ein und baut daraus die Ignition.
-# Ignition wirkt nur beim Erstboot. Enthält keine Geheimnisse: dk, Owner-Plätze, Host-Schlüssel,
-# Wallet-Zugang und Onion-Schlüssel entstehen erst auf der VM.
+# mailcover on Fedora CoreOS. Template: build.sh fills in the @…@ values and builds the Ignition file from it.
+# Ignition only takes effect on first boot. Contains no secrets: dk, owner slots, host keys,
+# wallet access and onion keys are only created on the VM.
 #
 #   Port 25    mailcover (SMTP)
-#   Port 22    mailcover (SSH für alle Nutzer)
-#   Port 2222  OpenSSH, nur für den Admin von @SSH_FROM@
+#   Port 22    mailcover (SSH for all users)
+#   Port 2222  OpenSSH, only for the admin from @SSH_FROM@
 #
-# Daneben laufen als Container mit festen Benutzern (für die Firewall): Unbound (2011) als eigener
-# Resolver, Tor (2012) für den Onion-Dienst, zwei monero-wallet-rpc (2010) nur zum Ansehen.
-# Die Container werden auf der VM aus Fedora-Paketen bzw. geprüften Monero-Binärdateien gebaut,
-# Unbound und Tor jede Woche neu (Sicherheitsupdates).
+# Alongside it, containers run with fixed users (for the firewall): Unbound (2011) as our own
+# resolver, Tor (2012) for the onion service, two view-only monero-wallet-rpc (2010).
+# The containers are built on the VM from Fedora packages or verified Monero binaries,
+# Unbound and Tor are rebuilt every week (security updates).
 variant: fcos
 version: 1.6.0
 
-# Kein Kernel-Audit: sudo meldet sonst jeden Befehl samt Argumenten (Alias, Ziel) an auditd, das auf Platte schreibt.
+# No kernel audit: otherwise sudo reports every command with its arguments (alias, target) to auditd, which writes to disk.
 kernel_arguments:
   should_exist: [audit=0]
 
@@ -30,8 +30,8 @@ passwd:
     - { name: mc-tor, uid: 2012, system: true, shell: /usr/sbin/nologin, no_create_home: true }
 
 storage:
-  # Pull-Postfächer: eigene Platte, im Proxmox-Backup ausgenommen (backup=0). Wird nie formatiert,
-  # wenn schon ein Dateisystem drauf ist.
+  # Pull mailboxes: separate disk, excluded from the Proxmox backup (backup=0). Never formatted
+  # if it already has a filesystem.
   filesystems:
     - device: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1
       format: xfs
@@ -66,9 +66,9 @@ storage:
           MAILCOVER_WALLET1=http://127.0.0.1:18083
           MAILCOVER_WALLET2=http://127.0.0.1:18084
           MAILCOVER_PULL=/var/lib/mailcover-pull
-    # Bezahlung: öffentliche Werte, nach dem Start vom Admin eingetragen (siehe README). Ohne sie kein Verkauf.
+    # Payment: public values, filled in by the admin after startup (see README). Without them, nothing is sold.
     #   MAILCOVER_XMR_ADDRESS=4…   MAILCOVER_XMR_NET=mainnet   MAILCOVER_PRICE=20:0.015,100:0.045,pull:0.09
-    #   MAILCOVER_VOUCHER_PUB=…    (MAILCOVER_PRICE_PREV=…, MAILCOVER_PRICE_PREV_UNTIL=JJJJ-MM-TT)
+    #   MAILCOVER_VOUCHER_PUB=…    (MAILCOVER_PRICE_PREV=…, MAILCOVER_PRICE_PREV_UNTIL=YYYY-MM-DD)
     - path: /etc/mailcover-pay.env
       mode: 0644
       contents: { inline: "" }
@@ -77,15 +77,15 @@ storage:
       contents:
         inline: |
           #!/usr/bin/bash
-          # mailcover-Befehle als Benutzer mailcover:  sudo mc init | new --to x@y.de | off <alias> | account … | dns <ipv4>
-          # Owner-Key: MAILCOVER_OWNER_KEY=- (Standard) liest ihn von stdin, er steht so in keiner Prozessliste.
+          # mailcover commands as user mailcover:  sudo mc init | new --to x@y.de | off <alias> | account … | dns <ipv4>
+          # Owner key: MAILCOVER_OWNER_KEY=- (default) reads it from stdin, so it never shows up in a process list.
           set -euo pipefail
           cd /
           set -a; . /etc/mailcover.env; . /etc/mailcover-pay.env; set +a
           export MAILCOVER_OWNER_KEY="${MAILCOVER_OWNER_KEY:--}"
           runuser -u mailcover -- /usr/local/bin/mailcover "$@"
           if [ "${1:-}" = init ]; then systemctl start mailcover.service; fi
-    # Updates: nur vom Owner signierte Tags, Sigstore-geprüft und auf der VM nachgebaut (siehe mc-update).
+    # Updates: only tags signed by the owner, verified with Sigstore and rebuilt on the VM (see mc-update).
     - path: /usr/local/sbin/mc-update
       mode: 0700
       contents: { local: mc-update }
@@ -100,12 +100,12 @@ storage:
       contents:
         inline: |
           #!/usr/bin/bash
-          # Container-Images bauen. Neu gebaut wird, wenn sich das Rezept geändert hat (Hash als Label).
-          #   mc-images refresh   Unbound und Tor in jedem Fall neu, mit frischen Fedora-Paketen (Timer, jede Woche).
-          #                       Monero nicht: hashes.txt nennt nur die neueste Version, ein Neubau des
-          #                       unveränderten Rezepts schlägt nach jedem Monero-Release fehl.
-          # Immer ohne Cache und mit neuem Basis-Abbild, sonst kämen keine Sicherheitsupdates an. Schlägt ein
-          # Bau fehl, bleibt das bisherige Abbild.
+          # Build container images. An image is rebuilt when its recipe has changed (hash as label).
+          #   mc-images refresh   Always rebuild Unbound and Tor, with fresh Fedora packages (timer, every week).
+          #                       Not Monero: hashes.txt only lists the newest version, so rebuilding the
+          #                       unchanged recipe fails after every Monero release.
+          # Always without cache and with a fresh base image, otherwise no security updates would arrive. If a
+          # build fails, the previous image stays.
           set -euo pipefail
           for n in unbound tor monero; do
             d=/etc/mailcover/containers/$n
@@ -115,25 +115,25 @@ storage:
               podman build --pull=always --no-cache --network host --label "mc.hash=$h" -t localhost/mc-$n:latest "$d"
             fi
           done
-          # Ersetzte eigene Abbilder entfernen (laufende Container behalten ihres bis zum Neustart)
+          # Remove our own replaced images (running containers keep theirs until restarted)
           podman image prune -f --filter label=mc.hash >/dev/null
     - path: /usr/local/sbin/mc-wallet-setup
       mode: 0700
       contents:
         inline: |
           #!/usr/bin/bash
-          # Legt die zwei Wallets nur zum Ansehen an. Liest von stdin: Adresse, privaten Ansehen-Schlüssel,
-          # Blockhöhe für den Scan-Start (je eine Zeile). Erzeugt den RPC-Zugang für mailcover.
+          # Creates the two view-only wallets. Reads from stdin: address, private view key,
+          # block height to start scanning from (one per line). Creates the RPC credentials for mailcover.
           #   printf '%s\n%s\n%s\n' 4… <viewkey> 3300000 | sudo mc-wallet-setup [--stagenet]
           set -euo pipefail
           read -r addr; read -r view; read -r height
-          [[ "$addr" =~ ^[1-9A-HJ-NP-Za-km-z]{95}$ && "$view" =~ ^[0-9a-f]{64}$ && "$height" =~ ^[0-9]+$ ]] || { echo "Eingabe ungültig" >&2; exit 1; }
+          [[ "$addr" =~ ^[1-9A-HJ-NP-Za-km-z]{95}$ && "$view" =~ ^[0-9a-f]{64}$ && "$height" =~ ^[0-9]+$ ]] || { echo "Invalid input" >&2; exit 1; }
           net="${1:-}"
           login="mc:$(head -c 24 /dev/urandom | base64 | tr -d '/+=')"
           pass="$(head -c 24 /dev/urandom | base64 | tr -d '/+=')"
           for n in 1 2; do
             d=/var/lib/mc-wallet$n
-            [ -e "$d/mc" ] && { echo "Wallet $n existiert schon"; continue; }
+            [ -e "$d/mc" ] && { echo "Wallet $n already exists"; continue; }
             printf '%s' "$pass" > "$d/password"
             printf 'rpc-login=%s\n' "$login" > "$d/rpc.conf"
             chown 2010:2010 "$d/password" "$d/rpc.conf"; chmod 0600 "$d/password" "$d/rpc.conf"
@@ -142,7 +142,7 @@ storage:
               -v "$d:/wallet:Z" localhost/mc-monero:latest --wallet-dir /wallet --rpc-bind-ip 127.0.0.1 \
               --rpc-bind-port $port --disable-rpc-login --offline --log-file /dev/null --non-interactive $net >/dev/null
             for i in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:$port/json_rpc -d '{"jsonrpc":"2.0","id":"0","method":"get_version"}' && break; sleep 1; done
-            curl -fsS http://127.0.0.1:$port/json_rpc -H 'Content-Type: application/json' -d @- <<JSON | grep -q '"result"' || { podman stop mc-wallet-setup$n; echo "Wallet $n: Fehler" >&2; exit 1; }
+            curl -fsS http://127.0.0.1:$port/json_rpc -H 'Content-Type: application/json' -d @- <<JSON | grep -q '"result"' || { podman stop mc-wallet-setup$n; echo "Wallet $n: error" >&2; exit 1; }
           {"jsonrpc":"2.0","id":"0","method":"generate_from_keys","params":{"filename":"mc","address":"$addr","viewkey":"$view","password":"$pass","restore_height":$height,"autosave_current":false}}
           JSON
             podman stop mc-wallet-setup$n >/dev/null
@@ -150,7 +150,7 @@ storage:
           install -o 2000 -g 2000 -m 0600 /dev/null /var/lib/mailcover/wallet-login
           printf '%s\n' "$login" > /var/lib/mailcover/wallet-login
           systemctl restart mc-wallet1 mc-wallet2 mailcover
-          echo "Wallets angelegt. Synchronisieren dauert je nach Höhe einige Zeit."
+          echo "Wallets created. Syncing takes a while, depending on the height."
     - path: /etc/hostname
       mode: 0644
       overwrite: true
@@ -176,7 +176,7 @@ storage:
 
           [ipv6]
           method=disabled
-    # OpenSSH nur noch für den Admin, auf 2222. Port 22 gehört mailcover.
+    # OpenSSH only for the admin, on 2222. Port 22 belongs to mailcover.
     - path: /etc/ssh/sshd_config.d/10-mailcover.conf
       mode: 0600
       contents:
@@ -190,18 +190,18 @@ storage:
           AllowUsers mailcoveradmin@@SSH_FROM@
           KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,curve25519-sha256
           GSSAPIAuthentication no
-    # SELinux kennt 2222 nicht als SSH-Port. Dieses Modul ordnet ihn zu.
+    # SELinux does not know 2222 as an SSH port. This module assigns it.
     - path: /etc/mailcover/sshd-2222.cil
       mode: 0644
       contents: { inline: "(portcon tcp 2222 (system_u object_r ssh_port_t ((s0)(s0))))\n" }
     - path: /etc/sudoers.d/10-mailcoveradmin
       mode: 0440
-      # !syslog: sudo würde sonst jeden Befehl samt Argumenten ins Journal schreiben, also Alias und Ziel.
+      # !syslog: otherwise sudo would write every command with its arguments to the journal, i.e. alias and target.
       contents: { inline: "mailcoveradmin ALL=(ALL) NOPASSWD: ALL\nDefaults:mailcoveradmin !syslog, !log_allowed, !log_denied\n" }
-    # Rein: 25 und 22 für alle (22 begrenzt pro IP), 2222 nur vom Admin.
-    # Raus je Benutzer: mailcover nur 25 und 443/80 (MTA-STS), Wallets nur zu ihren zwei Nodes, Unbound nur
-    # DNS, Tor beliebiges TCP, root für Updates und das Bauen der Container, NTP (123) nur root und chrony.
-    # Wallet-RPC und Resolver auf 127.0.0.1 darf nur mailcover (und root für die Einrichtung) erreichen.
+    # Inbound: 25 and 22 for everyone (22 rate-limited per IP), 2222 only from the admin.
+    # Outbound per user: mailcover only 25 and 443/80 (MTA-STS), wallets only to their two nodes, Unbound only
+    # DNS, Tor any TCP, root for updates and building the containers, NTP (123) only root and chrony.
+    # Only mailcover (and root for setup) may reach the wallet RPC and the resolver on 127.0.0.1.
     - path: /etc/sysconfig/nftables.conf
       mode: 0600
       overwrite: true
@@ -242,7 +242,7 @@ storage:
               meta skuid { 0, chrony } udp dport 123 accept
             }
           }
-    # Nichts auf Platte: Journal nur im RAM, keine Core Dumps.
+    # Nothing on disk: journal in RAM only, no core dumps.
     - path: /etc/systemd/journald.conf.d/10-mailcover.conf
       mode: 0644
       contents: { inline: "[Journal]\nStorage=volatile\nRuntimeMaxUse=16M\n" }
@@ -270,14 +270,14 @@ storage:
           days = [ "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" ]
           start_time = "03:30"
           length_minutes = 60
-    # Container als Quadlets. Gemeinsam: fester Benutzer ohne Rechte, Dateisystem nur lesend außer den Daten,
-    # Host-Netz (die Firewall greift je Benutzer), keine Logs.
+    # Containers as Quadlets. Common to all: fixed unprivileged user, read-only filesystem except for the data,
+    # host network (the firewall applies per user), no logs.
     - path: /etc/containers/systemd/mc-unbound.container
       mode: 0644
       contents:
         inline: |
           [Unit]
-          Description=mailcover: eigener Resolver
+          Description=mailcover: own resolver
           Requires=mailcover-images.service nftables.service
           After=mailcover-images.service nftables.service
           [Container]
@@ -300,7 +300,7 @@ storage:
       contents:
         inline: |
           [Unit]
-          Description=mailcover: Onion-Dienst
+          Description=mailcover: onion service
           Requires=mailcover-images.service nftables.service
           After=mailcover-images.service nftables.service
           [Container]
@@ -323,7 +323,7 @@ storage:
       contents:
         inline: |
           [Unit]
-          Description=mailcover: Wallet 1 (nur ansehen)
+          Description=mailcover: wallet 1 (view only)
           Requires=mailcover-images.service nftables.service
           Wants=mc-nodeproxy1.service
           After=mailcover-images.service nftables.service mc-nodeproxy1.service
@@ -352,7 +352,7 @@ storage:
       contents:
         inline: |
           [Unit]
-          Description=mailcover: Wallet 2 (nur ansehen)
+          Description=mailcover: wallet 2 (view only)
           Requires=mailcover-images.service nftables.service
           Wants=mc-nodeproxy2.service
           After=mailcover-images.service nftables.service mc-nodeproxy2.service
@@ -383,7 +383,7 @@ systemd:
       enabled: true
       contents: |
         [Unit]
-        Description=mailcover: TLS zum Monero-Node 1 (Zertifikat und Hostname geprüft)
+        Description=mailcover: TLS to Monero node 1 (certificate and hostname verified)
         Requires=nftables.service
         After=network-online.target nftables.service mc-unbound.service
         Wants=network-online.target
@@ -406,7 +406,7 @@ systemd:
       enabled: true
       contents: |
         [Unit]
-        Description=mailcover: TLS zum Monero-Node 2 (Zertifikat und Hostname geprüft)
+        Description=mailcover: TLS to Monero node 2 (certificate and hostname verified)
         Requires=nftables.service
         After=network-online.target nftables.service mc-unbound.service
         Wants=network-online.target
@@ -428,7 +428,7 @@ systemd:
     - name: mc-update.service
       contents: |
         [Unit]
-        Description=mailcover: neues Release prüfen und einspielen
+        Description=mailcover: check for and install a new release
         Wants=network-online.target
         After=network-online.target nftables.service mailcover-images.service
 
@@ -440,7 +440,7 @@ systemd:
       enabled: true
       contents: |
         [Unit]
-        Description=mailcover: alle 15 Minuten nach Releases sehen
+        Description=mailcover: check for releases every 15 minutes
 
         [Timer]
         OnBootSec=3min
@@ -457,7 +457,7 @@ systemd:
       dropins:
         - name: 10-nftables.conf
           contents: |
-            # Ohne Firewall kein Admin-Zugang von außen
+            # No admin access from outside without the firewall
             [Unit]
             Requires=nftables.service
             After=nftables.service
@@ -465,7 +465,7 @@ systemd:
       enabled: true
       contents: |
         [Unit]
-        Description=SELinux: Port 2222 für sshd
+        Description=SELinux: port 2222 for sshd
         Before=sshd.service
         ConditionPathExists=!/var/lib/mailcover-sshd-port.done
         [Service]
@@ -474,12 +474,12 @@ systemd:
         ExecStart=/usr/bin/touch /var/lib/mailcover-sshd-port.done
         [Install]
         WantedBy=multi-user.target
-    # Baut die Container-Abbilder auf der VM, mit dem Host-Netz (die Firewall erlaubt root 80/443).
+    # Builds the container images on the VM, using the host network (the firewall allows root 80/443).
     - name: mailcover-images.service
       enabled: true
       contents: |
         [Unit]
-        Description=mailcover: Container-Abbilder bauen
+        Description=mailcover: build container images
         Wants=network-online.target
         After=network-online.target nftables.service
         [Service]
@@ -489,11 +489,11 @@ systemd:
         TimeoutStartSec=30min
         [Install]
         WantedBy=multi-user.target
-    # Sicherheitsupdates für Unbound und Tor: jede Woche frisch bauen, dann neu starten (Daten bleiben im Volume).
+    # Security updates for Unbound and Tor: rebuild fresh every week, then restart (data stays in the volume).
     - name: mc-images-refresh.service
       contents: |
         [Unit]
-        Description=mailcover: Unbound und Tor mit frischen Fedora-Paketen neu bauen
+        Description=mailcover: rebuild Unbound and Tor with fresh Fedora packages
         Wants=network-online.target
         After=network-online.target nftables.service mailcover-images.service
         [Service]
@@ -505,7 +505,7 @@ systemd:
       enabled: true
       contents: |
         [Unit]
-        Description=mailcover: Unbound und Tor jede Woche neu bauen
+        Description=mailcover: rebuild Unbound and Tor every week
         [Timer]
         OnCalendar=Sun 05:00
         [Install]
@@ -519,7 +519,7 @@ systemd:
         Wants=network-online.target mc-unbound.service
         Requires=nftables.service
         After=network-online.target nftables.service mc-unbound.service
-        # Läuft erst, wenn das Programm da ist und "sudo mc init" lief.
+        # Only runs once the program is present and "sudo mc init" has run.
         ConditionPathExists=/usr/local/bin/mailcover
         ConditionPathExists=/var/lib/mailcover/mailcover.bin
 
@@ -532,7 +532,7 @@ systemd:
         Restart=always
         RestartSec=5
         StandardOutput=null
-        # Nur Startfehler landen im (flüchtigen) Journal. Mails, Adressen, Aliasse nie.
+        # Only startup errors go to the (volatile) journal. Never mails, addresses or aliases.
         StandardError=journal
         LimitCORE=0
         MemoryMax=512M
