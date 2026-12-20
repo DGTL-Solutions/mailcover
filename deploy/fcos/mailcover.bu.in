@@ -8,7 +8,8 @@
 #
 # Daneben laufen als Container mit festen Benutzern (für die Firewall): Unbound (2011) als eigener
 # Resolver, Tor (2012) für den Onion-Dienst, zwei monero-wallet-rpc (2010) nur zum Ansehen.
-# Die Container werden auf der VM aus Fedora-Paketen bzw. geprüften Monero-Binärdateien gebaut.
+# Die Container werden auf der VM aus Fedora-Paketen bzw. geprüften Monero-Binärdateien gebaut,
+# Unbound und Tor jede Woche neu (Sicherheitsupdates).
 variant: fcos
 version: 1.6.0
 
@@ -99,14 +100,23 @@ storage:
       contents:
         inline: |
           #!/usr/bin/bash
-          # Container-Images bauen. Neu gebaut wird nur, wenn sich das Rezept geändert hat (Hash als Label).
+          # Container-Images bauen. Neu gebaut wird, wenn sich das Rezept geändert hat (Hash als Label).
+          #   mc-images refresh   Unbound und Tor in jedem Fall neu, mit frischen Fedora-Paketen (Timer, jede Woche).
+          #                       Monero nicht: hashes.txt nennt nur die neueste Version, ein Neubau des
+          #                       unveränderten Rezepts schlägt nach jedem Monero-Release fehl.
+          # Immer ohne Cache und mit neuem Basis-Abbild, sonst kämen keine Sicherheitsupdates an. Schlägt ein
+          # Bau fehl, bleibt das bisherige Abbild.
           set -euo pipefail
           for n in unbound tor monero; do
             d=/etc/mailcover/containers/$n
             h=$(cd "$d" && find . -type f -exec sha256sum {} + | sort | sha256sum | cut -c1-16)
             have=$(podman image inspect localhost/mc-$n:latest --format '{{index .Labels "mc.hash"}}' 2>/dev/null || true)
-            [ "$have" = "$h" ] || podman build --network host --label "mc.hash=$h" -t localhost/mc-$n:latest "$d"
+            if [ "$have" != "$h" ] || { [ "${1:-}" = refresh ] && [ $n != monero ]; }; then
+              podman build --pull=always --no-cache --network host --label "mc.hash=$h" -t localhost/mc-$n:latest "$d"
+            fi
           done
+          # Ersetzte eigene Abbilder entfernen (laufende Container behalten ihres bis zum Neustart)
+          podman image prune -f --filter label=mc.hash >/dev/null
     - path: /usr/local/sbin/mc-wallet-setup
       mode: 0700
       contents:
@@ -190,8 +200,8 @@ storage:
       contents: { inline: "mailcoveradmin ALL=(ALL) NOPASSWD: ALL\nDefaults:mailcoveradmin !syslog, !log_allowed, !log_denied\n" }
     # Rein: 25 und 22 für alle (22 begrenzt pro IP), 2222 nur vom Admin.
     # Raus je Benutzer: mailcover nur 25 und 443/80 (MTA-STS), Wallets nur zu ihren zwei Nodes, Unbound nur
-    # DNS, Tor beliebiges TCP, root für Updates und das Bauen der Container. Wallet-RPC und Resolver auf
-    # 127.0.0.1 darf nur mailcover (und root für die Einrichtung) erreichen.
+    # DNS, Tor beliebiges TCP, root für Updates und das Bauen der Container, NTP (123) nur root und chrony.
+    # Wallet-RPC und Resolver auf 127.0.0.1 darf nur mailcover (und root für die Einrichtung) erreichen.
     - path: /etc/sysconfig/nftables.conf
       mode: 0600
       overwrite: true
@@ -229,7 +239,7 @@ storage:
               meta skuid 0 tcp dport { 53, 80, 443 } accept
               meta skuid 0 udp dport 53 accept
               meta skuid systemd-resolve meta l4proto { tcp, udp } th dport 53 accept
-              udp dport 123 accept
+              meta skuid { 0, chrony } udp dport 123 accept
             }
           }
     # Nichts auf Platte: Journal nur im RAM, keine Core Dumps.
@@ -479,6 +489,27 @@ systemd:
         TimeoutStartSec=30min
         [Install]
         WantedBy=multi-user.target
+    # Sicherheitsupdates für Unbound und Tor: jede Woche frisch bauen, dann neu starten (Daten bleiben im Volume).
+    - name: mc-images-refresh.service
+      contents: |
+        [Unit]
+        Description=mailcover: Unbound und Tor mit frischen Fedora-Paketen neu bauen
+        Wants=network-online.target
+        After=network-online.target nftables.service mailcover-images.service
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/mc-images refresh
+        ExecStartPost=/usr/bin/systemctl try-restart mc-unbound.service mc-tor.service
+        TimeoutStartSec=30min
+    - name: mc-images-refresh.timer
+      enabled: true
+      contents: |
+        [Unit]
+        Description=mailcover: Unbound und Tor jede Woche neu bauen
+        [Timer]
+        OnCalendar=Sun 05:00
+        [Install]
+        WantedBy=timers.target
     - name: mailcover.service
       enabled: true
       contents: |

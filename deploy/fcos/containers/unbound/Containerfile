@@ -1,6 +1,6 @@
 # Eigener rekursiver Resolver für mailcover, ohne Weiterleitung an fremde Resolver.
 # Pakete aus Fedora, signiert, gebaut auf der VM selbst.
-FROM registry.fedoraproject.org/fedora-minimal:42
+FROM registry.fedoraproject.org/fedora-minimal:45
 RUN microdnf -y install unbound && microdnf clean all && mkdir -p /var/lib/unbound
 COPY unbound.conf /etc/unbound/unbound.conf
 COPY root.key /etc/unbound/mc-root.key
