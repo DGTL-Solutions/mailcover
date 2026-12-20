@@ -228,6 +228,7 @@ storage:
               meta skuid 2012 meta l4proto tcp accept
               meta skuid 0 tcp dport { 53, 80, 443 } accept
               meta skuid 0 udp dport 53 accept
+              meta skuid systemd-resolve meta l4proto { tcp, udp } th dport 53 accept
               udp dport 123 accept
             }
           }
