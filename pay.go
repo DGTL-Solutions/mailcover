@@ -1,0 +1,216 @@
+package main
+
+// Gutscheine und Bezahlung. buy speichert nichts: Der Gutschein selbst trägt Paket und Zufall, aus ihm
+// entstehen Zahl-ID und integrierte Adresse. redeem fragt beide Wallets und zählt nur, was beide melden.
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	minConf      = 10
+	blocksPerDay = 720
+	redeemDays   = 90
+)
+
+var packages = []uint32{20, 100}
+
+var (
+	errNotReady = errors.New("payments are not checked right now, try again in a few minutes")
+	errNotPaid  = errors.New("not paid yet (payments count after 10 confirmations, about 20 minutes)")
+	errExpired  = errors.New("this voucher has expired (90 days after payment)")
+	errVoucher  = errors.New("not a valid voucher")
+)
+
+// Prices in Piconero je Paket. Prev gilt bis PrevUntil weiter, der niedrigere Preis zählt.
+type Prices struct {
+	Now, Prev map[uint32]uint64
+	PrevUntil time.Time
+}
+
+// ParsePrices liest "20:0.015,100:0.045" (XMR).
+func ParsePrices(s string) (map[uint32]uint64, error) {
+	m := map[uint32]uint64{}
+	for _, part := range strings.Split(s, ",") {
+		k, v, ok := strings.Cut(strings.TrimSpace(part), ":")
+		if !ok {
+			return nil, fmt.Errorf("preis %q: paket:xmr erwartet", part)
+		}
+		n, err := strconv.ParseUint(k, 10, 32)
+		if err != nil {
+			return nil, err
+		}
+		pico, err := parseXMR(v)
+		if err != nil {
+			return nil, err
+		}
+		m[uint32(n)] = pico
+	}
+	for _, p := range packages {
+		if m[p] == 0 {
+			return nil, fmt.Errorf("preis für %d fehlt", p)
+		}
+	}
+	return m, nil
+}
+
+func parseXMR(s string) (uint64, error) {
+	whole, frac, _ := strings.Cut(strings.TrimSpace(s), ".")
+	if len(frac) > 12 || whole == "" {
+		return 0, fmt.Errorf("betrag %q", s)
+	}
+	frac += strings.Repeat("0", 12-len(frac))
+	w, err1 := strconv.ParseUint(whole, 10, 32)
+	f, err2 := strconv.ParseUint(frac, 10, 64)
+	if err1 != nil || err2 != nil {
+		return 0, fmt.Errorf("betrag %q", s)
+	}
+	return w*1e12 + f, nil
+}
+
+func fmtXMR(p uint64) string {
+	s := fmt.Sprintf("%d.%012d", p/1e12, p%1e12)
+	return strings.TrimRight(strings.TrimRight(s, "0"), ".")
+}
+
+func (p *Prices) price(pkg uint32, now time.Time) uint64 {
+	v := p.Now[pkg]
+	if old := p.Prev[pkg]; old != 0 && old < v && now.Before(p.PrevUntil) {
+		v = old
+	}
+	return v
+}
+
+// Pay verbindet Gutscheine mit zwei Wallets.
+type Pay struct {
+	Address  string // eigene Standardadresse
+	Net      moneroNet
+	Prices   Prices
+	Wallets  [2]*Wallet
+	AdminPub ed25519.PublicKey // für Admin-Gutscheine, nil = keine
+}
+
+// Quote erzeugt einen Gutschein mit Zahladresse und Betrag. Gespeichert wird nichts.
+func (p *Pay) Quote(pkg uint32) (voucher, addr string, amount uint64, err error) {
+	if p.Prices.Now[pkg] == 0 {
+		return "", "", 0, errors.New("packages: 20 or 100")
+	}
+	voucher = fmt.Sprintf("g%d-%s", pkg, randB32(16))
+	addr, err = integratedAddress(p.Address, p.Net, paymentID(voucher))
+	return voucher, addr, p.Prices.Now[pkg], err
+}
+
+// voucherPackage liest das Paket aus einem bezahlten Gutschein.
+func voucherPackage(v string) (uint32, bool) {
+	head, rnd, ok := strings.Cut(v, "-")
+	if !ok || len(rnd) != 26 || !strings.HasPrefix(head, "g") {
+		return 0, false
+	}
+	if _, err := b32.DecodeString(rnd); err != nil {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(head[1:], 10, 32)
+	for _, p := range packages {
+		if err == nil && uint32(n) == p {
+			return p, true
+		}
+	}
+	return 0, false
+}
+
+// Check fragt beide Wallets. Ergebnis: Guthaben und gezahlter Betrag, oder warum nicht.
+func (p *Pay) Check(ctx context.Context, voucher string, now time.Time) (uint32, uint64, error) {
+	if strings.HasPrefix(voucher, "a-") {
+		return p.checkAdmin(voucher, now)
+	}
+	pkg, ok := voucherPackage(voucher)
+	if !ok {
+		return 0, 0, errVoucher
+	}
+	var hs [2]uint64
+	var ps [2][]Payment
+	for i, w := range p.Wallets {
+		if w == nil {
+			return 0, 0, errNotReady
+		}
+		h, err := w.Height(ctx)
+		if err != nil {
+			return 0, 0, errNotReady
+		}
+		hs[i] = h
+	}
+	lo := min(hs[0], hs[1])
+	// Doppelt so weit zurück wie die Frist, damit eine alte erste Zahlung sicher auffällt
+	since := uint64(0)
+	if back := uint64(2 * redeemDays * blocksPerDay); lo > back {
+		since = lo - back
+	}
+	for i, w := range p.Wallets {
+		list, err := w.Payments(ctx, since)
+		if err != nil {
+			return 0, 0, errNotReady
+		}
+		ps[i] = list
+	}
+	sum, first := paidFor(agreed(ps[0], ps[1], hs[0], hs[1], minConf), paymentID(voucher))
+	if sum == 0 {
+		return 0, 0, errNotPaid
+	}
+	if lo > first+redeemDays*blocksPerDay {
+		return 0, 0, errExpired
+	}
+	if price := p.Prices.price(pkg, now); sum < price {
+		return 0, 0, fmt.Errorf("received %s XMR of %s, pay the rest to the same address", fmtXMR(sum), fmtXMR(price))
+	}
+	return pkg, sum, nil
+}
+
+// ---------- Admin-Gutscheine ----------
+//
+//	a-<base32( Guthaben(2) ‖ Ablauf in Tagen seit 1970(4) ‖ Zufall(16) ‖ Ed25519-Signatur(64) )>
+//
+// Signiert auf dem Mac, die VM kennt nur den öffentlichen Schlüssel.
+
+const adminCtx = "mailcover admin voucher v1\x00"
+
+func SignAdminVoucher(priv ed25519.PrivateKey, credits uint16, expires time.Time) string {
+	b := binary.BigEndian.AppendUint16(nil, credits)
+	b = binary.BigEndian.AppendUint32(b, uint32(expires.Unix()/86400))
+	r := make([]byte, 16)
+	rand.Read(r)
+	b = append(b, r...)
+	b = append(b, ed25519.Sign(priv, append([]byte(adminCtx), b...))...)
+	return "a-" + b32.EncodeToString(b)
+}
+
+func (p *Pay) checkAdmin(v string, now time.Time) (uint32, uint64, error) {
+	raw, err := b32.DecodeString(strings.TrimPrefix(v, "a-"))
+	if err != nil || len(raw) != 22+64 || p.AdminPub == nil {
+		return 0, 0, errVoucher
+	}
+	body, sig := raw[:22], raw[22:]
+	if !ed25519.Verify(p.AdminPub, append([]byte(adminCtx), body...), sig) {
+		return 0, 0, errVoucher
+	}
+	if int64(binary.BigEndian.Uint32(body[2:]))*86400 < now.Unix() {
+		return 0, 0, errExpired
+	}
+	return uint32(binary.BigEndian.Uint16(body)), 0, nil
+}
+
+func ParseEd25519Pub(s string) (ed25519.PublicKey, error) {
+	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(s))
+	if err != nil || len(b) != ed25519.PublicKeySize {
+		return nil, errors.New("öffentlicher Gutschein-Schlüssel: 32 Byte base64 erwartet")
+	}
+	return ed25519.PublicKey(b), nil
+}

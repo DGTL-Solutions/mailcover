@@ -42,8 +42,12 @@ type Relay struct {
 	RootCAs  *x509.CertPool // nil = Systemzertifikate
 	LookupMX func(ctx context.Context, domain string) ([]*net.MX, error)
 	Dial     func(ctx context.Context, network, addr string) (net.Conn, error)
-	STS      *STSCache // nil = keine MTA-STS-Prüfung
-	Timeout  time.Duration
+	STS      *STSCache     // nil = keine MTA-STS-Prüfung
+	Timeout  time.Duration // pro MX
+	MinRate  int           // Byte pro Sekunde, die ein Ziel nach den ersten 30 s mindestens annehmen muss
+
+	mu   sync.Mutex
+	busy map[string]bool // MX-IPs mit laufender Zustellung, höchstens eine je IP
 }
 
 func NewRelay(hostname, domain string) *Relay {
@@ -55,7 +59,8 @@ func NewRelay(hostname, domain string) *Relay {
 		LookupMX: net.DefaultResolver.LookupMX,
 		Dial:     d.DialContext,
 		STS:      NewSTSCache(),
-		Timeout:  5 * time.Minute,
+		Timeout:  2 * time.Minute,
+		MinRate:  1024,
 	}
 }
 
@@ -121,9 +126,15 @@ func (r *Relay) try(ctx context.Context, host, target string, msg []byte) error 
 		return temp("verbindung zu %s fehlgeschlagen", host)
 	}
 	defer conn.Close()
-	if dl, ok := ctx.Deadline(); ok {
-		conn.SetDeadline(dl)
+	// Eine Zustellung je MX-IP: Ein langsames Ziel bindet so nur einen Platz
+	ip, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
+	if !r.claim(ip) {
+		return temp("%s ist gerade belegt", host)
 	}
+	defer r.release(ip)
+	dl, _ := ctx.Deadline()
+	conn = &paced{Conn: conn, start: time.Now(), rate: r.MinRate, end: dl}
+	conn.SetDeadline(dl)
 	c, err := smtp.NewClient(conn, host)
 	if err != nil {
 		return classify(err)
@@ -157,6 +168,47 @@ func (r *Relay) try(ctx context.Context, host, target string, msg []byte) error 
 	}
 	c.Quit()
 	return nil
+}
+
+func (r *Relay) claim(ip string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.busy == nil {
+		r.busy = map[string]bool{}
+	}
+	if r.busy[ip] {
+		return false
+	}
+	r.busy[ip] = true
+	return true
+}
+
+func (r *Relay) release(ip string) {
+	r.mu.Lock()
+	delete(r.busy, ip)
+	r.mu.Unlock()
+}
+
+// paced bricht ab, wenn das Ziel nach 30 s weniger als rate Byte pro Sekunde annimmt.
+type paced struct {
+	net.Conn
+	start   time.Time
+	end     time.Time
+	rate    int
+	written int
+}
+
+func (p *paced) Write(b []byte) (int, error) {
+	if p.rate > 0 {
+		dl := p.start.Add(30*time.Second + time.Duration(p.written+len(b))*time.Second/time.Duration(p.rate))
+		if !p.end.IsZero() && dl.After(p.end) {
+			dl = p.end
+		}
+		p.Conn.SetWriteDeadline(dl)
+	}
+	n, err := p.Conn.Write(b)
+	p.written += n
+	return n, err
 }
 
 // Envelope-Absender. Bounces an b-…@ nimmt mailcover an und verwirft sie.

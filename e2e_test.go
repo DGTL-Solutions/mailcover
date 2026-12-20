@@ -150,9 +150,10 @@ func setup(t *testing.T, mx *fakeMX) *rig {
 	mx.cert = leaf
 	mx.start(t)
 
-	dir, key := newTestTable(t)
-	var alias string
-	if err := update(dir, func(tb *Table) (err error) { alias, err = tb.NewAlias(key, "geheim@target.test", ""); return }); err != nil {
+	db, key := newTestDB(t)
+	dir := db.dir
+	alias, err := db.AdminAlias(key, "geheim@target.test", "")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := writeSelfSigned(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), "mx.mailcover.test"); err != nil {
@@ -174,22 +175,18 @@ func setup(t *testing.T, mx *fakeMX) *rig {
 		Hostname: "mx.mailcover.test", Domain: "mailcover.test", MaxSize: 1 << 20,
 		TLS:   &tls.Config{Certificates: []tls.Certificate{cert}},
 		Relay: relay,
+		DB:    db,
+		Codes: NewCodes(),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go srv.WatchTable(ctx, dir) // lädt die Tabelle wie im Betrieb
+	go srv.WatchDB(ctx) // lädt neu wie im Betrieb
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
 	go srv.Serve(l)
-	for i := 0; srv.table.Load() == nil; i++ {
-		if i > 100 {
-			t.Fatal("Tabelle nicht geladen")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
 	return &rig{addr: l.Addr().String(), mx: mx, alias: alias, dir: dir, key: key}
 }
 
@@ -373,9 +370,16 @@ func TestTooBig(t *testing.T) {
 
 func TestTableReloadAfterCLI(t *testing.T) {
 	r := setup(t, &fakeMX{})
-	var alias2 string
-	time.Sleep(1100 * time.Millisecond) // andere mtime als beim ersten Laden
-	update(r.dir, func(tb *Table) (err error) { alias2, err = tb.NewAlias(r.key, "zwei@target.test", ""); return })
+	// Ein zweiter Prozess (die CLI) schreibt in dieselbe Datei
+	cli, err := OpenDB(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+	alias2, err := cli.AdminAlias(r.key, "zwei@target.test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Der laufende Server muss den neuen Alias ohne Neustart annehmen
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -406,35 +410,31 @@ func TestSTSMatch(t *testing.T) {
 }
 
 func TestRateLimit(t *testing.T) {
-	dir, key := newTestTable(t)
-	var alias string
-	if err := update(dir, func(tb *Table) (err error) {
-		alias, err = tb.NewAlias(key, "x@example.org", "")
-		return
-	}); err != nil {
-		t.Fatal(err)
-	}
-	tb, err := loadTable(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := &Server{Domain: "mailcover.test", PerHour: 3}
+	db, key := newTestDB(t)
+	alias, _ := db.AdminAlias(key, "x@example.org", "")
+	alias2, _ := db.AdminAlias(key, "x@example.org", "")
+	s := &Server{Domain: "mailcover.test", PerHour: 3, PerTarget: 4, DB: db, Codes: NewCodes()}
 	s.init()
-	s.SetTable(tb)
+	deliver := func(a string) { s.hourly.add("a:"+a+"@mailcover.test", 1); s.hourly.add("t:x@example.org", 1) }
 	for i := 0; i < 3; i++ {
-		if _, _, _, ok := s.route(alias + "@mailcover.test"); !ok {
+		if _, _, _, _, ok := s.route(alias + "@mailcover.test"); !ok {
 			t.Fatalf("Mail %d abgelehnt", i+1)
 		}
-		if _, _, _, ok := s.route(alias + "@mailcover.test"); !ok {
+		if _, _, _, _, ok := s.route(alias + "@mailcover.test"); !ok {
 			t.Fatal("RCPT ohne Zustellung darf nicht zählen")
 		}
-		s.count(alias)
+		deliver(alias)
 	}
-	if code, _, _, ok := s.route(alias + "@mailcover.test"); ok || code != 451 {
+	if code, _, _, _, ok := s.route(alias + "@mailcover.test"); ok || code != 451 {
 		t.Fatalf("Mail 4: ok=%v code=%d, erwartet 451", ok, code)
 	}
-	if !s.allow("anderer") {
-		t.Fatal("Limit gilt nicht pro Alias")
+	// Grenze je Zieladresse greift auch über einen anderen Alias
+	if _, _, _, _, ok := s.route(alias2 + "@mailcover.test"); !ok {
+		t.Fatal("zweiter Alias abgelehnt")
+	}
+	deliver(alias2)
+	if code, _, _, _, ok := s.route(alias2 + "@mailcover.test"); ok || code != 451 {
+		t.Fatalf("Zieladresse: ok=%v code=%d, erwartet 451", ok, code)
 	}
 }
 

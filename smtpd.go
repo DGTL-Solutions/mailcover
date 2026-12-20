@@ -6,40 +6,42 @@ package main
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"net"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
 type Server struct {
-	Hostname string
-	Domain   string
-	MaxSize  int64
-	MaxConns int
-	MaxPerIP int
-	Inflight int // gleichzeitig gepufferte Mails, RAM-Bedarf etwa 3 × Inflight × MaxSize
-	PerHour  int // Mails pro Alias und Stunde, darüber 451 (Zähler nur im RAM)
-	TLS      *tls.Config
-	Relay    interface {
+	Hostname  string
+	Domain    string
+	MaxSize   int64
+	MaxConns  int
+	MaxPerIP  int
+	Inflight  int    // gleichzeitige Zustellungen gesamt
+	Budget    int64  // Speicher für Mails in Zustellung, Plätze nach Größe
+	PerHour   int    // zugestellte Mails pro Alias und Stunde
+	PerTarget int    // zugestellte Mails pro Zieladresse und Stunde
+	Admin     string // Ziel für abuse@ und postmaster@, leer = verwerfen
+	TLS       *tls.Config
+	DB        *DB
+	Codes     *Codes
+	TXT       TXTLookup
+	Relay     interface {
 		Deliver(context.Context, string, []byte) error
 	}
-	table     atomic.Pointer[Table]
 	conns     chan struct{}
 	inflight  chan struct{}
+	mem       budget
+	busy      busySet // je Zieladresse höchstens eine Zustellung
 	mu        sync.Mutex
 	perIP     map[string]int
-	hour      int64
-	perAlias  map[[32]byte]int
+	hourly    *window
 	cmdTimout time.Duration
 }
 
@@ -51,7 +53,16 @@ func (s *Server) init() {
 		s.MaxPerIP = 10
 	}
 	if s.Inflight == 0 {
-		s.Inflight = 2
+		s.Inflight = 16
+	}
+	if s.Budget == 0 {
+		s.Budget = 256 << 20
+	}
+	if s.PerTarget == 0 {
+		s.PerTarget = 300
+	}
+	if s.TXT == nil {
+		s.TXT = net.DefaultResolver.LookupTXT
 	}
 	if s.MaxSize == 0 {
 		s.MaxSize = 25 << 20
@@ -65,46 +76,20 @@ func (s *Server) init() {
 	s.conns = make(chan struct{}, s.MaxConns)
 	s.inflight = make(chan struct{}, s.Inflight)
 	s.perIP = map[string]int{}
-	s.perAlias = map[[32]byte]int{}
+	s.hourly = newWindow(time.Hour)
+	s.mem.free = s.Budget
 }
 
-// allow sagt, ob der Alias in dieser Stunde noch Mails annimmt; count zählt eine zugestellte Mail.
-// Gezählt wird erst nach der Zustellung, damit niemand per RCPT allein das Limit aufbraucht.
-// Der Zähler steht nur im RAM, unter einem Hash statt dem Alias, und verfällt zu jeder vollen Stunde.
-func (s *Server) allow(alias string) bool { return s.rate(alias, 0) }
-func (s *Server) count(alias string)      { s.rate(alias, 1) }
-
-func (s *Server) rate(alias string, add int) bool {
-	h := time.Now().Unix() / 3600
-	k := sha256.Sum256([]byte(alias))
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if h != s.hour {
-		s.hour, s.perAlias = h, map[[32]byte]int{}
-	}
-	s.perAlias[k] += add
-	return s.perAlias[k] < s.PerHour
-}
-
-func (s *Server) SetTable(t *Table) { s.table.Store(t) }
-
-// WatchTable lädt die Tabelle neu, sobald die CLI sie ersetzt hat.
-func (s *Server) WatchTable(ctx context.Context, dir string) {
-	var lastMod time.Time
-	var lastSize int64
+// WatchDB lädt neu, sobald die CLI die Datei geändert hat.
+func (s *Server) WatchDB(ctx context.Context) {
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for {
-		if st, err := os.Stat(filepath.Join(dir, dataFile)); err == nil && (!st.ModTime().Equal(lastMod) || st.Size() != lastSize) {
-			if t, err := loadTable(dir); err == nil {
-				s.SetTable(t)
-				lastMod, lastSize = st.ModTime(), st.Size()
-			}
-		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+			s.DB.Refresh()
 		}
 	}
 }
@@ -163,7 +148,10 @@ type session struct {
 	helo     bool
 	mail     bool
 	rcpt     string
-	target   string // leer = Bounce-Senke
+	kind     int    // was mit der Mail passiert, siehe route
+	target   string // Ziel bei kindForward
+	sender   bool   // Umschlag-Absender nicht leer
+	size     int64  // angekündigte Größe (SIZE), 0 = unbekannt
 	hasRcpt  bool
 	errCount int
 	end      time.Time // Ende der Sitzung, gilt für jede Lese-Frist
@@ -187,7 +175,7 @@ func (ss *session) readDeadline(d time.Duration) {
 }
 
 func (ss *session) reset() {
-	ss.mail, ss.hasRcpt, ss.rcpt, ss.target = false, false, "", ""
+	ss.mail, ss.hasRcpt, ss.rcpt, ss.target, ss.kind, ss.sender, ss.size = false, false, "", "", 0, false, 0
 }
 
 func (ss *session) setConn(c net.Conn) {
@@ -273,11 +261,16 @@ func (ss *session) run() {
 					ss.reply(501, "5.5.4 Syntax error in MAIL")
 					continue
 				}
-				_ = addr // Der Absender wird nicht gebraucht und nirgends gespeichert
+				// Vom Absender bleibt nur, ob er leer ist (Bounces dürfen nichts bestätigen)
+				ss.sender = addr != ""
 				if sz := paramValue(params, "SIZE"); sz != "" {
-					if n, err := strconv.ParseInt(sz, 10, 64); err == nil && n > ss.s.MaxSize {
+					n, err := strconv.ParseInt(sz, 10, 64)
+					if err == nil && n > ss.s.MaxSize {
 						ss.reply(552, "5.3.4 Message too big")
 						continue
+					}
+					if err == nil && n > 0 {
+						ss.size = n
 					}
 				}
 				ss.mail = true
@@ -298,7 +291,7 @@ func (ss *session) run() {
 				ss.reply(501, "5.5.4 Syntax error in RCPT")
 				continue
 			}
-			code, text, target, ok := ss.s.route(addr)
+			code, text, kind, target, ok := ss.s.route(addr)
 			if !ok {
 				ss.errCount++
 				if ss.errCount > 10 {
@@ -308,7 +301,7 @@ func (ss *session) run() {
 				ss.reply(code, text)
 				continue
 			}
-			ss.hasRcpt, ss.rcpt, ss.target = true, addr, target
+			ss.hasRcpt, ss.rcpt, ss.kind, ss.target = true, addr, kind, target
 			ss.reply(250, "2.1.5 OK")
 		case "DATA":
 			if !ss.hasRcpt {
@@ -337,25 +330,44 @@ func (ss *session) run() {
 	}
 }
 
-// data nimmt eine Mail an und leitet sie weiter. Gepuffert wird nur für echte Aliasse und nur mit
-// einem freien Inflight-Platz, so bleibt der RAM-Bedarf begrenzt. Die Bounce-Senke liest ins Leere.
+// data nimmt eine Mail an. Weiterleitungen brauchen einen freien Zustellplatz und Speicher nach Größe;
+// Bestätigungs- und Stopp-Mails sind klein. Die Bounce-Senke liest ins Leere.
 func (ss *session) data() {
 	defer ss.reset()
-	alias, _ := normalizeAlias(ss.rcpt)
+	s := ss.s
 	var w io.Writer = io.Discard
 	var buf *capped
-	if ss.target != "" {
-		select {
-		case ss.s.inflight <- struct{}{}:
-			defer func() { <-ss.s.inflight }()
-		case <-time.After(time.Minute):
+	switch ss.kind {
+	case kindForward, kindAdmin:
+		need := s.MaxSize
+		if ss.size > 0 {
+			need = ss.size + 64<<10
+		}
+		if !s.busy.claim(ss.target) {
 			ss.reply(451, "4.3.2 Try again later")
 			return
 		}
+		defer s.busy.release(ss.target)
+		select {
+		case s.inflight <- struct{}{}:
+			defer func() { <-s.inflight }()
+		default:
+			ss.reply(451, "4.3.2 Try again later")
+			return
+		}
+		if !s.mem.take(need) {
+			ss.reply(451, "4.3.2 Try again later")
+			return
+		}
+		defer s.mem.give(need)
 		// Die einzige Änderung an der Mail: oben eine Kopfzeile mit dem Alias, damit der Empfänger
 		// immer sieht, worüber sie kam (auch bei BCC und Listen). Neue Kopfzeilen sind nicht
 		// DKIM-signiert, die Signatur des Absenders bleibt gültig.
-		buf = &capped{max: ss.s.MaxSize, b: []byte("X-Mailcover-Alias: " + alias + "@" + ss.s.Domain + "\n")}
+		buf = &capped{max: need, b: []byte("X-Mailcover-Alias: " + strings.ToLower(ss.rcpt) + "\n")}
+	case kindVerify, kindStop:
+		buf = &capped{max: 64 << 10}
+	}
+	if buf != nil {
 		w = buf
 		defer func() { clear(buf.b) }()
 	}
@@ -376,14 +388,46 @@ func (ss *session) data() {
 		ss.reply(250, "2.0.0 OK") // Bounce-Senke: annehmen und vergessen
 	case buf.over:
 		ss.reply(552, "5.3.4 Message too big")
+	case ss.kind == kindVerify || ss.kind == kindStop:
+		ss.reply(ss.s.confirm(ss.kind, ss.rcpt, ss.sender, buf.b))
 	case len(buf.b) > hdr && (buf.b[hdr] == ' ' || buf.b[hdr] == '\t'):
 		ss.reply(550, "5.6.0 Malformed header") // würde in unsere Kopfzeile hineinfalten
 	default:
-		code, text := ss.s.deliver(ss.target, buf.b)
+		code, text := s.deliver(ss.target, buf.b)
 		if code == 250 {
-			ss.s.count(alias)
+			s.hourly.add("a:"+strings.ToLower(ss.rcpt), 1)
+			s.hourly.add("t:"+ss.target, 1)
 		}
 		ss.reply(code, text)
+	}
+}
+
+// confirm prüft eine Bestätigungs- oder Stopp-Mail per DKIM. Das Token gilt nur für einen Versuch.
+func (s *Server) confirm(kind int, rcpt string, sender bool, msg []byte) (int, string) {
+	local := strings.ToLower(rcpt[:strings.LastIndexByte(rcpt, '@')])
+	to := local + "@" + s.Domain
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	switch kind {
+	case kindVerify:
+		p, ok := s.Codes.TakeVerify(strings.TrimPrefix(local, "v-"))
+		if !ok || !sender {
+			return 550, "5.7.1 Not confirmed"
+		}
+		from, err := checkSignedMail(ctx, msg, to, "mailcover "+p.code, time.Now(), s.TXT)
+		if err != nil || s.DB.AddAddress(p.acct, from) != nil {
+			return 550, "5.7.1 Not confirmed"
+		}
+		return 250, "2.0.0 Confirmed"
+	default:
+		if !sender {
+			return 550, "5.7.1 Not confirmed"
+		}
+		from, err := checkSignedMail(ctx, msg, to, "mailcover stop", time.Now(), s.TXT)
+		if err != nil || s.DB.DropAlias(strings.TrimPrefix(local, "stop-"), from) != nil {
+			return 550, "5.7.1 Not confirmed"
+		}
+		return 250, "2.0.0 Alias deleted"
 	}
 }
 
@@ -433,38 +477,64 @@ func readData(r *bufio.Reader, w io.Writer) (bare bool, err error) {
 	}
 }
 
+const (
+	kindSink = iota
+	kindForward
+	kindAdmin
+	kindVerify
+	kindStop
+)
+
 // route prüft den Empfänger. Unbekannt, gesperrt und „nie existiert“ sehen gleich aus.
-func (s *Server) route(addr string) (code int, text, target string, ok bool) {
+func (s *Server) route(addr string) (code int, text string, kind int, target string, ok bool) {
 	at := strings.LastIndexByte(addr, '@')
 	if at < 1 || !strings.EqualFold(addr[at+1:], s.Domain) {
-		return 550, "5.7.1 Relaying denied", "", false
+		return 550, "5.7.1 Relaying denied", 0, "", false
 	}
 	local := strings.ToLower(addr[:at])
-	// Bounces an unsere Envelope-Absender und postmaster@ werden angenommen und verworfen
-	if strings.HasPrefix(local, "b-") || local == "postmaster" || local == "abuse" {
-		return 0, "", "", true
-	}
-	t := s.table.Load()
-	if t == nil {
-		return 451, "4.3.0 Try again later", "", false
+	unknown := func() (int, string, int, string, bool) { return 550, "5.1.1 User unknown", 0, "", false }
+	switch {
+	case local == "postmaster" || local == "abuse":
+		if s.Admin == "" {
+			return 0, "", kindSink, "", true
+		}
+		return 0, "", kindAdmin, s.Admin, true
+	case strings.HasPrefix(local, "b-"):
+		// Bounces an unsere Envelope-Absender werden angenommen und verworfen
+		return 0, "", kindSink, "", true
+	case strings.HasPrefix(local, "v-"):
+		if !s.Codes.HasVerify(local[2:]) {
+			return unknown()
+		}
+		return 0, "", kindVerify, "", true
+	case strings.HasPrefix(local, "stop-"):
+		a, valid := normalizeAlias(local[5:])
+		if !valid {
+			return unknown()
+		}
+		if _, found := s.DB.Lookup(a); !found {
+			return unknown()
+		}
+		return 0, "", kindStop, "", true
 	}
 	a, valid := normalizeAlias(local)
 	if !valid {
-		return 550, "5.1.1 User unknown", "", false
+		return unknown()
 	}
-	target, found := t.Lookup(a)
+	target, found := s.DB.Lookup(a)
 	if !found {
-		return 550, "5.1.1 User unknown", "", false
+		return unknown()
 	}
-	if !s.allow(a) {
-		return 451, "4.7.0 Too many messages for this address, try again later", "", false
+	if s.hourly.add("a:"+local+"@"+strings.ToLower(s.Domain), 0) >= s.PerHour ||
+		s.hourly.add("t:"+target, 0) >= s.PerTarget {
+		return 451, "4.7.0 Too many messages for this address, try again later", 0, "", false
 	}
-	return 0, "", target, true
+	return 0, "", kindForward, target, true
 }
 
 func (s *Server) deliver(target string, msg []byte) (int, string) {
 	// Unter der üblichen 10-Minuten-Frist des Absenders bleiben, sonst stellt er doppelt zu
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	err := s.Relay.Deliver(ctx, target, msg)
 	if err == nil {
