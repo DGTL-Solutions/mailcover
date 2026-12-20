@@ -26,7 +26,7 @@ make check     # gofmt, vet, staticcheck, race tests, govulncheck, mc-update tes
 - One topic per pull request, with tests for new behaviour.
 - `make check` must pass.
 - Write code comments, commit messages and docs in English.
-- Releases are made only from tags signed by the maintainer, see the README section "Updates".
+- Releases are made only from tags signed by the maintainer, see [docs/operations.md](docs/operations.md#updates).
 
 ## Layout
 
