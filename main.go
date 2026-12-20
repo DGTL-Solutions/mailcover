@@ -209,7 +209,7 @@ func serve(cfg config) error {
 	}
 	txt := net.DefaultResolver.LookupTXT
 	if res != nil {
-		txt = res.LookupTXT
+		txt = retryTXT(res.LookupTXT)
 	}
 	var boxes *Boxes
 	if d := os.Getenv("MAILCOVER_PULL"); d != "" {

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,6 +36,7 @@ type flow struct {
 	wallets  [2]*fakeWallet
 	adminKey ed25519.PrivateKey
 	boxes    *Boxes
+	dnsDown  atomic.Bool // TXT-Abfragen laufen in eine Zeitüberschreitung
 }
 
 func newFlow(t *testing.T) *flow {
@@ -80,7 +82,12 @@ func newFlow(t *testing.T) *flow {
 	srv := &Server{
 		Hostname: "mx.mailcover.test", Domain: "mailcover.test", MaxSize: 1 << 20,
 		TLS: &tls.Config{Certificates: []tls.Certificate{cert}}, Relay: relay, DB: db, Codes: codes,
-		TXT: testDNS().lookup, Boxes: f.boxes,
+		TXT: func(ctx context.Context, name string) ([]string, error) {
+			if f.dnsDown.Load() {
+				return nil, &net.DNSError{Err: "i/o timeout", Name: name, IsTimeout: true}
+			}
+			return testDNS().lookup(ctx, name)
+		}, Boxes: f.boxes,
 	}
 	l, _ := net.Listen("tcp", "127.0.0.1:0")
 	t.Cleanup(func() { l.Close() })
@@ -266,6 +273,12 @@ func TestFlowNewUser(t *testing.T) {
 		t.Fatalf("leerer Absender: %d", c)
 	}
 	m = reVerify.FindStringSubmatch(f.must(me, "verify"))
+	// DNS gerade weg: vorläufig ablehnen, das Token bleibt für den nächsten Versuch des Absenders
+	f.dnsDown.Store(true)
+	if c := f.mail("alice@example.com", m[1], signedMail(t, "alice@example.com", m[1], m[2])); c != 451 {
+		t.Fatalf("DNS weg: %d", c)
+	}
+	f.dnsDown.Store(false)
 	if c := f.mail("alice@example.com", m[1], signedMail(t, "alice@example.com", m[1], strings.ToUpper(m[2]))); c != 250 {
 		t.Fatalf("Bestätigung: %d", c)
 	}

@@ -413,3 +413,23 @@ func parseSTS(r io.Reader, now time.Time) *STSPolicy {
 	p.Expires = now.Add(time.Duration(maxAge) * time.Second)
 	return p
 }
+
+// retryTXT wiederholt eine TXT-Abfrage bei vorübergehenden Fehlern, bis ctx abläuft. Ein kalter
+// Resolver braucht für manche Namen länger als eine Runde des Go-Resolvers (zweimal 5 s), löst aber
+// im Hintergrund weiter auf: Der nächste Versuch kommt dann aus dem Cache.
+func retryTXT(lookup TXTLookup) TXTLookup {
+	return func(ctx context.Context, name string) ([]string, error) {
+		for {
+			r, err := lookup(ctx, name)
+			var de *net.DNSError
+			if err == nil || errors.As(err, &de) && de.IsNotFound || ctx.Err() != nil {
+				return r, err
+			}
+			select {
+			case <-ctx.Done():
+				return r, err
+			case <-time.After(time.Second):
+			}
+		}
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/mail"
 	"slices"
 	"strconv"
@@ -44,6 +45,8 @@ var (
 	dkimCRLF        = []byte("\r\n")
 	errDKIMRevoked  = errors.New("schlüssel widerrufen (p= leer)")
 	errDKIMTestMode = errors.New("schlüssel im testmodus (t=y)")
+	// errDKIMTemp: der Schlüssel war gerade nicht abrufbar (DNS-Zeitüberschreitung, SERVFAIL). Später nochmal.
+	errDKIMTemp = errors.New("dns vorübergehend nicht erreichbar")
 )
 
 // dkimField ist eine Kopfzeile. raw braucht DKIM für die Kanonisierung, value alles andere.
@@ -139,11 +142,17 @@ func checkSignedMail(ctx context.Context, msg []byte, toAddr, subject string, no
 	case len(sigs) > dkimMaxSigs:
 		return "", errors.New("zu viele dkim-signaturen")
 	}
-	var last error
+	var last, temp error
 	for _, i := range sigs {
 		if last = dkimAccept(ctx, m, i, fromDom, one["date"].value, now, txt); last == nil {
 			return from, nil
 		}
+		if errors.Is(last, errDKIMTemp) {
+			temp = last
+		}
+	}
+	if temp != nil {
+		return "", temp // eine Signatur konnte nur mangels DNS nicht geprüft werden
 	}
 	return "", fmt.Errorf("keine gültige dkim-signatur: %w", last)
 }
@@ -560,6 +569,9 @@ func dkimSqueeze(b []byte, keepLead bool) []byte {
 func dkimKeys(ctx context.Context, sig *dkimSig, txt TXTLookup) ([]crypto.PublicKey, error) {
 	recs, err := txt(ctx, sig.s+"._domainkey."+sig.d)
 	if err != nil {
+		if de := (*net.DNSError)(nil); !errors.As(err, &de) || !de.IsNotFound {
+			return nil, fmt.Errorf("%w: %w", errDKIMTemp, err)
+		}
 		return nil, fmt.Errorf("dns: %w", err)
 	}
 	var keys []crypto.PublicKey

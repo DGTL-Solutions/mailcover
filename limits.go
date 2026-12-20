@@ -179,6 +179,14 @@ func (c *Codes) NewVerify(acct [32]byte) (token, code string, ok bool) {
 	return token, code, true
 }
 
+// PeekVerify liefert ein offenes Token, ohne es zu verbrauchen.
+func (c *Codes) PeekVerify(token string) (pending, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, ok := c.verify[token]
+	return p, ok && time.Now().Before(p.exp)
+}
+
 // HasVerify sagt, ob ein Token offen ist (für RCPT).
 func (c *Codes) HasVerify(token string) bool {
 	c.mu.Lock()

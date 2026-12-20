@@ -440,12 +440,19 @@ func (s *Server) confirm(kind int, rcpt string, sender bool, msg []byte) (int, s
 	defer cancel()
 	switch kind {
 	case kindVerify:
-		p, ok := s.Codes.TakeVerify(strings.TrimPrefix(local, "v-"))
+		token := strings.TrimPrefix(local, "v-")
+		p, ok := s.Codes.PeekVerify(token)
 		if !ok || !sender {
+			s.Codes.TakeVerify(token)
 			return 550, "5.7.1 Not confirmed"
 		}
 		from, err := checkSignedMail(ctx, msg, to, "mailcover "+p.code, time.Now(), s.TXT)
-		if err != nil || s.DB.AddAddress(p.acct, from) != nil {
+		if errors.Is(err, errDKIMTemp) {
+			// Nur DNS war gerade nicht da: Token bleibt, der Absender stellt später erneut zu
+			return 451, "4.4.3 Try again later"
+		}
+		// Sonst gilt das Token für genau einen Versuch
+		if _, ok := s.Codes.TakeVerify(token); !ok || err != nil || s.DB.AddAddress(p.acct, from) != nil {
 			return 550, "5.7.1 Not confirmed"
 		}
 		return 250, "2.0.0 Confirmed"
@@ -456,6 +463,9 @@ func (s *Server) confirm(kind int, rcpt string, sender bool, msg []byte) (int, s
 		// Der Betreff nennt den Alias und ist signiert: Eine Stopp-Mail gilt so nur für diesen einen Alias
 		alias := strings.TrimPrefix(local, "stop-")
 		from, err := checkSignedMail(ctx, msg, to, "mailcover stop "+alias, time.Now(), s.TXT)
+		if errors.Is(err, errDKIMTemp) {
+			return 451, "4.4.3 Try again later"
+		}
 		if err != nil || s.DB.DropAlias(alias, from) != nil {
 			return 550, "5.7.1 Not confirmed"
 		}
