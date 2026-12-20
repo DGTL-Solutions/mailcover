@@ -29,10 +29,10 @@ import (
 const (
 	pullPrefix  = "pull:"
 	PullTTL     = 72 * time.Hour
-	pullQuota   = 50 << 20 // je Postfach: zwei Mails in voller Größe (25 MB)
-	pullGrace   = 30       // Tage nach Ablauf, dann wird der Ordner gelöscht
-	pullBatch   = 64 << 20 // höchstens so viel je pull
-	pullCredits = 20       // im Pull-Jahr enthaltene Aliasse
+	pullQuota   = 200 << 20 // je Postfach
+	pullGrace   = 30        // Tage nach Ablauf, dann wird der Ordner gelöscht
+	pullBatch   = 64 << 20  // höchstens so viel je pull
+	pullCredits = 20        // im Pull-Jahr enthaltene Aliasse
 	pullDays    = 365
 	pullReserve = 2 << 30 // so viel bleibt auf der Pull-Platte immer frei
 )
