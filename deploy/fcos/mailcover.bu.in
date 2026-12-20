@@ -24,6 +24,7 @@ passwd:
         - "@SSH_KEY@"
     - { name: mailcover, uid: 2000, system: true, shell: /usr/sbin/nologin, home_dir: /var/lib/mailcover, no_create_home: true }
     - { name: mc-monero, uid: 2010, system: true, shell: /usr/sbin/nologin, no_create_home: true }
+    - { name: mc-nodeproxy, uid: 2013, system: true, shell: /usr/sbin/nologin, no_create_home: true }
     - { name: mc-unbound, uid: 2011, system: true, shell: /usr/sbin/nologin, no_create_home: true }
     - { name: mc-tor, uid: 2012, system: true, shell: /usr/sbin/nologin, no_create_home: true }
 
@@ -216,12 +217,13 @@ storage:
               type filter hook output priority 0; policy drop;
               ct state established,related accept
               oif lo tcp dport { 18083, 18084, 18091, 18092 } meta skuid != { 0, 2000 } drop
+              oif lo tcp dport { 18085, 18086 } meta skuid != { 0, 2010 } drop
               oif lo meta l4proto { tcp, udp } th dport 5353 meta skuid != { 0, 2000 } drop
               oif lo accept
               meta l4proto { icmp, ipv6-icmp } accept
               meta skuid 2000 tcp dport { 25, 80, 443 } accept
-              meta skuid 2010 ip daddr @NODE1_IP@ tcp dport @NODE1_PORT@ accept
-              meta skuid 2010 ip daddr @NODE2_IP@ tcp dport @NODE2_PORT@ accept
+              meta skuid 2013 ip daddr @NODE1_IP@ tcp dport @NODE1_PORT@ accept
+              meta skuid 2013 ip daddr @NODE2_IP@ tcp dport @NODE2_PORT@ accept
               meta skuid 2011 meta l4proto { tcp, udp } th dport 53 accept
               meta skuid 2012 meta l4proto tcp accept
               meta skuid 0 tcp dport { 53, 80, 443 } accept
@@ -312,7 +314,8 @@ storage:
           [Unit]
           Description=mailcover: Wallet 1 (nur ansehen)
           Requires=mailcover-images.service nftables.service
-          After=mailcover-images.service nftables.service
+          Wants=mc-nodeproxy1.service
+          After=mailcover-images.service nftables.service mc-nodeproxy1.service
           ConditionPathExists=/var/lib/mc-wallet1/mc
           [Container]
           Image=localhost/mc-monero:latest
@@ -326,8 +329,8 @@ storage:
           LogDriver=none
           PodmanArgs=--memory=768m
           Exec=--wallet-file /wallet/mc --password-file /wallet/password --config-file /wallet/rpc.conf \
-            --rpc-bind-ip 127.0.0.1 --rpc-bind-port 18083 --daemon-address @NODE1_HOST@:@NODE1_PORT@ \
-            --daemon-ssl enabled --daemon-ssl-allowed-fingerprints @NODE1_FP@ --untrusted-daemon \
+            --rpc-bind-ip 127.0.0.1 --rpc-bind-port 18083 --daemon-address 127.0.0.1:18085 \
+            --daemon-ssl disabled --untrusted-daemon \
             --log-file /dev/null --max-log-file-size 0 --non-interactive @XMR_NETFLAG@
           [Service]
           Restart=always
@@ -340,7 +343,8 @@ storage:
           [Unit]
           Description=mailcover: Wallet 2 (nur ansehen)
           Requires=mailcover-images.service nftables.service
-          After=mailcover-images.service nftables.service
+          Wants=mc-nodeproxy2.service
+          After=mailcover-images.service nftables.service mc-nodeproxy2.service
           ConditionPathExists=/var/lib/mc-wallet2/mc
           [Container]
           Image=localhost/mc-monero:latest
@@ -354,8 +358,8 @@ storage:
           LogDriver=none
           PodmanArgs=--memory=768m
           Exec=--wallet-file /wallet/mc --password-file /wallet/password --config-file /wallet/rpc.conf \
-            --rpc-bind-ip 127.0.0.1 --rpc-bind-port 18084 --daemon-address @NODE2_HOST@:@NODE2_PORT@ \
-            --daemon-ssl enabled --daemon-ssl-allowed-fingerprints @NODE2_FP@ --untrusted-daemon \
+            --rpc-bind-ip 127.0.0.1 --rpc-bind-port 18084 --daemon-address 127.0.0.1:18086 \
+            --daemon-ssl disabled --untrusted-daemon \
             --log-file /dev/null --max-log-file-size 0 --non-interactive @XMR_NETFLAG@
           [Service]
           Restart=always
@@ -364,6 +368,52 @@ storage:
 
 systemd:
   units:
+    - name: mc-nodeproxy1.service
+      enabled: true
+      contents: |
+        [Unit]
+        Description=mailcover: TLS zum Monero-Node 1 (Zertifikat und Hostname geprüft)
+        Requires=nftables.service
+        After=network-online.target nftables.service mc-unbound.service
+        Wants=network-online.target
+        [Service]
+        User=2013
+        Group=2013
+        ExecStart=/usr/local/bin/mailcover nodeproxy 127.0.0.1:18085 @NODE1_HOST@:@NODE1_PORT@ @NODE1_IP@
+        Restart=always
+        RestartSec=10
+        NoNewPrivileges=true
+        ProtectSystem=strict
+        ProtectHome=true
+        PrivateTmp=true
+        PrivateDevices=true
+        CapabilityBoundingSet=
+        MemoryMax=64M
+        [Install]
+        WantedBy=multi-user.target
+    - name: mc-nodeproxy2.service
+      enabled: true
+      contents: |
+        [Unit]
+        Description=mailcover: TLS zum Monero-Node 2 (Zertifikat und Hostname geprüft)
+        Requires=nftables.service
+        After=network-online.target nftables.service mc-unbound.service
+        Wants=network-online.target
+        [Service]
+        User=2013
+        Group=2013
+        ExecStart=/usr/local/bin/mailcover nodeproxy 127.0.0.1:18086 @NODE2_HOST@:@NODE2_PORT@ @NODE2_IP@
+        Restart=always
+        RestartSec=10
+        NoNewPrivileges=true
+        ProtectSystem=strict
+        ProtectHome=true
+        PrivateTmp=true
+        PrivateDevices=true
+        CapabilityBoundingSet=
+        MemoryMax=64M
+        [Install]
+        WantedBy=multi-user.target
     - name: mc-update.service
       contents: |
         [Unit]

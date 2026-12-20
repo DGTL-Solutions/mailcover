@@ -153,6 +153,7 @@ healthy() {
   return 1
 }
 systemctl restart mailcover.service || true
+systemctl try-restart mc-nodeproxy1.service mc-nodeproxy2.service || true
 if ! healthy; then
   log "$tag: Dienst kommt nicht hoch, zurück auf $cur"
   [ -x "$BIN.prev" ] && mv -f "$BIN.prev" "$BIN"
@@ -164,6 +165,7 @@ if ! healthy; then
   echo "$tag" >>"$ST/bad"
   rm -f "$ST/pending"
   systemctl restart mailcover.service || true
+  systemctl try-restart mc-nodeproxy1.service mc-nodeproxy2.service || true
   exit 1
 fi
 echo "$cur" >"$ST/previous"

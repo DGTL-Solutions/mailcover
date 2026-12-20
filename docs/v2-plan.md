@@ -231,8 +231,11 @@ id(32) ‖ nonce(24) ‖ XChaCha20-Poly1305(k, Klartext, AD = id). Freie Plätze
 
 - **Kein eigener Node.** Er bräuchte etwa 100 GB und viel RAM, für Beträge von 5 bis 15 €.
 - **Zwei Wallets** (`monero-wallet-rpc`, nur zum Ansehen) in zwei Containern, jede an einem anderen
-  bekannten fremden Node, verbunden per TLS mit festgelegtem Zertifikats-Fingerprint
-  (`--daemon-ssl-allowed-fingerprints`). Eine Zahlung zählt nur, wenn beide Wallets sie mit gleicher
+  bekannten fremden Node. TLS macht nicht die Wallet, sondern `mailcover nodeproxy` auf 127.0.0.1: Er
+  verbindet nur zur festen IP des Nodes und prüft Zertifikat und Hostnamen gegen die System-CAs. Grund
+  (im Stagenet und Mainnet getestet): Ein fester Fingerprint bricht bei jeder Erneuerung der
+  Let's-Encrypt-Zertifikate, und mit CA-Datei prüft die Wallet den Hostnamen nicht, dann reicht jedes
+  gültige Zertifikat. Die Wallet-Container selbst dürfen gar nicht ins Netz. Eine Zahlung zählt nur, wenn beide Wallets sie mit gleicher
   Transaktion, gleichem Betrag und gleicher Höhe melden. Ein einzelner böser Node kann so nichts vortäuschen.
 - Fremde Nodes sehen nur, dass Blöcke abgerufen werden. Welche Zahlung zu wem gehört, sehen sie nicht.
 - Wallet-Cache auf der Platte, damit nach einem Neustart nicht die ganze Kette neu gelesen wird.
@@ -426,7 +429,11 @@ Jeder Abschnitt: Tests, `go vet`, staticcheck, govulncheck, Race-Detector.
 
 ## 15. Offen
 
-- Welche zwei Nodes (bekannte Betreiber, TLS, in verschiedenen Ländern)
+- Nodes, Vorschlag (Stand 2026-12-20, beide Mainnet, gültiges TLS, verschiedene Betreiber und Länder):
+  `node.monerodevs.org:18089:192.99.8.110` (monerodevs, OVH Kanada) und
+  `xmr.cryptostorm.is:18081:190.211.255.227` (cryptostorm, Panama). Ändert ein Betreiber die IP, stockt
+  die Zahlungsprüfung, bis die Firewall angepasst ist (sicherer Fehler, keine falsche Zahlung).
+  Cake Wallet verworfen: DNS-TTL 10 s, die IP wechselt wohl.
 - Ob iPhone-Kurzbefehle mit Exit-Status 1 die Ausgabe noch zeigen
 - Ob Cake Wallet auf dem iPhone `monero:`-Links öffnet
 

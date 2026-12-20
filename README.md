@@ -97,7 +97,7 @@ Firewall in der VM (nftables), Journal nur im RAM, keine Core Dumps, Updates des
 # Ignition bauen (braucht gpg und butane). RELEASE_FPR: GPG-Schlüssel, der Release-Tags signiert.
 DOMAIN=mailcover.de IP=203.0.113.10/26 GW=203.0.113.1 MAC=00:50:56:xx:xx:xx \
 SSH_KEY=~/.ssh/id_ed25519.pub SSH_FROM=198.51.100.7 ADMIN=admin@example.org \
-NODE1=node1.example:18089:<ip>:<tls-sha256> NODE2=node2.example:18089:<ip>:<tls-sha256> \
+NODE1=node1.example:18089:<ip> NODE2=node2.example:18089:<ip> \
 RELEASE_FPR=<40 hex> ./deploy/fcos/build.sh
 
 # VM anlegen (zweite Platte für Pull, ohne Backup)

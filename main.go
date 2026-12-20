@@ -89,6 +89,9 @@ func main() {
 	case "sync":
 		fail(cmdSync(args))
 		return
+	case "nodeproxy":
+		fail(cmdNodeProxy(args))
+		return
 	}
 	cfg, err := loadConfig()
 	if err != nil {
