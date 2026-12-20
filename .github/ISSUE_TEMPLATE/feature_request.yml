@@ -1,0 +1,11 @@
+name: Feature request
+description: Suggest an idea.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea
+      description: "What should mailcover do, and why? Keep zero knowledge in mind: the server should learn nothing new."
+    validations:
+      required: true

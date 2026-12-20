@@ -1,0 +1,26 @@
+name: Bug report
+description: Something does not work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never paste aliases, vouchers, addresses or keys here. For security issues use "Report a vulnerability" instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `ssh ssh.mailcover.de version` or `mailcover version`.
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Error messages or logs, with any personal data removed.
+      render: text

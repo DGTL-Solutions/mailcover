@@ -13,7 +13,7 @@ sender ──SMTP:25, TLS only──▶ [mailcover] ──SMTP, TLS only with a 
                                     └─ pull: encrypted to your key on arrival ──▶ mailcover sync
 ```
 
-The full design with threat model and audit results: [docs/v2-plan.md](docs/v2-plan.md).
+The full design with threat model and audit results: [docs/design.md](docs/design.md).
 
 ## Usage
 
@@ -97,11 +97,12 @@ Or build it yourself, byte for byte the same result: `TARGETS=darwin/arm64 ./dep
 - **Pull:** one `.age` file per mail, on a separate disk without backup.
 
 What can still be seen, and by whom, is stated plainly in the threat model
-([docs/v2-plan.md](docs/v2-plan.md), sections 3 and 17).
+([docs/design.md](docs/design.md), sections 3 and 17).
 
-## Security
+## Security and contributing
 
-Please report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
+Please report vulnerabilities privately, see [SECURITY.md](SECURITY.md). For everything else, see
+[CONTRIBUTING.md](CONTRIBUTING.md): `make check` runs what CI runs.
 
 ## Operations
 
