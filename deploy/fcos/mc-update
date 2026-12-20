@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # mc-update: holt das neueste Release und spielt es ein, nur wenn alles stimmt. Läuft als root per Timer.
 #
-#   mc-update               neuestes Release prüfen und einspielen (Timer, alle 15 Minuten)
+#   mc-update               neuestes Release prüfen und einspielen (Timer, alle 15 Minuten); fällt ein Tag
+#                           durch, kommt der nächstältere dran, solange er neuer ist als das installierte
 #   mc-update <tag>         genau dieses Release (nur neuer als das installierte, außer mit --force)
 #   mc-update --rollback    zurück auf das vorige Programm
-#   mc-update --status      installiert, vorher, abgelehnt
+#   mc-update --status      installiert, vorher, abgelehnt, unsigniert
 #
 # Bedingungen, alle müssen erfüllt sein:
 #   1. Der Tag ist vom Owner signiert (GPG, Fingerprint fest in /etc/mailcover/release-fpr).
@@ -25,7 +26,7 @@ ST=/var/lib/mc-update
 BIN=/usr/local/bin/mailcover
 mkdir -p "$ST"
 chmod 700 "$ST"
-touch "$ST/bad"
+touch "$ST/bad" "$ST/unsigned"
 log() { echo "mc-update: $*" >&2; }
 installed() { cat "$ST/installed" 2>/dev/null || echo none; }
 
@@ -50,7 +51,8 @@ fi
 case "${1:-}" in
   --status)
     echo "installiert: $(installed)"; echo "vorher:      $(cat "$ST/previous" 2>/dev/null || echo none)"
-    echo "abgelehnt:   $(tr '\n' ' ' <"$ST/bad")"; exit 0 ;;
+    echo "abgelehnt:   $(tr '\n' ' ' <"$ST/bad")"
+    echo "unsigniert:  $(cut -d' ' -f1 "$ST/unsigned" | tr '\n' ' ')"; exit 0 ;;
   --rollback)
     [ -x "$BIN.prev" ] || { log "kein voriges Programm"; exit 1; }
     cp -p "$BIN" "$BIN.rollback" && mv -f "$BIN.prev" "$BIN" && mv -f "$BIN.rollback" "$BIN.prev"
@@ -67,53 +69,82 @@ in_go() { podman run --rm --network host --pull=missing -v "$ST/w:/w:Z" -w /w -e
 mkdir -p "$ST/w/home"
 install -m 0644 /etc/mailcover/release-key.asc "$ST/w/release-key.asc"
 
+# Prüft einen Tag (Bedingungen 1 bis 3) und lässt Quellen und Build in $ST/w liegen.
+# 0: alles gültig. 2: Release-Dateien noch nicht da. 3: Tag nicht vom Owner signiert. 1: sonst.
+pruefen() {
+  tag=$1
+  rel="$ST/w/rel-$tag"
+  rm -rf "$rel" && mkdir -p "$rel" || return 1
+  # Das Release muss es schon geben (der Workflow braucht ein paar Minuten nach dem Tag)
+  for f in SHA256SUMS SHA256SUMS.sigstore.json; do
+    curl -fsSL --proto '=https' -o "$rel/$f" "https://github.com/$REPO/releases/download/$tag/$f" || { log "$tag: Release noch nicht fertig"; return 2; }
+  done
+  log "$tag: prüfen"
+
+  # 1 und 3: Tag-Signatur prüfen, dann selbst bauen
+  local rc=0
+  in_go "
+    rm -rf src-$tag out-$tag gnupg && mkdir -m 700 gnupg && export GNUPGHOME=/w/gnupg
+    gpg -q --batch --import /w/release-key.asc
+    git init -q src-$tag && cd src-$tag
+    git fetch -q --depth 1 https://github.com/$REPO refs/tags/$tag:refs/tags/$tag
+    # VALIDSIG endet mit dem Fingerprint des Hauptschlüssels, auch wenn ein Unterschlüssel signiert hat
+    git -c gpg.program=gpg verify-tag --raw $tag 2>&1 | grep '^\[GNUPG:\] VALIDSIG .* $FPR\$' >/dev/null || { echo 'Tag nicht vom Owner signiert' >&2; exit 3; }
+    # Der Name steht im signierten Tag-Objekt selbst, nicht nur im Ref
+    [ \"\$(git cat-file tag $tag | sed -n 's/^tag //p')\" = $tag ] || { echo 'Tag-Name passt nicht zur Signatur' >&2; exit 3; }
+    git -c advice.detachedHead=false checkout -q $tag
+    TARGETS=linux/amd64 deploy/release.sh /w/out-$tag >/dev/null || exit 1
+  " || rc=$?
+  [ $rc = 3 ] && { log "$tag: nicht vom Owner signiert"; return 3; }
+  [ $rc = 0 ] || { log "$tag: Holen oder Build fehlgeschlagen, nächster Versuch beim nächsten Lauf"; return 1; }
+  built=$(sha256sum "$ST/w/out-$tag/mailcover-linux-amd64" | cut -d' ' -f1) || return 1
+
+  # 2: Sigstore, nur der Release-Workflow dieses Tags in diesem Repo
+  # Als root im Container: Die Firewall lässt HTTPS nur für root und mailcover durch
+  podman run --rm --network host --user 0:0 --pull=missing -v "$rel:/r:Z,ro" "$COSIGN" verify-blob \
+    --bundle /r/SHA256SUMS.sigstore.json \
+    --certificate-identity "https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$tag" \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    /r/SHA256SUMS >/dev/null 2>&1 || { log "$tag: Sigstore-Prüfung fehlgeschlagen, nächster Versuch beim nächsten Lauf"; return 1; }
+  want=$(awk '$2=="mailcover-linux-amd64"{print $1}' "$rel/SHA256SUMS")
+  [ -n "$want" ] && [ "$built" = "$want" ] || { log "$tag: eigener Build $built, Release $want"; echo "$tag" >>"$ST/bad"; return 1; }
+  log "$tag: Signaturen gültig, eigener Build gleich dem Release ($built)"
+}
+
+cur=$(installed)
 if [ -n "${1:-}" ]; then
   tag=$1
+  [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { log "kein gültiger Tag: $tag"; exit 1; }
+  [ "$tag" = "$cur" ] && exit 0
+  grep -qxF "$tag" "$ST/bad" && [ $force = 0 ] && { log "$tag ist gesperrt"; exit 0; }
+  if [ "$cur" != none ] && [ $force = 0 ] && [ "$(printf '%s\n%s\n' "$cur" "$tag" | sort -V | tail -1)" != "$tag" ]; then
+    log "$tag ist nicht neuer als $cur"; exit 0
+  fi
+  rc=0; pruefen "$tag" || rc=$?
+  [ $rc = 2 ] && exit 0
+  [ $rc = 0 ] || exit 1
 else
-  tag=$(in_go "git ls-remote --tags --refs https://github.com/$REPO 'v*' | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1" || true)
-  [ -n "$tag" ] || { log "kein Release gefunden"; exit 0; }
+  # Vom neuesten Tag abwärts der erste, der alles erfüllt. Ein Tag, der nicht vom Owner signiert ist,
+  # hält so keine Updates auf (ein gestohlener GitHub-Zugang könnte sonst v999.0.0 pushen) und wird mit
+  # seinem Objekt in $ST/unsigned gemerkt, damit er nicht jedes Mal neu geholt wird.
+  tags=$(in_go "git ls-remote --tags --refs https://github.com/$REPO 'v*'" | sed 's|refs/tags/||' |
+    awk '$2 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ {print $2, $1}' | sort -rV || true)
+  [ -n "$tags" ] || { log "kein Release gefunden"; exit 0; }
+  tag='' failed=0
+  while read -r t obj; do
+    [ "$t" = "$cur" ] && break
+    [ "$cur" != none ] && [ "$(printf '%s\n%s\n' "$cur" "$t" | sort -V | tail -1)" != "$t" ] && break
+    grep -qxF "$t" "$ST/bad" && continue
+    grep -qxF "$t $obj" "$ST/unsigned" && continue
+    rc=0; pruefen "$t" || rc=$?
+    [ $rc = 0 ] && break
+    [ $rc = 3 ] && echo "$t $obj" >>"$ST/unsigned"
+    [ $rc = 2 ] || failed=1
+    rm -rf "$ST/w/src-$t" "$ST/w/out-$t" "$ST/w/rel-$t"
+    tag=''
+  done <<<"$tags"
+  [ -n "$tag" ] || exit $failed
 fi
-[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { log "kein gültiger Tag: $tag"; exit 1; }
-cur=$(installed)
-[ "$tag" = "$cur" ] && exit 0
-grep -qxF "$tag" "$ST/bad" && [ $force = 0 ] && { log "$tag ist gesperrt"; exit 0; }
-if [ "$cur" != none ] && [ $force = 0 ] && [ "$(printf '%s\n%s\n' "$cur" "$tag" | sort -V | tail -1)" != "$tag" ]; then
-  log "$tag ist nicht neuer als $cur"; exit 0
-fi
-
-# Das Release muss es schon geben (der Workflow braucht ein paar Minuten nach dem Tag)
-rel="$ST/w/rel-$tag"
-rm -rf "$rel" && mkdir -p "$rel"
-for f in SHA256SUMS SHA256SUMS.sigstore.json; do
-  curl -fsSL --proto '=https' -o "$rel/$f" "https://github.com/$REPO/releases/download/$tag/$f" || { log "$tag: Release noch nicht fertig"; exit 0; }
-done
-log "$tag: prüfen"
-
-# 1 und 3: Tag-Signatur prüfen, dann selbst bauen
-in_go "
-  rm -rf src-$tag out-$tag gnupg && mkdir -m 700 gnupg && export GNUPGHOME=/w/gnupg
-  gpg -q --batch --import /w/release-key.asc
-  git init -q src-$tag && cd src-$tag
-  git fetch -q --depth 1 https://github.com/$REPO refs/tags/$tag:refs/tags/$tag
-  # VALIDSIG endet mit dem Fingerprint des Hauptschlüssels, auch wenn ein Unterschlüssel signiert hat
-  git -c gpg.program=gpg verify-tag --raw $tag 2>&1 | grep -q '^\[GNUPG:\] VALIDSIG .* $FPR\$' || { echo 'Tag nicht vom Owner signiert' >&2; exit 1; }
-  # Der Name steht im signierten Tag-Objekt selbst, nicht nur im Ref
-  [ \"\$(git cat-file tag $tag | sed -n 's/^tag //p')\" = $tag ] || { echo 'Tag-Name passt nicht zur Signatur' >&2; exit 1; }
-  git -c advice.detachedHead=false checkout -q $tag
-  TARGETS=linux/amd64 deploy/release.sh /w/out-$tag >/dev/null
-" || { log "$tag: Tag-Signatur oder Build fehlgeschlagen, nächster Versuch beim nächsten Lauf"; exit 1; }
-built=$(sha256sum "$ST/w/out-$tag/mailcover-linux-amd64" | cut -d' ' -f1)
-
-# 2: Sigstore, nur der Release-Workflow dieses Tags in diesem Repo
-# Als root im Container: Die Firewall lässt HTTPS nur für root und mailcover durch
-podman run --rm --network host --user 0:0 --pull=missing -v "$rel:/r:Z,ro" "$COSIGN" verify-blob \
-  --bundle /r/SHA256SUMS.sigstore.json \
-  --certificate-identity "https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$tag" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  /r/SHA256SUMS >/dev/null 2>&1 || { log "$tag: Sigstore-Prüfung fehlgeschlagen, nächster Versuch beim nächsten Lauf"; exit 1; }
-want=$(awk '$2=="mailcover-linux-amd64"{print $1}' "$rel/SHA256SUMS")
-[ -n "$want" ] && [ "$built" = "$want" ] || { log "$tag: eigener Build $built, Release $want"; echo "$tag" >>"$ST/bad"; exit 1; }
-log "$tag: Signaturen gültig, eigener Build gleich dem Release ($built)"
 
 # Ab hier ist ein Abbruch ein unterbrochenes Update: der nächste Lauf geht zurück auf $BIN.prev
 [ -x "$BIN" ] && cp -p "$BIN" "$BIN.prev"
