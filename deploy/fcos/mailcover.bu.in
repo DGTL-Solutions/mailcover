@@ -69,6 +69,7 @@ storage:
     # Payment: public values, filled in by the admin after startup (see README). Without them, nothing is sold.
     #   MAILCOVER_XMR_ADDRESS=4…   MAILCOVER_XMR_NET=mainnet   MAILCOVER_PRICE=20:0.015,100:0.045,pull:0.09
     #   MAILCOVER_VOUCHER_PUB=…    (MAILCOVER_PRICE_PREV=…, MAILCOVER_PRICE_PREV_UNTIL=YYYY-MM-DD)
+    #   MAILCOVER_APPLE_BUNDLE=de.mailcover.app   in-app purchases from the iOS app (MAILCOVER_APPLE_SANDBOX=1: TestFlight too)
     - path: /etc/mailcover-pay.env
       mode: 0644
       contents: { inline: "" }

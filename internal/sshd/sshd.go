@@ -27,6 +27,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/DGTL-Solutions/mailcover/internal/appstore"
 	"github.com/DGTL-Solutions/mailcover/internal/dkim"
 	"github.com/DGTL-Solutions/mailcover/internal/limits"
 	"github.com/DGTL-Solutions/mailcover/internal/pay"
@@ -43,8 +44,9 @@ type SSHD struct {
 	Host    string // ssh.mailcover.de, for the texts
 	Version string
 	Keys    []ssh.Signer
-	Tor     bool        // behind Tor: everyone comes from 127.0.0.1, so limits are per key
-	Boxes   *pull.Boxes // pull mailboxes, nil = pull off
+	Tor     bool               // behind Tor: everyone comes from 127.0.0.1, so limits are per key
+	Boxes   *pull.Boxes        // pull mailboxes, nil = pull off
+	Apple   *appstore.Verifier // in-app purchases from the iOS app, nil = not accepted
 	syncMu  sync.Mutex
 
 	MaxConns, MaxPerIP int
@@ -227,7 +229,7 @@ func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, lim
 			return
 		case "exec":
 			var p struct{ Command string }
-			if ssh.Unmarshal(r.Payload, &p) != nil || len(p.Command) > 4096 || !printable(p.Command) {
+			if ssh.Unmarshal(r.Payload, &p) != nil || len(p.Command) > 16<<10 || !printable(p.Command) {
 				r.Reply(false, nil)
 				continue
 			}
@@ -323,6 +325,11 @@ func (d *SSHD) run(pub []byte, limitKey, line string) (string, int) {
 		return d.Version, 0
 	case cmd == "buy" && len(args) == 1:
 		return d.buy(args[0])
+	case cmd == "redeem-apple" && len(args) == 1:
+		if !d.perHour.Take("redeem:"+limitKey, 10) {
+			return "too many attempts, try again in an hour", 1
+		}
+		return d.redeemApple(pub, args[0])
 	case cmd == "redeem" && len(args) == 1:
 		if !d.perHour.Take("redeem:"+limitKey, 10) {
 			return "too many attempts, try again in an hour", 1
@@ -605,6 +612,38 @@ func (d *SSHD) redeem(pub []byte, v string) (string, int) {
 		return err.Error(), 1
 	}
 	return fmt.Sprintf("credits: %d\nNext, confirm the address aliases should forward to:\n  ssh %s verify", a.Credits, d.Host), 0
+}
+
+// redeemApple credits an in-app purchase from the iOS app: the transaction as Apple signed it. It is recorded as
+// used under its transaction ID, like a voucher, without a link to the account. The app finishes the purchase with
+// Apple only after this succeeded (or failed for good), so a purchase made while sold out is redeemed later.
+func (d *SSHD) redeemApple(pub []byte, jws string) (string, int) {
+	if d.Apple == nil {
+		return "App Store purchases are not accepted here", 1
+	}
+	now := time.Now()
+	p, err := d.Apple.Verify(jws, now)
+	if errors.Is(err, appstore.ErrInvalid) {
+		return appstore.ErrInvalid.Error(), 1
+	}
+	if err != nil {
+		return err.Error(), 1
+	}
+	voucher := "apple:" + p.TransactionID
+	if d.DB.VoucherUsed(voucher) {
+		return "this purchase was already redeemed", 1
+	}
+	if !d.DB.CanSell(int(p.Credits)) {
+		return "sold out for now, please try again later", 1
+	}
+	a, err := d.DB.Redeem(pub, voucher, p.Credits, 0, now)
+	if errors.Is(err, store.ErrUsed) {
+		return "this purchase was already redeemed", 1
+	}
+	if err != nil {
+		return err.Error(), 1
+	}
+	return fmt.Sprintf("credits: %d", a.Credits), 0
 }
 
 // startVerify opens a confirmation. Empty token with a text if that is not possible right now.

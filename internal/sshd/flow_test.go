@@ -23,6 +23,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/DGTL-Solutions/mailcover/internal/appstore"
 	"github.com/DGTL-Solutions/mailcover/internal/limits"
 	"github.com/DGTL-Solutions/mailcover/internal/pay"
 	"github.com/DGTL-Solutions/mailcover/internal/pull"
@@ -36,6 +37,7 @@ import (
 const testXMR = "52jzuBBUMty3xPL3JsQxGP74LDuV6E1LS8Zda1PbdqQjGzFmH6N9ep9McbFKMALujVT9S5mKpbEgC5VPhfoAiVj8LdAqbp6"
 
 type flow struct {
+	apple    *testutil.ApplePKI
 	t        *testing.T
 	db       *store.DB
 	key      []byte
@@ -74,7 +76,9 @@ func newFlow(t *testing.T) *flow {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &SSHD{DB: db, Pay: pay, Codes: codes, Domain: "mailcover.test", Host: "ssh.mailcover.test", Version: "test", Keys: keys, NewPerMin: 1000, Boxes: f.boxes}
+	f.apple = testutil.NewApplePKI(t, true, true)
+	apple := appstore.New("de.mailcover.app", map[string]uint32{"de.mailcover.app.credits20": 20}, false).WithRoots(f.apple.Roots)
+	d := &SSHD{DB: db, Pay: pay, Codes: codes, Domain: "mailcover.test", Host: "ssh.mailcover.test", Version: "test", Keys: keys, NewPerMin: 1000, Boxes: f.boxes, Apple: apple}
 	sl, _ := net.Listen("tcp", "127.0.0.1:0")
 	t.Cleanup(func() { sl.Close() })
 	go d.Serve(sl)
@@ -442,4 +446,33 @@ func TestFlowDevicesChurn(t *testing.T) {
 func newFakeWallet(t *testing.T) (*testutil.FakeWallet, *pay.Wallet) {
 	f, url := testutil.NewFakeWallet(t)
 	return f, &pay.Wallet{URL: url, User: testutil.WalletUser, Pass: testutil.WalletPass}
+}
+
+// An App Store purchase from the iOS app creates the account, counts once, and a forged or foreign one counts never.
+func TestRedeemApple(t *testing.T) {
+	f := newFlow(t)
+	me, other := testutil.NewDevice(), testutil.NewDevice()
+	now := time.Now()
+	tx := func(id, product string) map[string]any {
+		return map[string]any{"transactionId": id, "bundleId": "de.mailcover.app", "productId": product,
+			"purchaseDate": now.Add(-time.Minute).UnixMilli(), "type": "Consumable", "environment": "Production"}
+	}
+	jws := f.apple.Sign(t, tx("1000000001", "de.mailcover.app.credits20"))
+	if len(jws) < 300 {
+		t.Fatal("short JWS")
+	}
+	if out := f.must(me, "redeem-apple "+jws); !strings.Contains(out, "credits: 20") {
+		t.Fatalf("redeem: %q", out)
+	}
+	if out := f.must(me, "status"); !strings.Contains(out, "credits:   20") {
+		t.Fatalf("status: %q", out)
+	}
+	// The same purchase again, from this or another key
+	f.fails(me, "redeem-apple "+jws, "already redeemed")
+	f.fails(other, "redeem-apple "+jws, "already redeemed")
+	f.fails(other, "status", "no account")
+	// Signed by someone else
+	foreign := testutil.NewApplePKI(t, true, true).Sign(t, tx("1000000002", "de.mailcover.app.credits20"))
+	f.fails(other, "redeem-apple "+foreign, "not a valid App Store purchase")
+	f.fails(other, "redeem-apple "+f.apple.Sign(t, tx("1000000003", "de.mailcover.app.pull")), "unknown product")
 }

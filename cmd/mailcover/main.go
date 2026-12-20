@@ -27,6 +27,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/DGTL-Solutions/mailcover/internal/appstore"
 	"github.com/DGTL-Solutions/mailcover/internal/dkim"
 	"github.com/DGTL-Solutions/mailcover/internal/limits"
 	"github.com/DGTL-Solutions/mailcover/internal/pay"
@@ -294,7 +295,7 @@ func serve(cfg config) error {
 			if err != nil {
 				return err
 			}
-			d := &sshd.SSHD{DB: db, Pay: pay, Codes: codes, Domain: cfg.Domain, Host: cfg.SSHHost, Version: version(), Keys: keys, Tor: a.tor, Boxes: boxes}
+			d := &sshd.SSHD{DB: db, Pay: pay, Codes: codes, Domain: cfg.Domain, Host: cfg.SSHHost, Version: version(), Keys: keys, Tor: a.tor, Boxes: boxes, Apple: loadApple()}
 			go func() { errc <- d.Serve(sl) }()
 		}
 	}
@@ -306,6 +307,16 @@ func serve(cfg config) error {
 		l.Close()
 	}
 	return err
+}
+
+// loadApple: in-app purchases from the iOS app, when MAILCOVER_APPLE_BUNDLE names it. MAILCOVER_APPLE_SANDBOX=1 also
+// takes TestFlight purchases, which cost nothing: for testing only.
+func loadApple() *appstore.Verifier {
+	b := os.Getenv("MAILCOVER_APPLE_BUNDLE")
+	if b == "" {
+		return nil
+	}
+	return appstore.New(b, map[string]uint32{b + ".credits20": 20, b + ".credits100": 100}, os.Getenv("MAILCOVER_APPLE_SANDBOX") == "1")
 }
 
 // loadPay reads the payment settings from the environment. Without address and prices nothing is sold.

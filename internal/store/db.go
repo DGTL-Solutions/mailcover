@@ -1246,7 +1246,7 @@ func (db *DB) SetPullKey(acct [32]byte, label [4]byte, pub []byte) (*Account, er
 // vouchers also under their payment ID: whoever searches offline for two vouchers with the same 8-byte ID
 // (birthday search) still gets only one for a single payment.
 func voucherKeys(v string) []string {
-	if strings.HasPrefix(v, "a-") {
+	if strings.HasPrefix(v, "a-") || strings.HasPrefix(v, "apple:") {
 		return []string{v}
 	}
 	pid := PaymentID(v)
