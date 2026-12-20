@@ -1,8 +1,8 @@
 package main
 
-// age-Format (age-encryption.org/v1) mit ssh-ed25519-Empfänger, so wie age und rage es lesen.
-// Pull-Mails werden damit an den SSH-Schlüssel des Kontos verschlüsselt: entschlüsseln kann
-// `mailcover sync`, aber auch jedes age mit `age -d -i ~/.ssh/mailcover`.
+// age format (age-encryption.org/v1) with an ssh-ed25519 recipient, as age and rage read it.
+// Pull mails are encrypted with it to the account's SSH key: `mailcover sync` can decrypt them,
+// but so can any age with `age -d -i ~/.ssh/mailcover`.
 
 import (
 	"bytes"
@@ -39,7 +39,7 @@ var (
 	errEdPoint = errors.New("age: invalid ed25519 key")
 )
 
-// edToX25519 rechnet den öffentlichen Ed25519-Punkt in die Montgomery-Form: u = (1+y)/(1-y).
+// edToX25519 converts the public Ed25519 point to Montgomery form: u = (1+y)/(1-y).
 func edToX25519(pub ed25519.PublicKey) ([]byte, error) {
 	if len(pub) != ed25519.PublicKeySize {
 		return nil, errEdPoint
@@ -82,7 +82,7 @@ func ageTag(sshWire []byte) string {
 	return b64.EncodeToString(h[:4])
 }
 
-// ageEncrypt verschlüsselt pt an einen ssh-ed25519-Schlüssel (Wire-Format).
+// ageEncrypt encrypts pt to an ssh-ed25519 key (wire format).
 func ageEncrypt(sshWire, pt []byte) ([]byte, error) {
 	return ageEncryptWithRand(sshWire, pt, rand.Reader)
 }
@@ -128,7 +128,7 @@ func ageEncryptWithRand(sshWire, pt []byte, rng io.Reader) ([]byte, error) {
 	var h bytes.Buffer
 	h.WriteString(ageIntro)
 	h.WriteString("-> ssh-ed25519 " + ageTag(sshWire) + " " + b64.EncodeToString(ours) + "\n")
-	h.WriteString(b64.EncodeToString(wrapped) + "\n") // 43 Zeichen, eine Zeile
+	h.WriteString(b64.EncodeToString(wrapped) + "\n") // 43 characters, one line
 	h.WriteString("---")
 	mac := hmac.New(sha256.New, ageHKDF(fileKey, nil, "header"))
 	mac.Write(h.Bytes())
@@ -161,7 +161,7 @@ func ageEncryptWithRand(sshWire, pt []byte, rng io.Reader) ([]byte, error) {
 	}
 }
 
-// ageDecrypt entschlüsselt mit dem privaten Ed25519-Schlüssel.
+// ageDecrypt decrypts with the private Ed25519 key.
 func ageDecrypt(priv ed25519.PrivateKey, ct []byte) ([]byte, error) {
 	sshPub, err := ssh.NewPublicKey(priv.Public())
 	if err != nil {
@@ -192,7 +192,7 @@ func ageDecrypt(priv ed25519.PrivateKey, ct []byte) ([]byte, error) {
 	l, ok := line()
 	for ok && strings.HasPrefix(l, "-> ") {
 		args := strings.Split(l[3:], " ")
-		// Rumpf: Zeilen zu 64 Zeichen, die letzte kürzer
+		// body: lines of 64 characters, the last one shorter
 		var body strings.Builder
 		for {
 			bl, ok2 := line()

@@ -1,7 +1,7 @@
 package main
 
-// Eingehender SMTP-Dienst. Hält jede Mail nur im RAM, leitet sie noch während der Verbindung
-// weiter und antwortet dem Absender erst danach. Schreibt nichts auf Platte, loggt nichts.
+// Inbound SMTP service. Keeps each mail in RAM only, forwards it while the connection is still open
+// and only then replies to the sender. Writes nothing to disk, logs nothing.
 
 import (
 	"bufio"
@@ -23,16 +23,16 @@ type Server struct {
 	MaxSize   int64
 	MaxConns  int
 	MaxPerIP  int
-	Inflight  int    // gleichzeitige Zustellungen gesamt
-	Budget    int64  // Speicher für Mails in Zustellung, Plätze nach Größe
-	PerHour   int    // zugestellte Mails pro Alias und Stunde
-	Admin     string // Ziel für abuse@ und postmaster@, leer = verwerfen
+	Inflight  int    // concurrent deliveries in total
+	Budget    int64  // memory for mails being delivered, slots by size
+	PerHour   int    // delivered mails per alias and hour
+	Admin     string // target for abuse@ and postmaster@, empty = discard
 	TLS       *tls.Config
 	DB        *DB
 	Codes     *Codes
 	TXT       TXTLookup
-	Boxes     *Boxes // Pull-Postfächer, nil = Pull aus
-	PullPerIP int64  // Pull-Bytes je Absender-IP und Stunde, 0 = pullPerIP
+	Boxes     *Boxes // pull mailboxes, nil = pull off
+	PullPerIP int64  // pull bytes per sender IP and hour, 0 = pullPerIP
 	Relay     interface {
 		Deliver(context.Context, string, []byte) error
 	}
@@ -42,16 +42,16 @@ type Server struct {
 	mu         sync.Mutex
 	perIP      map[string]int
 	hourly     *window
-	pullBytes  *window       // Pull-Bytes je Absender-IP und Stunde
-	cmdTimout  time.Duration // Frist je Befehl in einer Transaktion
-	idleTimout time.Duration // Frist je Befehl außerhalb einer Transaktion
-	mailTimout time.Duration // bis zum ersten MAIL, danach gilt die volle Sitzungsdauer
-	dataGrace  time.Duration // danach muss DATA mit minDataRate ankommen
+	pullBytes  *window       // pull bytes per sender IP and hour
+	cmdTimout  time.Duration // timeout per command inside a transaction
+	idleTimout time.Duration // timeout per command outside a transaction
+	mailTimout time.Duration // until the first MAIL, after that the full session duration applies
+	dataGrace  time.Duration // after that DATA must arrive at minDataRate
 }
 
 const (
-	dataPerIP   = 2    // gleichzeitige Mails im Empfang je Absender (IPv6 je /64), die Platz und Speicher halten
-	minDataRate = 1024 // Byte pro Sekunde, die ein Absender in DATA nach dataGrace mindestens schickt
+	dataPerIP   = 2    // concurrent mails being received per sender (IPv6 per /64) that hold a slot and memory
+	minDataRate = 1024 // minimum bytes per second a sender must send in DATA after dataGrace
 )
 
 func (s *Server) init() {
@@ -65,7 +65,7 @@ func (s *Server) init() {
 		s.Inflight = 16
 	}
 	if s.Budget == 0 {
-		// MemoryMax 512 MiB: Mails 160, dazu 2 Pull-Abrufe (je bis 25 MB), 2 Argon2 (je 64 MiB), Rest Laufzeit
+		// MemoryMax 512 MiB: mails 160, plus 2 pull fetches (up to 25 MB each), 2 Argon2 (64 MiB each), rest runtime
 		s.Budget = 160 << 20
 	}
 	if s.TXT == nil {
@@ -100,7 +100,7 @@ func (s *Server) init() {
 	s.mem.free = s.Budget
 }
 
-// WatchDB lädt neu, sobald die CLI die Datei geändert hat.
+// WatchDB reloads as soon as the CLI has changed the file.
 func (s *Server) WatchDB(ctx context.Context) {
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
@@ -145,13 +145,13 @@ func (s *Server) accept(c net.Conn) {
 	}
 	defer s.release(ip)
 	now := time.Now()
-	// Bis zum ersten MAIL (das TLS verlangt) nur kurz, danach die harte Obergrenze pro Sitzung
+	// Short until the first MAIL (which requires TLS), after that the hard limit per session
 	end := now.Add(s.mailTimout)
 	c.SetWriteDeadline(end)
 	(&session{s: s, conn: c, end: end, full: now.Add(30 * time.Minute), ip: ipKey(c.RemoteAddr())}).run()
 }
 
-// hold zählt eine Belegung je Schlüssel, höchstens max gleichzeitig.
+// hold counts one use per key, at most max at a time.
 func (s *Server) hold(key string, max int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -179,16 +179,16 @@ type session struct {
 	helo     bool
 	mail     bool
 	rcpt     string
-	kind     int    // was mit der Mail passiert, siehe route
-	target   string // Ziel bei kindForward
-	sender   bool   // Umschlag-Absender nicht leer
-	size     int64  // angekündigte Größe (SIZE), 0 = unbekannt
+	kind     int    // what happens to the mail, see route
+	target   string // target for kindForward
+	sender   bool   // envelope sender not empty
+	size     int64  // announced size (SIZE), 0 = unknown
 	hasRcpt  bool
 	errCount int
-	end      time.Time // Ende der Sitzung, gilt für jede Lese-Frist
-	full     time.Time // Ende der Sitzung ab dem ersten MAIL
-	ip       string    // Absender, IPv6 je /64
-	err      error     // Schreibfehler: Sitzung beenden
+	end      time.Time // end of the session, applies to every read deadline
+	full     time.Time // end of the session from the first MAIL on
+	ip       string    // sender, IPv6 per /64
+	err      error     // write error: end the session
 }
 
 func (ss *session) reply(code int, text string) {
@@ -198,7 +198,7 @@ func (ss *session) reply(code int, text string) {
 	}
 }
 
-// readDeadline setzt eine Lese-Frist, höchstens bis zum Ende der Sitzung.
+// readDeadline sets a read deadline, at most until the end of the session.
 func (ss *session) readDeadline(d time.Duration) {
 	t := time.Now().Add(d)
 	if t.After(ss.end) {
@@ -217,7 +217,7 @@ func (ss *session) setConn(c net.Conn) {
 	ss.bw = bufio.NewWriter(c)
 }
 
-// readLine liest höchstens 4 KB pro Zeile, längere Zeilen beenden die Sitzung.
+// readLine reads at most 4 KB per line, longer lines end the session.
 func (ss *session) readLine() (string, error) {
 	if ss.mail {
 		ss.readDeadline(ss.s.cmdTimout)
@@ -270,7 +270,7 @@ func (ss *session) run() {
 				continue
 			}
 			if ss.br.Buffered() > 0 {
-				return // Klartext nach STARTTLS darf nie in die TLS-Sitzung rutschen
+				return // plaintext after STARTTLS must never slip into the TLS session
 			}
 			ss.reply(220, "2.0.0 Ready to start TLS")
 			tc := tls.Server(ss.conn, ss.s.TLS)
@@ -286,7 +286,7 @@ func (ss *session) run() {
 		case "MAIL":
 			switch {
 			case !ss.tls:
-				// Ohne TLS nimmt mailcover nichts an. So läuft nie etwas im Klartext.
+				// Without TLS mailcover accepts nothing. So nothing ever travels in plaintext.
 				ss.reply(530, "5.7.0 Must issue a STARTTLS command first")
 			case !ss.helo:
 				ss.reply(503, "5.5.1 EHLO first")
@@ -298,7 +298,7 @@ func (ss *session) run() {
 					ss.reply(501, "5.5.4 Syntax error in MAIL")
 					continue
 				}
-				// Vom Absender bleibt nur, ob er leer ist (Bounces dürfen nichts bestätigen)
+				// All that is kept of the sender is whether it is empty (bounces must not confirm anything)
 				ss.sender = addr != ""
 				if sz := paramValue(params, "SIZE"); sz != "" {
 					n, err := strconv.ParseInt(sz, 10, 64)
@@ -323,7 +323,7 @@ func (ss *session) run() {
 				continue
 			}
 			if ss.hasRcpt {
-				// Ein Empfänger pro Zustellung, damit jedes Ergebnis eindeutig zurückgeht
+				// One recipient per delivery, so every result maps back unambiguously
 				ss.reply(452, "4.5.3 Too many recipients")
 				continue
 			}
@@ -371,8 +371,8 @@ func (ss *session) run() {
 	}
 }
 
-// data nimmt eine Mail an. Weiterleitungen brauchen einen freien Zustellplatz und Speicher nach Größe;
-// Bestätigungs- und Stopp-Mails sind klein. Die Bounce-Senke liest ins Leere.
+// data accepts a mail. Forwards need a free delivery slot and memory by size;
+// confirmation and stop mails are small. The bounce sink reads into nothing.
 func (ss *session) data() {
 	defer ss.reset()
 	s := ss.s
@@ -385,9 +385,9 @@ func (ss *session) data() {
 			need = ss.size + 64<<10
 		}
 		if strings.HasPrefix(ss.target, pullPrefix) {
-			need *= 2 // Klartext und Chiffretext liegen kurz gleichzeitig im Speicher
+			need *= 2 // plaintext and ciphertext are briefly in memory at the same time
 		}
-		// Ein Absender allein kann nicht alle Plätze und den ganzen Speicher halten
+		// A single sender cannot hold all slots and all of the memory
 		key := "d:" + ss.ip
 		if !s.hold(key, dataPerIP) {
 			ss.reply(451, "4.3.2 Try again later")
@@ -406,10 +406,10 @@ func (ss *session) data() {
 			return
 		}
 		defer s.mem.give(need)
-		// Die einzigen Änderungen an der Mail: oben Kopfzeilen mit dem Alias und der Stopp-Adresse, damit der Empfänger
-		// immer sieht, worüber sie kam (auch bei BCC und Listen). Neue Kopfzeilen sind nicht
-		// DKIM-signiert, die Signatur des Absenders bleibt gültig.
-		// Dazu, wie der Empfänger den Alias abstellt, auch wenn er kein Konto hat.
+		// The only changes to the mail: header lines at the top with the alias and the stop address, so the recipient
+		// always sees what it came through (also with BCC and lists). New header lines are not
+		// DKIM-signed, the sender's signature stays valid.
+		// Plus how the recipient turns the alias off, even without an account.
 		head := "X-Mailcover-Alias: " + ss.rcpt + "\n"
 		if ss.kind == kindForward {
 			local := ss.rcpt[:strings.IndexByte(ss.rcpt, '@')]
@@ -438,16 +438,16 @@ func (ss *session) data() {
 	case err != nil:
 		ss.err = err
 	case bare:
-		// Nackte CR oder LF erlauben SMTP-Smuggling (RFC 5321 2.3.8), wie Postfix ablehnen
+		// Bare CR or LF allow SMTP smuggling (RFC 5321 2.3.8), reject like Postfix
 		ss.reply(550, "5.6.0 Bare CR or LF not allowed")
 	case buf == nil:
-		ss.reply(250, "2.0.0 OK") // Bounce-Senke: annehmen und vergessen
+		ss.reply(250, "2.0.0 OK") // bounce sink: accept and forget
 	case buf.over:
 		ss.reply(552, "5.3.4 Message too big")
 	case ss.kind == kindVerify || ss.kind == kindStop:
 		ss.reply(ss.s.confirm(ss.kind, ss.rcpt, ss.sender, buf.b))
 	case len(buf.b) > hdr && (buf.b[hdr] == ' ' || buf.b[hdr] == '\t'):
-		ss.reply(550, "5.6.0 Malformed header") // würde in unsere Kopfzeile hineinfalten
+		ss.reply(550, "5.6.0 Malformed header") // would fold into our header line
 	default:
 		var code int
 		var text string
@@ -469,7 +469,7 @@ func (ss *session) data() {
 	}
 }
 
-// confirm prüft eine Bestätigungs- oder Stopp-Mail per DKIM. Das Token gilt nur für einen Versuch.
+// confirm checks a confirmation or stop mail via DKIM. The token is valid for one attempt only.
 func (s *Server) confirm(kind int, rcpt string, sender bool, msg []byte) (int, string) {
 	local := strings.ToLower(rcpt[:strings.LastIndexByte(rcpt, '@')])
 	to := local + "@" + s.Domain
@@ -485,10 +485,10 @@ func (s *Server) confirm(kind int, rcpt string, sender bool, msg []byte) (int, s
 		}
 		from, err := checkSignedMail(ctx, msg, to, "mailcover "+p.code, time.Now(), s.TXT)
 		if errors.Is(err, errDKIMTemp) {
-			// Nur DNS war gerade nicht da: Token bleibt, der Absender stellt später erneut zu
+			// Only DNS was unavailable: the token stays, the sender delivers again later
 			return 451, "4.4.3 Try again later"
 		}
-		// Sonst gilt das Token für genau einen Versuch
+		// Otherwise the token is valid for exactly one attempt
 		if _, ok := s.Codes.TakeVerify(token); !ok || err != nil || s.DB.AddAddress(p.acct, from) != nil {
 			return 550, "5.7.1 Not confirmed"
 		}
@@ -497,7 +497,7 @@ func (s *Server) confirm(kind int, rcpt string, sender bool, msg []byte) (int, s
 		if !sender {
 			return 550, "5.7.1 Not confirmed"
 		}
-		// Der Betreff nennt den Alias und ist signiert: Eine Stopp-Mail gilt so nur für diesen einen Alias
+		// The subject names the alias and is signed: so a stop mail applies to this one alias only
 		alias := strings.TrimPrefix(local, "stop-")
 		from, err := checkSignedMail(ctx, msg, to, "mailcover stop "+alias, time.Now(), s.TXT)
 		if errors.Is(err, errDKIMTemp) {
@@ -510,12 +510,12 @@ func (s *Server) confirm(kind int, rcpt string, sender bool, msg []byte) (int, s
 	}
 }
 
-// readData liest den DATA-Teil bis zur Zeile ".", streng nach RFC 5321: Zeilenende nur CRLF.
-// Die Mail geht mit LF-Zeilenenden und ohne Punkt-Maskierung an w. bare meldet nackte CR oder LF;
-// die Mail wird dann zu Ende gelesen, damit das Protokoll synchron bleibt, aber nicht zugestellt.
+// readData reads the DATA part up to the line ".", strictly per RFC 5321: line end only CRLF.
+// The mail goes to w with LF line endings and without dot-stuffing. bare reports bare CR or LF;
+// the mail is then read to the end so the protocol stays in sync, but it is not delivered.
 func readData(r io.ByteReader, w io.Writer) (bare bool, err error) {
 	out := make([]byte, 0, 4096)
-	bol, dot, cr := true, false, false // Zeilenanfang, Zeile bisher nur ".", CR gesehen
+	bol, dot, cr := true, false, false // start of line, line so far only ".", CR seen
 	for {
 		c, err := r.ReadByte()
 		if err != nil {
@@ -542,7 +542,7 @@ func readData(r io.ByteReader, w io.Writer) (bare bool, err error) {
 			bare, bol, dot = true, false, false
 			continue
 		case bol && c == '.':
-			bol, dot = false, true // Punkt-Maskierung entfernen
+			bol, dot = false, true // remove dot-stuffing
 			continue
 		}
 		bol, dot = false, false
@@ -556,13 +556,13 @@ func readData(r io.ByteReader, w io.Writer) (bare bool, err error) {
 	}
 }
 
-// pacedData bricht DATA ab, wenn nach der Schonfrist weniger als minDataRate ankommt.
-// So hält niemand Platz und Speicher, ohne die Mail auch zu schicken.
+// pacedData aborts DATA when less than minDataRate arrives after the grace period.
+// So nobody holds a slot and memory without actually sending the mail.
 type pacedData struct {
 	br    *bufio.Reader
 	conn  net.Conn
-	start time.Time // Ende der Schonfrist
-	end   time.Time // späteste Frist
+	start time.Time // end of the grace period
+	end   time.Time // latest deadline
 	n     int64
 }
 
@@ -586,8 +586,8 @@ const (
 	kindStop
 )
 
-// route prüft den Empfänger. Unbekannt, gesperrt und „nie existiert“ sehen gleich aus.
-// canon ist der Empfänger in fester Schreibweise; nach ihr wird gezählt und sie steht in der Kopfzeile.
+// route checks the recipient. Unknown, blocked and "never existed" look the same.
+// canon is the recipient in canonical spelling; counting uses it and it goes into the header line.
 func (s *Server) route(addr string) (code int, text string, kind int, target, canon string, ok bool) {
 	at := strings.LastIndexByte(addr, '@')
 	if at < 1 || !strings.EqualFold(addr[at+1:], s.Domain) {
@@ -611,7 +611,7 @@ func (s *Server) route(addr string) (code int, text string, kind int, target, ca
 		}
 		return 0, "", kindAdmin, s.Admin, local + "@" + domain, true
 	case strings.HasPrefix(local, "b-"):
-		// Bounces an unsere Envelope-Absender werden angenommen und verworfen
+		// Bounces to our envelope senders are accepted and discarded
 		return 0, "", kindSink, "", local + "@" + domain, true
 	case strings.HasPrefix(local, "v-"):
 		if !s.Codes.HasVerify(local[2:]) {
@@ -646,7 +646,7 @@ func (s *Server) route(addr string) (code int, text string, kind int, target, ca
 		case errors.Is(err, errBoxNoKey):
 			return 450, "4.2.1 Mailbox unavailable, try again later", 0, "", "", false
 		case err != nil:
-			return unknown() // abgelaufen sieht aus wie unbekannt
+			return unknown() // expired looks like unknown
 		}
 	}
 	if s.hourly.peek("a:"+canon) >= s.PerHour {
@@ -655,15 +655,15 @@ func (s *Server) route(addr string) (code int, text string, kind int, target, ca
 	return 0, "", kindForward, target, canon, true
 }
 
-// store legt eine Pull-Mail verschlüsselt ab. Abgelaufen sieht aus wie unbekannt.
+// store saves a pull mail encrypted. Expired looks like unknown.
 func (s *Server) store(ip, target string, msg []byte) (int, string) {
 	box, ok := boxFromTarget(target)
 	if !ok {
 		clear(msg)
 		return 451, "4.3.0 Try again later"
 	}
-	// Ein Absender füllt in der Stunde höchstens PullPerIP, gezählt in KB. Erst zählen, dann prüfen,
-	// damit parallele Verbindungen nicht gemeinsam darüber kommen.
+	// A sender fills at most PullPerIP per hour, counted in KB. Count first, then check,
+	// so parallel connections cannot exceed it together.
 	kb := len(msg)>>10 + 1
 	if int64(s.pullBytes.add(ip, kb)) > s.PullPerIP>>10 {
 		s.pullBytes.add(ip, -kb)
@@ -691,7 +691,7 @@ func (s *Server) store(ip, target string, msg []byte) (int, string) {
 }
 
 func (s *Server) deliver(target string, msg []byte) (int, string) {
-	// Unter der üblichen 10-Minuten-Frist des Absenders bleiben, sonst stellt er doppelt zu
+	// Stay below the sender's usual 10-minute timeout, otherwise it delivers twice
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	err := s.Relay.Deliver(ctx, target, msg)
@@ -705,8 +705,8 @@ func (s *Server) deliver(target string, msg []byte) (int, string) {
 	return 451, "4.4.1 Try again later"
 }
 
-// capped sammelt die Mail bis zur Größengrenze und verwirft den Rest (das Protokoll muss weiterlaufen).
-// Der Puffer entsteht beim ersten Schreiben einmal in voller Größe: So liegt nie mehr im Speicher als reserviert.
+// capped collects the mail up to the size limit and discards the rest (the protocol must keep going).
+// The buffer is created once at full size on the first write: so memory never holds more than reserved.
 type capped struct {
 	b    []byte
 	max  int64
@@ -749,7 +749,7 @@ func parsePath(arg, prefix string) (addr, params string, ok bool) {
 	if strings.ContainsAny(addr, " \t\r\n") {
 		return "", "", false
 	}
-	// Source-Routes (@a,@b:user@x) abschneiden
+	// strip source routes (@a,@b:user@x)
 	if i := strings.IndexByte(addr, ':'); i >= 0 && strings.HasPrefix(addr, "@") {
 		addr = addr[i+1:]
 	}

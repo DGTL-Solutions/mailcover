@@ -1,8 +1,8 @@
 package main
 
-// SSH-Dienst: Der öffentliche Schlüssel ist das Konto. Jeder Schlüssel wird angenommen, auch ohne
-// Konto, damit niemand von außen erfährt, welcher Schlüssel eins hat. Erlaubt ist genau ein Befehl
-// pro Verbindung (exec), die Antwort ist Text, der Exit-Status 0 oder 1.
+// SSH service: the public key is the account. Every key is accepted, even without an
+// account, so nobody outside learns which key has one. Exactly one command is allowed
+// per connection (exec), the reply is text, the exit status 0 or 1.
 
 import (
 	"archive/tar"
@@ -29,18 +29,18 @@ import (
 
 type SSHD struct {
 	DB      *DB
-	Pay     *Pay // nil = kein Verkauf
+	Pay     *Pay // nil = no sales
 	Codes   *Codes
 	Domain  string
-	Host    string // ssh.mailcover.de, für die Texte
+	Host    string // ssh.mailcover.de, for the texts
 	Version string
 	Keys    []ssh.Signer
-	Tor     bool   // hinter Tor: alle kommen von 127.0.0.1, Grenzen dann je Schlüssel
-	Boxes   *Boxes // Pull-Postfächer, nil = Pull aus
+	Tor     bool   // behind Tor: everyone comes from 127.0.0.1, so limits are per key
+	Boxes   *Boxes // pull mailboxes, nil = pull off
 	syncMu  sync.Mutex
 
 	MaxConns, MaxPerIP int
-	NewPerMin          int // neue Verbindungen je IP und Minute
+	NewPerMin          int // new connections per IP and minute
 
 	once    sync.Once
 	conf    *ssh.ServerConfig
@@ -67,7 +67,7 @@ func (d *SSHD) init() {
 	d.perMin, d.perHour, d.perDay = newWindow(time.Minute), newWindow(time.Hour), newWindow(24*time.Hour)
 	c := &ssh.ServerConfig{
 		Config: ssh.Config{
-			// Ausdrücklich gesetzt, sonst bietet die Bibliothek auch SHA-1-Verfahren an
+			// Set explicitly, otherwise the library also offers SHA-1 algorithms
 			KeyExchanges: []string{ssh.KeyExchangeMLKEM768X25519, ssh.KeyExchangeCurve25519},
 			Ciphers:      []string{ssh.CipherAES256GCM, ssh.CipherChaCha20Poly1305},
 			MACs:         []string{ssh.HMACSHA256ETM, ssh.HMACSHA512ETM},
@@ -75,15 +75,15 @@ func (d *SSHD) init() {
 		PublicKeyAuthAlgorithms: []string{ssh.KeyAlgoED25519, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoECDSA256},
 		MaxAuthTries:            3,
 		ServerVersion:           "SSH-2.0-mailcover",
-		// Vor der Signatur: für jeden Schlüssel dieselbe Antwort, nur zu kurze RSA-Schlüssel fallen raus
+		// Before the signature: the same answer for every key, only too short RSA keys are rejected
 		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			if !strongKey(key) {
 				return nil, errors.New("key too weak")
 			}
 			return &ssh.Permissions{}, nil
 		},
-		// Erst nach geprüfter Signatur zählt der Schlüssel. Nur dieser Wert wird später gelesen
-		// (CVE-2024-45337: der zuletzt angebotene Schlüssel muss nicht der signierte sein).
+		// The key only counts after the signature is verified. Only this value is read later
+		// (CVE-2024-45337: the last offered key need not be the signed one).
 		VerifiedPublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey, _ *ssh.Permissions, _ string) (*ssh.Permissions, error) {
 			return &ssh.Permissions{Extensions: map[string]string{"pub": string(key.Marshal())}}, nil
 		},
@@ -125,7 +125,7 @@ func (d *SSHD) Serve(l net.Listener) error {
 	}
 }
 
-// ipKey fasst IPv6 je /64 zusammen.
+// ipKey groups IPv6 per /64.
 func ipKey(addr net.Addr) string {
 	host, _, _ := net.SplitHostPort(addr.String())
 	ip := net.ParseIP(host)
@@ -180,7 +180,7 @@ func (d *SSHD) accept(c net.Conn) {
 	}
 	limitKey := "ip:" + ip
 	if d.Tor {
-		// Über Tor kommen alle von 127.0.0.1: Grenzen je Schlüssel statt je IP
+		// Over Tor everyone comes from 127.0.0.1: limits per key instead of per IP
 		limitKey = "key:" + string(pub)
 		if !d.perMin.take("tor:"+string(pub), d.NewPerMin) {
 			return
@@ -202,8 +202,8 @@ func (d *SSHD) accept(c net.Conn) {
 	}
 }
 
-// session wartet auf genau ein exec oder shell. shell mit Terminal startet den Assistenten,
-// ohne Terminal zeigt es die Hilfe. Alles andere: false.
+// session waits for exactly one exec or shell. shell with a terminal starts the wizard,
+// without a terminal it shows the help. Anything else: false.
 func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, limitKey string, extend func(time.Duration)) {
 	defer ch.Close()
 	pty := false
@@ -221,7 +221,7 @@ func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, lim
 			}
 			r.Reply(true, nil)
 			go func() {
-				for r := range reqs { // etwa window-change, wird nicht gebraucht
+				for r := range reqs { // e.g. window-change, not needed
 					if r.WantReply {
 						r.Reply(false, nil)
 					}
@@ -253,11 +253,11 @@ func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, lim
 			out += "\n"
 		}
 		if pty {
-			out = strings.ReplaceAll(out, "\n", "\r\n") // mit Terminal schreibt der Client CR nicht selbst
+			out = strings.ReplaceAll(out, "\n", "\r\n") // with a terminal the client does not add CR itself
 		}
 		if code == 0 {
 			ch.Write([]byte(out))
-			// Der Hinweis geht auf stderr: stdout bleibt genau der Alias, Kurzbefehle kopieren ihn so
+			// The note goes to stderr: stdout stays exactly the alias, so shortcuts can copy it as is
 			if f := strings.Fields(cmd); len(f) > 0 && strings.EqualFold(f[0], "new") {
 				ch.Stderr().Write([]byte(aliasNote))
 			}
@@ -269,8 +269,8 @@ func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, lim
 	}
 }
 
-// aliasNote steht unter jedem neuen Alias. Er stimmt so: Ein Konto kennt seine Aliasse nicht, es gibt
-// keine Liste und keinen Befehl, der sie zeigt. Der Alias selbst ist der Schlüssel zu seinem Eintrag.
+// aliasNote is shown below every new alias. It is accurate: an account does not know its aliases, there is
+// no list and no command that shows them. The alias itself is the key to its entry.
 const aliasNote = `Save this alias somewhere safe now. We keep no list of your aliases,
 so we cannot show it to you again or find it for you.
 `
@@ -311,7 +311,7 @@ Pull, for mail that never leaves us in plain text (€30 a year, 20 aliases incl
 `
 }
 
-// run führt einen Befehl aus. Fehler gehen als Text mit Exit-Status 1 zurück.
+// run executes a command. Errors are returned as text with exit status 1.
 func (d *SSHD) run(pub []byte, limitKey, line string) (string, int) {
 	f := strings.Fields(line)
 	if len(f) == 0 {
@@ -320,7 +320,7 @@ func (d *SSHD) run(pub []byte, limitKey, line string) (string, int) {
 	cmd, args := strings.ToLower(f[0]), f[1:]
 	fail := func(err error) (string, int) { return err.Error(), 1 }
 
-	// Ohne Konto erlaubt
+	// Allowed without an account
 	switch {
 	case cmd == "help":
 		return d.help(), 0
@@ -513,7 +513,7 @@ func (d *SSHD) buy(arg string) (string, int) {
 	return q.text(d.Host), 0
 }
 
-// buyQuote ist ein frisch erzeugter Gutschein mit allem, was zum Bezahlen angezeigt wird.
+// buyQuote is a freshly generated voucher with everything shown for paying.
 type buyQuote struct {
 	voucher, addr, xmr, uri, qr string
 }
@@ -533,7 +533,7 @@ store it before you redeem it, so we cannot show it to you again. After paying, 
 Redeem within 90 days.`, q.voucher, q.xmr, q.addr, q.uri, q.qr, host, q.voucher)
 }
 
-// quote prüft das Paket und erzeugt einen Gutschein. nil mit Text, wenn es nicht geht.
+// quote checks the package and generates a voucher. nil with a text if that is not possible.
 func (d *SSHD) quote(arg string) (*buyQuote, string) {
 	if d.Pay == nil {
 		return nil, "sales are not open yet"
@@ -578,7 +578,7 @@ func (d *SSHD) redeem(pub []byte, v string) (string, int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	now := time.Now()
-	// Vor der Zahlungsprüfung, damit der Gutschein in diesen Fällen gültig bleibt
+	// Before the payment check, so the voucher stays valid in these cases
 	if strings.HasPrefix(v, "p-") {
 		if d.Boxes == nil {
 			return "pull is not available", 1
@@ -602,7 +602,7 @@ func (d *SSHD) redeem(pub []byte, v string) (string, int) {
 		if err != nil {
 			return err.Error(), 1
 		}
-		d.syncBox(a) // scheitert das, holt es der nächste Pull-Befehl nach
+		d.syncBox(a) // if this fails, the next pull command catches up
 		return fmt.Sprintf("credits: %d\npull until %s\nNext: ssh %s new --pull", a.Credits, day(a.PullUntil), d.Host), 0
 	}
 	a, err := d.DB.Redeem(pub, v, credits, paid, now)
@@ -612,7 +612,7 @@ func (d *SSHD) redeem(pub []byte, v string) (string, int) {
 	return fmt.Sprintf("credits: %d\nNext, confirm the address aliases should forward to:\n  ssh %s verify", a.Credits, d.Host), 0
 }
 
-// startVerify öffnet eine Bestätigung. Leeres Token mit Text, wenn es gerade nicht geht.
+// startVerify opens a confirmation. Empty token with a text if that is not possible right now.
 func (d *SSHD) startVerify(acct [32]byte) (token, code, msg string) {
 	if !d.perDay.take("verify:"+string(acct[:]), 5) {
 		return "", "", "too many confirmations today, try again tomorrow"
@@ -626,9 +626,9 @@ func (d *SSHD) startVerify(acct [32]byte) (token, code, msg string) {
 
 func day(d uint32) string { return time.Unix(int64(d)*86400, 0).UTC().Format("2006-01-02") }
 
-// syncBox bringt das Postfach auf den Stand des Kontos (Ablauf, Schlüssel).
-// syncBox liest das Konto frisch und unter einer Sperre: Zwei Sitzungen können so nicht mit altem Stand
-// einen neueren überschreiben (etwa ein revoke den gerade gesetzten Schlüssel).
+// syncBox brings the mailbox up to date with the account (expiry, key).
+// syncBox reads the account fresh and under a lock: so two sessions cannot overwrite a newer state
+// with an older one (e.g. a revoke overwriting the key that was just set).
 func (d *SSHD) syncBox(a *Account) error {
 	if d.Boxes == nil {
 		return nil
@@ -642,10 +642,10 @@ func (d *SSHD) syncBox(a *Account) error {
 	return d.Boxes.Sync(pullBox(cur.ID), cur.PullKey, cur.PullUntil)
 }
 
-// pull schreibt die wartenden Mails als tar auf stdout: <id>.age, Zeit = Ankunft. Eine Mail nach der
-// anderen von der Platte, nie alle im Speicher. Gelöscht wird erst mit ack. Die Frist der Verbindung
-// rückt nach jedem geschriebenen Stück um pullIdle vor, höchstens bis pullMax: Wer nicht liest, hält
-// keinen der pullPulls Plätze.
+// pull writes the waiting mails as tar to stdout: <id>.age, time = arrival. One mail after the
+// other from disk, never all in memory. Deletion happens only with ack. The connection deadline
+// moves forward by pullIdle after every chunk written, at most until pullMax: whoever does not read
+// holds none of the pullPulls slots.
 func (d *SSHD) pull(ch ssh.Channel, pub []byte, extend func(time.Duration)) (string, int) {
 	idle, end := time.Duration(pullIdle.Load()), time.Now().Add(time.Duration(pullMax.Load()))
 	alive := func() { extend(min(idle, time.Until(end))) }
@@ -680,9 +680,9 @@ func (d *SSHD) pull(ch ssh.Channel, pub []byte, extend func(time.Duration)) (str
 	return "", 0
 }
 
-// ---------- Host-Schlüssel ----------
+// ---------- Host keys ----------
 
-// LoadHostKeys lädt Ed25519- und ECDSA-Schlüssel aus dem Datenordner und legt fehlende an.
+// LoadHostKeys loads Ed25519 and ECDSA keys from the data directory and creates missing ones.
 func LoadHostKeys(dir string) ([]ssh.Signer, error) {
 	var out []ssh.Signer
 	for _, name := range []string{"ssh_host_ed25519", "ssh_host_ecdsa"} {

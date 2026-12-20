@@ -1,6 +1,6 @@
-// mailcover: Mailaliasse ohne lesbare Daten. Ein Programm, keine Datenbank, keine Logs, keine Queue.
+// mailcover: mail aliases without readable data. One program, no database, no logs, no queue.
 //
-// Befehle siehe usage().
+// For commands see usage().
 package main
 
 import (
@@ -28,7 +28,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// commit und release setzt deploy/release.sh: -ldflags "-X main.commit=<hash> -X main.release=<tag>"
+// commit and release are set by deploy/release.sh: -ldflags "-X main.commit=<hash> -X main.release=<tag>"
 var commit, release = "dev", "dev"
 
 type config struct {
@@ -61,7 +61,7 @@ func loadConfig() (config, error) {
 		Admin:     os.Getenv("MAILCOVER_ADMIN"),
 	}
 	if c.Domain == "" {
-		return c, errors.New("MAILCOVER_DOMAIN fehlt (z. B. mailcover.de)")
+		return c, errors.New("MAILCOVER_DOMAIN missing (e.g. mailcover.de)")
 	}
 	c.Hostname = strings.ToLower(env("MAILCOVER_HOSTNAME", "mx."+c.Domain))
 	c.SSHHost = strings.ToLower(env("MAILCOVER_SSH_HOST", "ssh."+c.Domain))
@@ -75,7 +75,7 @@ func main() {
 		usage()
 	}
 	cmd, args := os.Args[1], os.Args[2:]
-	// Ohne Konfiguration, laufen auf dem Mac
+	// No configuration needed, these run on the Mac
 	switch cmd {
 	case "voucher-key":
 		fail(cmdVoucherKey(args))
@@ -108,7 +108,7 @@ func main() {
 		err = withOwner(cfg, func(db *DB, key []byte) error {
 			n, err := db.MigrateV1(key)
 			if err == nil {
-				fmt.Printf("%d Aliasse aus v1 übernommen, aliases.bin gelöscht.\n", n)
+				fmt.Printf("%d aliases imported from v1, aliases.bin deleted.\n", n)
 			}
 			return err
 		})
@@ -127,7 +127,7 @@ func main() {
 	case "stats":
 		err = withOwner(cfg, func(db *DB, _ []byte) error {
 			a, c, v, cr := db.Stats()
-			fmt.Printf("aliasse %d/%d, konten+schlüssel %d/%d, gutscheine %d/%d, offenes guthaben %d\n", a, nAliases, c, nAccts, v, nVouch, cr)
+			fmt.Printf("aliases %d/%d, accounts+keys %d/%d, vouchers %d/%d, open credit %d\n", a, nAliases, c, nAccts, v, nVouch, cr)
 			return nil
 		})
 	default:
@@ -139,31 +139,31 @@ func main() {
 func usage() {
 	fmt.Fprint(os.Stderr, `mailcover
 
-  serve                            SMTP- und SSH-Dienst starten
-  init                             Datei, dk, TLS- und Host-Schlüssel anlegen (einmalig)        (Owner-Key)
-  migrate                          Aliasse aus aliases.bin (v1) übernehmen                       (Owner-Key)
-  dns [ipv4] [ipv6]                DNS-Einträge ausgeben
-  new --to ziel@x.de [alias]       Alias an beliebiges Ziel, ohne Konto; mit alias: wieder eintragen (Owner-Key)
-  off <alias>                      Alias löschen                                                 (Owner-Key)
-  to <alias> --to neu@x.de         Ziel ändern                                                   (Owner-Key)
-  check <alias>                    Ziel anzeigen
-  owner add | owner off <platz>    Owner-Key würfeln bzw. entfernen                              (Owner-Key)
-  account <schlüssel> <adresse> <n> Konto mit bestätigter Adresse und n Guthaben anlegen        (Owner-Key)
-  stats                            belegte Plätze und offenes Guthaben                           (Owner-Key)
-  version                          Commit und SHA-256 dieses Programms
+  serve                            start the SMTP and SSH service
+  init                             create file, dk, TLS and host keys (once)                     (owner key)
+  migrate                          import aliases from aliases.bin (v1)                          (owner key)
+  dns [ipv4] [ipv6]                print DNS records
+  new --to target@x.de [alias]     alias to any target, without account; with alias: restore it (owner key)
+  off <alias>                      delete alias                                                  (owner key)
+  to <alias> --to new@x.de         change target                                                 (owner key)
+  check <alias>                    show target
+  owner add | owner off <slot>     generate or remove an owner key                               (owner key)
+  account <key> <address> <n>      create account with confirmed address and n credits           (owner key)
+  stats                            used slots and open credit                                    (owner key)
+  version                          commit and SHA-256 of this program
 
-  Auf dem Mac, ohne Datei:
-  voucher-key <datei>              Schlüsselpaar für Admin-Gutscheine anlegen
-  voucher <datei> <n> <tage>       Admin-Gutschein über n Aliasse, gültig für tage
+  On the Mac, without the file:
+  voucher-key <file>               create key pair for admin vouchers
+  voucher <file> <n> <days>        admin voucher for n aliases, valid for days
 
-  Für Nutzer:
-  sync [-i key] [-host h] <maildir> Pull-Mails holen, entschlüsseln, in den Maildir legen, löschen
+  For users:
+  sync [-i key] [-host h] <maildir> fetch pull mails, decrypt, put into the Maildir, delete
 
-Umgebung: MAILCOVER_DOMAIN, MAILCOVER_HOSTNAME, MAILCOVER_SSH_HOST, MAILCOVER_DATA, MAILCOVER_LISTEN,
-          MAILCOVER_SSH_LISTEN, MAILCOVER_TOR_LISTEN, MAILCOVER_ADMIN, MAILCOVER_DNS, MAILCOVER_OWNER_KEY ("-" = stdin),
-          MAILCOVER_XMR_ADDRESS, MAILCOVER_XMR_NET, MAILCOVER_PRICE, MAILCOVER_PRICE_PREV,
-          MAILCOVER_PRICE_PREV_UNTIL, MAILCOVER_WALLET1, MAILCOVER_WALLET2, MAILCOVER_VOUCHER_PUB,
-          MAILCOVER_PULL (Ordner der Pull-Postfächer, leer = Pull aus)
+Environment: MAILCOVER_DOMAIN, MAILCOVER_HOSTNAME, MAILCOVER_SSH_HOST, MAILCOVER_DATA, MAILCOVER_LISTEN,
+             MAILCOVER_SSH_LISTEN, MAILCOVER_TOR_LISTEN, MAILCOVER_ADMIN, MAILCOVER_DNS, MAILCOVER_OWNER_KEY ("-" = stdin),
+             MAILCOVER_XMR_ADDRESS, MAILCOVER_XMR_NET, MAILCOVER_PRICE, MAILCOVER_PRICE_PREV,
+             MAILCOVER_PRICE_PREV_UNTIL, MAILCOVER_WALLET1, MAILCOVER_WALLET2, MAILCOVER_VOUCHER_PUB,
+             MAILCOVER_PULL (directory of the pull mailboxes, empty = pull off)
 `)
 	os.Exit(2)
 }
@@ -172,11 +172,11 @@ func fail(err error) {
 	if err == nil {
 		return
 	}
-	fmt.Fprintln(os.Stderr, "Fehler:", err)
+	fmt.Fprintln(os.Stderr, "error:", err)
 	os.Exit(1)
 }
 
-// version liefert Commit und SHA-256 der laufenden Datei.
+// version returns the commit and SHA-256 of the running binary.
 func version() string {
 	sum := "?"
 	if p, err := os.Executable(); err == nil {
@@ -195,7 +195,7 @@ func version() string {
 func serve(cfg config) error {
 	cert, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
 	if err != nil {
-		return fmt.Errorf("TLS-Schlüssel fehlt, erst `mailcover init` ausführen: %w", err)
+		return fmt.Errorf("TLS key missing, run `mailcover init` first: %w", err)
 	}
 	db, err := OpenDB(cfg.Data)
 	if err != nil {
@@ -223,7 +223,7 @@ func serve(cfg config) error {
 		Hostname: cfg.Hostname,
 		Domain:   cfg.Domain,
 		Admin:    cfg.Admin,
-		// Go bietet in TLS 1.3 standardmäßig den hybriden Post-Quanten-Schlüsseltausch X25519MLKEM768 an
+		// In TLS 1.3 Go offers the hybrid post-quantum key exchange X25519MLKEM768 by default
 		TLS:   &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
 		Relay: NewRelay(cfg.Hostname, cfg.Domain, res),
 		DB:    db,
@@ -297,8 +297,8 @@ func serve(cfg config) error {
 	return err
 }
 
-// loadPay liest die Bezahlung aus der Umgebung. Ohne Adresse und Preise gibt es keinen Verkauf.
-// Die Wallet-Zugänge stehen in wallet-login im Datenordner (user:pass), nicht in der Umgebung.
+// loadPay reads the payment settings from the environment. Without address and prices nothing is sold.
+// The wallet credentials are in wallet-login in the data directory (user:pass), not in the environment.
 func loadPay() (*Pay, error) {
 	var adminPub ed25519.PublicKey
 	if v := os.Getenv("MAILCOVER_VOUCHER_PUB"); v != "" {
@@ -328,7 +328,7 @@ func loadPay() (*Pay, error) {
 			return nil, err
 		}
 		if p.Prices.PrevUntil, err = time.Parse("2006-01-02", os.Getenv("MAILCOVER_PRICE_PREV_UNTIL")); err != nil {
-			return nil, errors.New("MAILCOVER_PRICE_PREV_UNTIL: JJJJ-MM-TT")
+			return nil, errors.New("MAILCOVER_PRICE_PREV_UNTIL: YYYY-MM-DD")
 		}
 	}
 	if _, err := integratedAddress(addr, p.Net, [8]byte{}); err != nil {
@@ -336,29 +336,29 @@ func loadPay() (*Pay, error) {
 	}
 	login, err := os.ReadFile(filepath.Join(env("MAILCOVER_DATA", "/data"), "wallet-login"))
 	if err != nil {
-		return nil, fmt.Errorf("wallet-login fehlt: %w", err)
+		return nil, fmt.Errorf("wallet-login missing: %w", err)
 	}
 	user, pass, _ := strings.Cut(strings.TrimSpace(string(login)), ":")
 	for i, k := range []string{"MAILCOVER_WALLET1", "MAILCOVER_WALLET2"} {
 		u := os.Getenv(k)
 		if u == "" {
-			return nil, errors.New(k + " fehlt")
+			return nil, errors.New(k + " missing")
 		}
 		p.Wallets[i] = &Wallet{URL: u, User: user, Pass: pass}
 	}
 	return p, nil
 }
 
-// ---------- Verwaltung ----------
+// ---------- Administration ----------
 
-// ownerKey liest MAILCOVER_OWNER_KEY. Mit dem Wert "-" kommt der Schlüssel über stdin,
-// dann taucht er weder in Prozesslisten noch in sudo-Protokollen auf.
+// ownerKey reads MAILCOVER_OWNER_KEY. With the value "-" the key comes via stdin,
+// so it shows up neither in process lists nor in sudo logs.
 func ownerKey() ([]byte, error) {
 	v := os.Getenv("MAILCOVER_OWNER_KEY")
 	if v == "-" {
 		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 		if err != nil && line == "" {
-			return nil, errors.New("Owner-Key auf stdin erwartet")
+			return nil, errors.New("owner key expected on stdin")
 		}
 		v = line
 	}
@@ -387,10 +387,10 @@ func cmdInit(cfg config) error {
 		return err
 	}
 	if _, err := os.Stat(filepath.Join(cfg.Data, dbFile)); err == nil {
-		fmt.Println("mailcover.bin existiert schon, nichts überschrieben.")
+		fmt.Println("mailcover.bin already exists, nothing overwritten.")
 	} else {
-		// Mit MAILCOVER_OWNER_KEY gibt der Besitzer den Key vor (aus seinem SSH-Schlüssel abgeleitet,
-		// siehe deploy/mc). Sonst wird einer gewürfelt und einmal angezeigt.
+		// With MAILCOVER_OWNER_KEY the owner supplies the key (derived from their SSH key,
+		// see deploy/mc). Otherwise a random one is generated and shown once.
 		given := os.Getenv("MAILCOVER_OWNER_KEY") != ""
 		var key []byte
 		var err error
@@ -405,46 +405,46 @@ func cmdInit(cfg config) error {
 		if err := CreateDB(cfg.Data, key); err != nil {
 			return err
 		}
-		fmt.Printf("mailcover.bin angelegt: %d Byte, alles Zufall.\n", db3Len)
+		fmt.Printf("mailcover.bin created: %d bytes, all random.\n", db3Len)
 		if !given {
-			fmt.Printf("\nOWNER-KEY (nur jetzt sichtbar, nicht auf dem Server gespeichert):\n\n  MAILCOVER_OWNER_KEY=%s\n\n",
+			fmt.Printf("\nOWNER KEY (visible only now, not stored on the server):\n\n  MAILCOVER_OWNER_KEY=%s\n\n",
 				base64.StdEncoding.EncodeToString(key))
 		}
 		clear(key)
 	}
 	if _, err := os.Stat(cfg.CertFile); err == nil {
-		fmt.Println("TLS-Schlüssel existiert schon.")
+		fmt.Println("TLS key already exists.")
 	} else if err := writeSelfSigned(cfg.CertFile, cfg.KeyFile, cfg.Hostname); err != nil {
 		return err
 	} else {
-		fmt.Println("TLS-Schlüssel erzeugt (selbst signiert, gepinnt per DANE/TLSA).")
+		fmt.Println("TLS key generated (self-signed, pinned via DANE/TLSA).")
 	}
 	keys, err := LoadHostKeys(cfg.Data)
 	if err != nil {
 		return err
 	}
 	for _, k := range keys {
-		fmt.Println("SSH-Host-Schlüssel:", ssh.FingerprintSHA256(k.PublicKey()))
+		fmt.Println("SSH host key:", ssh.FingerprintSHA256(k.PublicKey()))
 	}
-	fmt.Println("\nWeiter mit: mailcover dns")
+	fmt.Println("\nNext: mailcover dns")
 	return nil
 }
 
-// notOwn verhindert Ziele in der eigenen Domain, sonst liefe eine Mail im Kreis.
+// notOwn rejects targets in our own domain, otherwise a mail would loop.
 func (cfg config) notOwn(to string) error {
 	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(to)), ".")
 	if strings.HasSuffix(d, "@"+cfg.Domain) {
-		return errors.New("eigene Aliasse sind als Ziel nicht erlaubt")
+		return errors.New("own aliases are not allowed as target")
 	}
 	return nil
 }
 
 func cmdNew(cfg config, args []string) error {
 	fs := flag.NewFlagSet("new", flag.ExitOnError)
-	to := fs.String("to", "", "Zieladresse")
+	to := fs.String("to", "", "target address")
 	fs.Parse(args)
 	if *to == "" || fs.NArg() > 1 {
-		return errors.New("new --to ziel@example.org [alias]")
+		return errors.New("new --to target@example.org [alias]")
 	}
 	if err := cfg.notOwn(*to); err != nil {
 		return err
@@ -453,7 +453,7 @@ func cmdNew(cfg config, args []string) error {
 	if fs.NArg() == 1 {
 		a, ok := normalizeAlias(fs.Arg(0))
 		if !ok {
-			return errors.New("ungültiger Alias")
+			return errors.New("invalid alias")
 		}
 		restore = a
 	}
@@ -477,7 +477,7 @@ func cmdOff(cfg config, args []string) error {
 	return withOwner(cfg, func(db *DB, key []byte) error {
 		err := db.AdminOff(key, a)
 		if err == nil {
-			fmt.Println("Gelöscht.")
+			fmt.Println("Deleted.")
 		}
 		return err
 	})
@@ -485,17 +485,17 @@ func cmdOff(cfg config, args []string) error {
 
 func cmdTo(cfg config, args []string) error {
 	if len(args) < 1 {
-		return errors.New("to <alias> --to neu@example.org")
+		return errors.New("to <alias> --to new@example.org")
 	}
 	fs := flag.NewFlagSet("to", flag.ExitOnError)
-	to := fs.String("to", "", "neue Zieladresse")
+	to := fs.String("to", "", "new target address")
 	fs.Parse(args[1:])
 	a, ok := normalizeAlias(args[0])
 	if !ok {
 		return ErrUnknown
 	}
 	if *to == "" {
-		return errors.New("--to fehlt")
+		return errors.New("--to missing")
 	}
 	if err := cfg.notOwn(*to); err != nil {
 		return err
@@ -503,7 +503,7 @@ func cmdTo(cfg config, args []string) error {
 	return withOwner(cfg, func(db *DB, key []byte) error {
 		err := db.AdminRetarget(key, a, strings.TrimSpace(*to))
 		if err == nil {
-			fmt.Println("Ziel geändert.")
+			fmt.Println("Target changed.")
 		}
 		return err
 	})
@@ -538,61 +538,61 @@ func cmdOwner(cfg config, args []string) error {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("Owner-Platz %d. Neuer Owner-Key (nur jetzt sichtbar):\n%s\n", slot, base64.StdEncoding.EncodeToString(nk))
+			fmt.Printf("Owner slot %d. New owner key (visible only now):\n%s\n", slot, base64.StdEncoding.EncodeToString(nk))
 			clear(nk)
 			return nil
 		})
 	case len(args) == 2 && args[0] == "off":
 		slot, err := strconv.Atoi(args[1])
 		if err != nil {
-			return errors.New("owner off <platz>")
+			return errors.New("owner off <slot>")
 		}
 		return withOwner(cfg, func(db *DB, key []byte) error {
 			err := db.RemoveOwner3(key, slot)
 			if err == nil {
-				fmt.Println("Owner entfernt.")
+				fmt.Println("Owner removed.")
 			}
 			return err
 		})
 	}
-	return errors.New("owner add | owner off <platz>")
+	return errors.New("owner add | owner off <slot>")
 }
 
-// cmdAccount legt ein Konto für einen bekannten Schlüssel an, z. B. für bisherige iPhone-Nutzer.
-// Der Schlüssel kommt als eine Zeile im authorized_keys-Format, Leerzeichen getrennt in einem Argument.
+// cmdAccount creates an account for a known key, e.g. for existing iPhone users.
+// The key comes as one line in authorized_keys format, space separated, in a single argument.
 func cmdAccount(cfg config, args []string) error {
 	if len(args) != 3 {
-		return errors.New(`account "<ssh-ed25519 AAAA…>" <adresse> <guthaben>`)
+		return errors.New(`account "<ssh-ed25519 AAAA…>" <address> <credit>`)
 	}
 	pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(args[0]))
 	if err != nil {
-		return fmt.Errorf("schlüssel: %w", err)
+		return fmt.Errorf("key: %w", err)
 	}
 	if !strongKey(pub) {
-		return errors.New("schlüssel zu schwach")
+		return errors.New("key too weak")
 	}
 	addr, ok := normAddr(args[1])
 	if !ok {
-		return errors.New("ungültige adresse")
+		return errors.New("invalid address")
 	}
 	n, err := strconv.ParseUint(args[2], 10, 16)
 	if err != nil {
-		return errors.New("guthaben: zahl")
+		return errors.New("credit: number")
 	}
 	return withOwner(cfg, func(db *DB, key []byte) error {
 		err := db.AdminAccount(key, pub.Marshal(), addr, uint32(n))
 		if err == nil {
-			fmt.Println("Konto angelegt.")
+			fmt.Println("Account created.")
 		}
 		return err
 	})
 }
 
-// ---------- Admin-Gutscheine (auf dem Mac) ----------
+// ---------- Admin vouchers (on the Mac) ----------
 
 func cmdVoucherKey(args []string) error {
 	if len(args) != 1 {
-		return errors.New("voucher-key <datei>")
+		return errors.New("voucher-key <file>")
 	}
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	f, err := os.OpenFile(args[0], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -609,7 +609,7 @@ func cmdVoucherKey(args []string) error {
 
 func cmdVoucher(args []string) error {
 	if len(args) != 3 {
-		return errors.New("voucher <datei> <aliasse> <tage>")
+		return errors.New("voucher <file> <aliases> <days>")
 	}
 	b, err := os.ReadFile(args[0])
 	if err != nil {
@@ -617,12 +617,12 @@ func cmdVoucher(args []string) error {
 	}
 	seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(b)))
 	if err != nil || len(seed) != ed25519.SeedSize {
-		return errors.New("kein Gutschein-Schlüssel")
+		return errors.New("not a voucher key")
 	}
 	n, err1 := strconv.ParseUint(args[1], 10, 16)
 	days, err2 := strconv.Atoi(args[2])
 	if err1 != nil || err2 != nil || n == 0 || days < 1 || days > maxAdminDays {
-		return fmt.Errorf("voucher <datei> <aliasse> <tage>, höchstens %d Tage", maxAdminDays)
+		return fmt.Errorf("voucher <file> <aliases> <days>, at most %d days", maxAdminDays)
 	}
 	fmt.Println(SignAdminVoucher(ed25519.NewKeyFromSeed(seed), uint16(n), time.Now().AddDate(0, 0, days)))
 	return nil

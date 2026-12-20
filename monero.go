@@ -1,27 +1,27 @@
 package main
 
-// Monero: integrierte Adressen, Zahl-ID aus dem Gutschein und ein kleiner Client für
-// monero-wallet-rpc (nur lesend, view-only). Eine Zahlung zählt nur, wenn zwei unabhängige
-// Wallets sie gleich melden.
+// Monero: integrated addresses, payment ID from the voucher and a small client for
+// monero-wallet-rpc (read-only, view-only). A payment only counts if two independent
+// wallets report it identically.
 //
-// Brennfehler (burning bug, 2018): Mehrere Ausgaben mit demselben Ausgabeschlüssel lassen sich
-// nur einmal ausgeben. Stand wallet2.cpp (master, process_new_transaction) seit PR #4438
+// Burning bug (2018): several outputs with the same output key can only be spent once.
+// State of wallet2.cpp (master, process_new_transaction) since PR #4438
 // (v0.13.0.2, https://github.com/monero-project/monero/pull/4438,
 // https://www.getmonero.org/2018/09/25/a-post-mortum-of-the-burning-bug.html):
-//   - Neue Ausgabe mit bekanntem Schlüssel und kleinerem oder gleichem Betrag wird ignoriert,
-//     ihr Betrag wird von der Zahlung der neuen Transaktion abgezogen (Zahlung kann 0 werden).
-//   - Ist die neue größer, ersetzt sie den alten Eintrag in m_transfers; die neue Zahlung
-//     bekommt nur die Differenz, die alte Zahlung bleibt stehen. Summe = ausgebbarer Betrag.
-// get_bulk_payments liefert also schon bereinigte Beträge, aber keinen Ausgabeschlüssel.
-// incoming_transfers liefert je Ausgabe "pubkey" und hat pro Schlüssel genau einen Eintrag.
-// Wir hängen den Schlüssel an eine Zahlung, wenn die Ausgaben derselben Transaktion genau den
-// Zahlbetrag ergeben, und agreed zählt jeden Schlüssel nur einmal (Schutz, falls eine Wallet
-// die Abwehr nicht hat). Zahlungen ohne passenden Schlüssel zählen weiter, ihr Betrag ist ja
-// schon bereinigt. Noch im Stagenet zu prüfen: zwei Zahlungen mit gleichem Schlüssel an beide
-// Wallets, Ergebnis von get_bulk_payments und incoming_transfers vergleichen.
+//   - A new output with a known key and a smaller or equal amount is ignored,
+//     its amount is subtracted from the payment of the new transaction (payment can become 0).
+//   - If the new one is larger, it replaces the old entry in m_transfers; the new payment
+//     only gets the difference, the old payment stays. Sum = spendable amount.
+// So get_bulk_payments already returns cleaned-up amounts, but no output key.
+// incoming_transfers returns "pubkey" per output and has exactly one entry per key.
+// We attach the key to a payment if the outputs of the same transaction add up to exactly the
+// payment amount, and agreed counts each key only once (protection in case a wallet lacks
+// the defence). Payments without a matching key still count, their amount is already
+// cleaned up. Still to verify on stagenet: two payments with the same key to both
+// wallets, compare the results of get_bulk_payments and incoming_transfers.
 //
-// Wichtig: get_bulk_payments mit leerer payment_ids-Liste gibt die Zahl-ID als 32-Byte-Hex
-// zurück (pod_to_hex(crypto::hash)); die 8-Byte-ID steht vorne, der Rest ist null.
+// Important: get_bulk_payments with an empty payment_ids list returns the payment ID as 32-byte hex
+// (pod_to_hex(crypto::hash)); the 8-byte ID comes first, the rest is zero.
 
 import (
 	"bytes"
@@ -48,11 +48,11 @@ import (
 	"golang.org/x/crypto/sha3"
 )
 
-// ---------- Base58 (Monero, blockweise) ----------
+// ---------- Base58 (Monero, block-wise) ----------
 
 const b58Alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
-// b58Sizes[n] = Zeichen für einen Block aus n Byte.
+// b58Sizes[n] = characters for a block of n bytes.
 var b58Sizes = [9]int{0, 2, 3, 5, 6, 7, 9, 10, 11}
 
 var b58Index = func() (t [256]int8) {
@@ -95,26 +95,26 @@ func b58Decode(s string) ([]byte, error) {
 			}
 		}
 		if n <= 0 {
-			return nil, errors.New("base58: ungültige blocklänge")
+			return nil, errors.New("base58: invalid block length")
 		}
 		var num uint64
 		for i := range k {
 			d := b58Index[s[i]]
 			if d < 0 {
-				return nil, fmt.Errorf("base58: ungültiges zeichen %q", s[i])
+				return nil, fmt.Errorf("base58: invalid character %q", s[i])
 			}
 			hi, lo := bits.Mul64(num, 58)
 			if hi != 0 {
-				return nil, errors.New("base58: block läuft über")
+				return nil, errors.New("base58: block overflows")
 			}
 			lo, carry := bits.Add64(lo, uint64(d), 0)
 			if carry != 0 {
-				return nil, errors.New("base58: block läuft über")
+				return nil, errors.New("base58: block overflows")
 			}
 			num = lo
 		}
 		if n < 8 && num>>(8*n) != 0 {
-			return nil, errors.New("base58: block läuft über")
+			return nil, errors.New("base58: block overflows")
 		}
 		for i := n - 1; i >= 0; i-- {
 			out = append(out, byte(num>>(8*i)))
@@ -124,9 +124,9 @@ func b58Decode(s string) ([]byte, error) {
 	return out, nil
 }
 
-// ---------- Adressen ----------
+// ---------- Addresses ----------
 
-type moneroNet struct{ std, integrated uint64 } // Präfixe
+type moneroNet struct{ std, integrated uint64 } // prefixes
 
 var moneroMainnet = moneroNet{18, 19}
 var moneroStagenet = moneroNet{24, 25}
@@ -137,7 +137,7 @@ func keccak4(b []byte) []byte {
 	return h.Sum(nil)[:4]
 }
 
-// integratedAddress baut aus einer Standardadresse und einer Zahl-ID die integrierte Adresse.
+// integratedAddress builds the integrated address from a standard address and a payment ID.
 func integratedAddress(std string, net moneroNet, pid [8]byte) (string, error) {
 	raw, err := b58Decode(std)
 	if err != nil {
@@ -145,14 +145,14 @@ func integratedAddress(std string, net moneroNet, pid [8]byte) (string, error) {
 	}
 	prefix, n := binary.Uvarint(raw)
 	if n <= 0 || len(raw) != n+64+4 {
-		return "", errors.New("keine standardadresse")
+		return "", errors.New("not a standard address")
 	}
 	body, sum := raw[:len(raw)-4], raw[len(raw)-4:]
 	if !bytes.Equal(keccak4(body), sum) {
-		return "", errors.New("adresse: prüfsumme falsch")
+		return "", errors.New("address: bad checksum")
 	}
 	if prefix != net.std {
-		return "", errors.New("adresse: falsches netz oder keine standardadresse")
+		return "", errors.New("address: wrong network or not a standard address")
 	}
 	out := binary.AppendUvarint(nil, net.integrated)
 	out = append(out, body[n:]...)
@@ -161,7 +161,7 @@ func integratedAddress(std string, net moneroNet, pid [8]byte) (string, error) {
 	return b58Encode(out), nil
 }
 
-// paymentID leitet die Zahl-ID aus dem Gutschein ab: 8 Byte HKDF-SHA256(Gutschein, salt "mailcover-v2", info "mailcover/v2/payment-id").
+// paymentID derives the payment ID from the voucher: 8 bytes HKDF-SHA256(voucher, salt "mailcover-v2", info "mailcover/v2/payment-id").
 func paymentID(voucher string) [8]byte {
 	k, _ := hkdf.Key(sha256.New, []byte(voucher), []byte("mailcover-v2"), "mailcover/v2/payment-id", 8)
 	return [8]byte(k)
@@ -169,8 +169,8 @@ func paymentID(voucher string) [8]byte {
 
 // ---------- monero-wallet-rpc ----------
 
-// walletMaxBody begrenzt jede Antwort der Wallet.
-var walletMaxBody int64 = 64 << 20 // incoming_transfers wächst mit jeder Zahlung
+// walletMaxBody limits every response from the wallet.
+var walletMaxBody int64 = 64 << 20 // incoming_transfers grows with every payment
 
 var walletHTTP = &http.Client{
 	Timeout:       30 * time.Second,
@@ -179,9 +179,9 @@ var walletHTTP = &http.Client{
 
 type Wallet struct {
 	URL, User, Pass string
-	HTTP            *http.Client // nil = eigener Client mit kurzen Fristen
+	HTTP            *http.Client // nil = own client with short timeouts
 
-	mu sync.Mutex // monero-wallet-rpc erwartet nc lückenlos, also eine Anfrage nach der anderen
+	mu sync.Mutex // monero-wallet-rpc expects nc without gaps, so one request after the other
 	dg *digestChallenge
 	nc uint32
 }
@@ -191,7 +191,7 @@ type Payment struct {
 	TxHash    string
 	Amount    uint64 // Piconero
 	Height    uint64
-	OutKey    string // Ausgabeschlüssel (Output Public Key), leer wenn die Wallet ihn nicht liefert
+	OutKey    string // output public key, empty if the wallet does not return it
 }
 
 type digestChallenge struct {
@@ -199,7 +199,7 @@ type digestChallenge struct {
 	h                          func() hash.Hash
 }
 
-// Height liefert die Kettenhöhe der Wallet (oberster Block + 1).
+// Height returns the wallet's chain height (top block + 1).
 func (w *Wallet) Height(ctx context.Context) (uint64, error) {
 	var r struct {
 		Height *uint64 `json:"height"`
@@ -208,7 +208,7 @@ func (w *Wallet) Height(ctx context.Context) (uint64, error) {
 		return 0, err
 	}
 	if r.Height == nil {
-		return 0, errors.New("wallet rpc: höhe fehlt")
+		return 0, errors.New("wallet rpc: height missing")
 	}
 	return *r.Height, nil
 }
@@ -218,8 +218,8 @@ type rpcSubaddr struct {
 	Minor uint32 `json:"minor"`
 }
 
-// Payments liefert alle entsperrten Zahlungen mit Zahl-ID oberhalb von since (since selbst
-// zählt nicht, so filtert wallet2::get_payments).
+// Payments returns all unlocked payments with a payment ID above since (since itself
+// does not count, that is how wallet2::get_payments filters).
 func (w *Wallet) Payments(ctx context.Context, since uint64) ([]Payment, error) {
 	var bulk struct {
 		Payments []struct {
@@ -245,7 +245,7 @@ func (w *Wallet) Payments(ctx context.Context, since uint64) ([]Payment, error) 
 	var ps []Payment
 	var byTx map[string]*outs
 	for _, p := range bulk.Payments {
-		// Nur Hauptadresse (integrierte Adressen), nur ohne Sperrfrist, nur mit 8-Byte-ID.
+		// Main address only (integrated addresses), no unlock time, 8-byte ID only.
 		if p.UnlockTime != 0 || p.Amount == 0 || p.BlockHeight == 0 || p.SubaddrIndex != (rpcSubaddr{}) {
 			continue
 		}
@@ -317,7 +317,7 @@ func (w *Wallet) Payments(ctx context.Context, since uint64) ([]Payment, error) 
 	return ps, nil
 }
 
-// shortPaymentID nimmt 16 Hex-Zeichen oder 64 mit 48 Nullen am Ende; die Null-ID gilt nicht.
+// shortPaymentID accepts 16 hex characters or 64 with 48 trailing zeros; the zero ID is not valid.
 func shortPaymentID(s string) (pid [8]byte, ok bool) {
 	switch len(s) {
 	case 16:
@@ -337,7 +337,7 @@ func shortPaymentID(s string) (pid [8]byte, ok bool) {
 	return pid, pid != [8]byte{}
 }
 
-// hex32 prüft 32 Byte Hex und gibt die Kleinschreibung zurück, ohne Kopie, wenn sie schon klein ist.
+// hex32 checks 32 bytes of hex and returns it lowercased, without a copy if it is already lowercase.
 func hex32(s string) (string, bool) {
 	if len(s) != 64 {
 		return "", false
@@ -381,7 +381,7 @@ func (w *Wallet) call(ctx context.Context, method string, params, out any) error
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	fresh := false // Challenge stammt aus diesem Aufruf
+	fresh := false // challenge comes from this call
 	for {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 		if err != nil {
@@ -403,10 +403,10 @@ func (w *Wallet) call(ctx context.Context, method string, params, out any) error
 		if resp.StatusCode == http.StatusUnauthorized {
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 			resp.Body.Close()
-			// Erste Anfrage, abgelaufene Nonce oder neu gestartete Wallet: neue Challenge, einmal.
+			// First request, expired nonce or restarted wallet: new challenge, once.
 			if fresh || w.User == "" {
 				w.dg = nil
-				return fmt.Errorf("wallet rpc %s: anmeldung abgelehnt", method)
+				return fmt.Errorf("wallet rpc %s: login rejected", method)
 			}
 			dg, err := parseDigest(resp.Header.Values("Www-Authenticate"))
 			if err != nil {
@@ -426,14 +426,14 @@ func (w *Wallet) call(ctx context.Context, method string, params, out any) error
 	}
 }
 
-// decodeRPC liest eine JSON-RPC-Antwort in einem Durchgang: höchstens walletMaxBody, genau ein Objekt,
-// ein gemeldeter Fehler geht vor, ein fehlendes oder leeres Ergebnis ist ein Fehler.
+// decodeRPC reads a JSON-RPC response in one pass: at most walletMaxBody, exactly one object,
+// a reported error takes precedence, a missing or empty result is an error.
 func decodeRPC(r io.Reader, method string, out any) error {
 	lr := &io.LimitedReader{R: r, N: walletMaxBody + 1}
 	dec := json.NewDecoder(lr)
 	wrap := func(err error) error {
 		if lr.N == 0 {
-			return fmt.Errorf("wallet rpc %s: antwort zu groß", method)
+			return fmt.Errorf("wallet rpc %s: response too large", method)
 		}
 		return fmt.Errorf("wallet rpc %s: %w", method, err)
 	}
@@ -445,7 +445,7 @@ func decodeRPC(r io.Reader, method string, out any) error {
 			return wrap(err)
 		}
 		if lr.N == 0 {
-			return fmt.Errorf("wallet rpc %s: antwort zu groß", method)
+			return fmt.Errorf("wallet rpc %s: response too large", method)
 		}
 		return nil
 	}
@@ -457,7 +457,7 @@ func decodeRPC(r io.Reader, method string, out any) error {
 		if err := expectEOF(); err != nil {
 			return err
 		}
-		return fmt.Errorf("wallet rpc %s: ergebnis fehlt", method)
+		return fmt.Errorf("wallet rpc %s: result missing", method)
 	}
 	if d, ok := tok.(json.Delim); !ok || d != '{' {
 		return wrap(fmt.Errorf("unexpected JSON token %v", tok))
@@ -508,17 +508,17 @@ func decodeRPC(r io.Reader, method string, out any) error {
 		return err
 	}
 	if rpcErr != nil {
-		return fmt.Errorf("wallet rpc %s: fehler %d: %s", method, rpcErr.Code, rpcErr.Message)
+		return fmt.Errorf("wallet rpc %s: error %d: %s", method, rpcErr.Code, rpcErr.Message)
 	}
 	if !haveResult {
-		return fmt.Errorf("wallet rpc %s: ergebnis fehlt", method)
+		return fmt.Errorf("wallet rpc %s: result missing", method)
 	}
 	return nil
 }
 
 // ---------- HTTP-Digest (RFC 7616, qop=auth) ----------
 
-// parseDigest wählt aus den Challenges die beste: SHA-256 vor MD5, ohne -sess.
+// parseDigest picks the best of the challenges: SHA-256 over MD5, no -sess.
 func parseDigest(headers []string) (*digestChallenge, error) {
 	var best *digestChallenge
 	for _, h := range headers {
@@ -550,12 +550,12 @@ func parseDigest(headers []string) (*digestChallenge, error) {
 		}
 	}
 	if best == nil {
-		return nil, errors.New("keine passende digest-challenge")
+		return nil, errors.New("no suitable digest challenge")
 	}
 	return best, nil
 }
 
-// digestFields zerlegt k=v, k="v" (mit \-Escapes in Anführungszeichen).
+// digestFields splits k=v, k="v" (with \ escapes inside quotes).
 func digestFields(s string) map[string]string {
 	f := map[string]string{}
 	for {
@@ -622,13 +622,13 @@ func (c *digestChallenge) authorize(user, pass, method, uri string, nc uint32) (
 	return s, nil
 }
 
-// ---------- Abgleich ----------
+// ---------- Reconciliation ----------
 
-// agreed liefert die Zahlungen, die beide Wallets gleich melden (TxHash, Betrag, Höhe, Zahl-ID, und OutKey falls beide ihn haben),
-// mit mindestens minConf Bestätigungen gemessen an der kleineren der beiden Höhen. Jeder Ausgabeschlüssel zählt einmal.
+// agreed returns the payments both wallets report identically (TxHash, amount, height, payment ID, and OutKey if both have it),
+// with at least minConf confirmations measured against the lower of the two heights. Each output key counts once.
 func agreed(a, b []Payment, heightA, heightB uint64, minConf uint64) []Payment {
 	top := min(heightA, heightB)
-	// Pro Wallet je Transaktion genau ein Eintrag, doppelte gelten als verdächtig und fallen raus.
+	// Exactly one entry per transaction per wallet; duplicates are suspicious and are dropped.
 	index := func(ps []Payment) map[string]Payment {
 		m := map[string]Payment{}
 		dup := map[string]bool{}
@@ -669,7 +669,7 @@ func agreed(a, b []Payment, heightA, heightB uint64, minConf uint64) []Payment {
 		return cand[i].TxHash < cand[j].TxHash
 	})
 
-	// Die früheste Zahlung mit einem Schlüssel zählt, spätere mit demselben Schlüssel nicht.
+	// The earliest payment with a key counts, later ones with the same key do not.
 	seen := map[string]bool{}
 	var out []Payment
 next:
@@ -691,7 +691,7 @@ next:
 	return out
 }
 
-// paidFor summiert die bestätigten Zahlungen einer Zahl-ID.
+// paidFor sums the confirmed payments for a payment ID.
 func paidFor(ps []Payment, pid [8]byte) (sum uint64, firstHeight uint64) {
 	for _, p := range ps {
 		if p.PaymentID != pid {

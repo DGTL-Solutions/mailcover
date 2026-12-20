@@ -1,7 +1,7 @@
 package main
 
-// Alles, was nur im RAM lebt: Zähler für Grenzen, Bestätigungs-Token und Link-Codes.
-// Nichts davon kommt auf die Platte, ein Neustart vergisst es.
+// Everything that lives only in RAM: counters for limits, confirmation tokens and link codes.
+// None of it goes to disk, a restart forgets it.
 
 import (
 	"crypto/rand"
@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// window zählt Ereignisse je Schlüssel in festen Zeitfenstern (Stunde, Tag). Schlüssel nur als Hash.
+// window counts events per key in fixed time windows (hour, day). Keys are stored only as hashes.
 type window struct {
 	mu   sync.Mutex
 	span time.Duration
@@ -20,7 +20,7 @@ type window struct {
 
 func newWindow(span time.Duration) *window { return &window{span: span, n: map[[32]byte]int{}} }
 
-// take zählt ein Ereignis, wenn noch Platz ist.
+// take counts an event if there is still room.
 func (w *window) take(key string, max int) bool {
 	if w.add(key, 0) >= max {
 		return false
@@ -29,7 +29,7 @@ func (w *window) take(key string, max int) bool {
 	return true
 }
 
-// peek liest den Zähler, ohne einen Eintrag anzulegen.
+// peek reads the counter without creating an entry.
 func (w *window) peek(key string) int {
 	k := sha256.Sum256([]byte(key))
 	now := time.Now().UnixNano() / int64(w.span)
@@ -41,7 +41,7 @@ func (w *window) peek(key string) int {
 	return w.n[k]
 }
 
-// add erhöht den Zähler um d und liefert den neuen Stand.
+// add increases the counter by d and returns the new value.
 func (w *window) add(key string, d int) int {
 	k := sha256.Sum256([]byte(key))
 	now := time.Now().UnixNano() / int64(w.span)
@@ -50,7 +50,7 @@ func (w *window) add(key string, d int) int {
 	if now != w.cur {
 		w.cur, w.n = now, map[[32]byte]int{}
 	}
-	w.n[k] = max(w.n[k]+d, 0) // Rückgabe aus dem vorigen Fenster nicht ins neue übertragen
+	w.n[k] = max(w.n[k]+d, 0) // do not carry a refund from the previous window into the new one
 	if w.n[k] == 0 {
 		delete(w.n, k)
 		return 0
@@ -58,7 +58,7 @@ func (w *window) add(key string, d int) int {
 	return w.n[k]
 }
 
-// budget verteilt Speicher für Mails in Zustellung, Plätze nach Größe.
+// budget hands out memory for mails being delivered, slots by size.
 type budget struct {
 	mu   sync.Mutex
 	free int64
@@ -80,16 +80,16 @@ func (b *budget) give(n int64) {
 	b.mu.Unlock()
 }
 
-// ---------- Bestätigung und Geräte ----------
+// ---------- Confirmation and devices ----------
 
 type pending struct {
 	acct   [32]byte
-	issuer [4]byte // nur Link-Codes
+	issuer [4]byte // link codes only
 	code   string
 	exp    time.Time
 }
 
-// Codes hält offene Bestätigungs-Token (verify) und Link-Codes (link). Einmal benutzbar.
+// Codes holds open confirmation tokens (verify) and link codes (link). Single use.
 type Codes struct {
 	mu     sync.Mutex
 	verify map[string]pending
@@ -119,7 +119,7 @@ func (c *Codes) sweep(now time.Time) {
 	}
 }
 
-// NewVerify legt Token (16 Byte) und Betreff-Code (10 Zeichen) an, höchstens 2 offen je Konto.
+// NewVerify creates a token (16 bytes) and a subject code (10 characters), at most 2 open per account.
 func (c *Codes) NewVerify(acct [32]byte) (token, code string, ok bool) {
 	now := time.Now()
 	c.mu.Lock()
@@ -139,7 +139,7 @@ func (c *Codes) NewVerify(acct [32]byte) (token, code string, ok bool) {
 	return token, code, true
 }
 
-// PeekVerify liefert ein offenes Token, ohne es zu verbrauchen.
+// PeekVerify returns an open token without consuming it.
 func (c *Codes) PeekVerify(token string) (pending, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -147,7 +147,7 @@ func (c *Codes) PeekVerify(token string) (pending, bool) {
 	return p, ok && time.Now().Before(p.exp)
 }
 
-// HasVerify sagt, ob ein Token offen ist (für RCPT).
+// HasVerify reports whether a token is open (for RCPT).
 func (c *Codes) HasVerify(token string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -155,7 +155,7 @@ func (c *Codes) HasVerify(token string) bool {
 	return ok && time.Now().Before(p.exp)
 }
 
-// TakeVerify verbraucht ein Token, egal ob die Mail danach besteht.
+// TakeVerify consumes a token, whether or not the mail passes afterwards.
 func (c *Codes) TakeVerify(token string) (pending, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -164,8 +164,8 @@ func (c *Codes) TakeVerify(token string) (pending, bool) {
 	return p, ok && time.Now().Before(p.exp)
 }
 
-// NewLink legt einen Code mit 64 Bit für 10 Minuten an.
-// issuer ist das Gerät, das ihn ausgibt: wird es gesperrt, gilt der Code nicht mehr.
+// NewLink creates a 64-bit code valid for 10 minutes.
+// issuer is the device that issues it: if that device is revoked, the code is no longer valid.
 func (c *Codes) NewLink(acct [32]byte, issuer [4]byte) string {
 	now := time.Now()
 	c.mu.Lock()

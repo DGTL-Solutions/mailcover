@@ -16,8 +16,8 @@ import (
 	"time"
 )
 
-// Selbst signiertes Zertifikat für eingehendes STARTTLS. Absender mit DANE prüfen es über den
-// TLSA-Eintrag (3 1 1 = Hash des öffentlichen Schlüssels), ohne Zertifizierungsstelle, ohne Port 80.
+// Self-signed certificate for inbound STARTTLS. Senders with DANE verify it via the
+// TLSA record (3 1 1 = hash of the public key), without a certificate authority, without port 80.
 func writeSelfSigned(certFile, keyFile, hostname string) error {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -54,7 +54,7 @@ func tlsaRecord(certFile string) (string, error) {
 	}
 	blk, _ := pem.Decode(b)
 	if blk == nil {
-		return "", errors.New("kein lesbares Zertifikat")
+		return "", errors.New("no readable certificate")
 	}
 	c, err := x509.ParseCertificate(blk.Bytes)
 	if err != nil {
@@ -74,10 +74,10 @@ func cmdDNS(cfg config, args []string) error {
 	}
 	tlsa, err := tlsaRecord(cfg.CertFile)
 	if err != nil {
-		tlsa = "<erst mailcover init ausführen>"
+		tlsa = "<run mailcover init first>"
 	}
 	d, h := cfg.Domain, cfg.Hostname
-	fmt.Printf(`; DNS für %[1]s (bei Cloudflare: alles "DNS only", nicht proxied)
+	fmt.Printf(`; DNS for %[1]s (on Cloudflare: everything "DNS only", not proxied)
 %[2]s.              A      %[3]s
 ssh.%[1]s.            A      %[3]s
 `, d, h, v4)
@@ -91,10 +91,10 @@ _dmarc.%[1]s.         TXT    "v=DMARC1; p=reject; adkim=s; aspf=s"
 _25._tcp.%[2]s.       TLSA   %[3]s
 _smtp._tls.%[1]s.     TXT    "v=TLSRPTv1; rua=mailto:postmaster@%[1]s"
 
-; Beim Provider der IP setzen (Reverse DNS):
+; Set at the provider of the IP (reverse DNS):
 ;   %[4]s  PTR  %[2]s.
-; TLSA wirkt nur mit DNSSEC. Bei Hetzner (konsoleH) bzw. Cloudflare DNSSEC einschalten.
-; mailcover signiert nichts selbst: Weitergeleitete Mails behalten die DKIM-Signatur des Absenders.
+; TLSA only works with DNSSEC. Enable DNSSEC at Hetzner (konsoleH) or Cloudflare.
+; mailcover signs nothing itself: forwarded mails keep the sender's DKIM signature.
 `, d, h, tlsa, v4)
 	if v6 != "" {
 		fmt.Printf(";   %s  PTR  %s.\n", v6, h)

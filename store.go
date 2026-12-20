@@ -1,21 +1,21 @@
 package main
 
-// Die Alias-Tabelle. Eine Datei fester Größe, die außer dem Besitzer niemand lesen kann.
+// The alias table. A fixed-size file that nobody but the owner can read.
 //
-//	Datei  = Kopf ‖ 4096 × Datensatz
-//	Kopf   = "MCOVER02" ‖ 8 × Owner-Platz ‖ Nonce(24) ‖ XChaCha20-Poly1305(dk, Bitmap 512 Byte ‖ Owner-Maske 1 Byte)
-//	Owner  = Nonce(24) ‖ XChaCha20-Poly1305(HKDF(ownerKey, "owner"), dk, AD = Magic ‖ Platznummer)  = 72 Byte
-//	Satz   = id(32) ‖ Nonce(24) ‖ XChaCha20-Poly1305(k, len ‖ Ziel ‖ 0…, AD = id)  = 328 Byte
+//	File   = Header ‖ 4096 × Record
+//	Header = "MCOVER02" ‖ 8 × owner slot ‖ Nonce(24) ‖ XChaCha20-Poly1305(dk, bitmap 512 bytes ‖ owner mask 1 byte)
+//	Owner  = Nonce(24) ‖ XChaCha20-Poly1305(HKDF(ownerKey, "owner"), dk, AD = Magic ‖ slot number)  = 72 bytes
+//	Record = id(32) ‖ Nonce(24) ‖ XChaCha20-Poly1305(k, len ‖ target ‖ 0…, AD = id)  = 328 bytes
 //
-//	a   = Local-Part des Alias, 26 Zeichen Base32 (130 Bit Zufall)
+//	a   = local part of the alias, 26 Base32 characters (130 random bits)
 //	id  = HKDF-SHA256(a, salt "mailcover-v1", info "id")
 //	k   = HKDF-SHA256(a, salt "mailcover-v1", info "key")
 //
-// Freie Plätze sind echter Zufall und von belegten nicht zu unterscheiden. Welche Plätze
-// belegt sind, steht nur in der Bitmap. Die ist mit einem zufälligen Datenschlüssel dk
-// verschlüsselt, und dk liegt in bis zu 8 Owner-Plätzen, je einmal pro Owner-Key verpackt.
-// Leere Owner-Plätze sind ebenfalls Zufall, die Zahl der Besitzer sieht man also nicht.
-// Der Server braucht das alles nicht: zum Weiterleiten genügt der Alias selbst.
+// Free slots are real random data and cannot be told apart from used ones. Which slots
+// are used is recorded only in the bitmap. The bitmap is encrypted with a random data key dk,
+// and dk sits in up to 8 owner slots, wrapped once per owner key.
+// Empty owner slots are random as well, so the number of owners is not visible.
+// The server needs none of this: the alias itself is enough for forwarding.
 
 import (
 	"bytes"
@@ -59,13 +59,13 @@ var (
 	b32 = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
 	ErrUnknown  = errors.New("unknown alias")
-	ErrFull     = errors.New("alle 4096 Plätze sind belegt")
-	ErrOwnerKey = errors.New("falscher Owner-Key")
-	ErrExists   = errors.New("dieser Alias ist schon eingetragen")
-	ErrOwners   = errors.New("alle 8 Owner-Plätze sind belegt")
+	ErrFull     = errors.New("all 4096 slots are in use")
+	ErrOwnerKey = errors.New("wrong owner key")
+	ErrExists   = errors.New("this alias already exists")
+	ErrOwners   = errors.New("all 8 owner slots are in use")
 )
 
-// ---------- Ableitung und Verschlüsselung ----------
+// ---------- Derivation and encryption ----------
 
 func derive(alias string) (id, k []byte) {
 	a := []byte(alias)
@@ -74,7 +74,7 @@ func derive(alias string) (id, k []byte) {
 	return id, k
 }
 
-// normalizeAlias nimmt "abc…@domain" oder "abc…" und liefert den Local-Part, wenn er gültig ist.
+// normalizeAlias takes "abc…@domain" or "abc…" and returns the local part if it is valid.
 func normalizeAlias(s string) (string, bool) {
 	s = strings.ToLower(strings.TrimSpace(s))
 	if at := strings.LastIndexByte(s, '@'); at >= 0 {
@@ -92,7 +92,7 @@ func normalizeAlias(s string) (string, bool) {
 }
 
 func newAliasLocal() string {
-	b := make([]byte, 17) // 136 Bit, davon werden 130 genutzt
+	b := make([]byte, 17) // 136 bits, 130 of them are used
 	rand.Read(b)
 	return b32.EncodeToString(b)[:aliasLen]
 }
@@ -130,22 +130,22 @@ func validTarget(t string) error {
 	t = strings.TrimSpace(t)
 	at := strings.LastIndexByte(t, '@')
 	if at < 1 || at == len(t)-1 || len(t) > 254 || strings.ContainsAny(t, " <>\r\n\t,;\"") {
-		return fmt.Errorf("ungültige Zieladresse: %q", t)
+		return fmt.Errorf("invalid target address: %q", t)
 	}
 	return nil
 }
 
-// ---------- Tabelle im RAM ----------
+// ---------- Table in RAM ----------
 
 type Table struct {
 	data  []byte
 	index map[[idLen]byte]int
-	dk    []byte // Datenschlüssel der Bitmap, nur nach openBitmap gesetzt
+	dk    []byte // data key of the bitmap, set only after openBitmap
 }
 
 func parseTable(data []byte) (*Table, error) {
 	if len(data) != fileLen || string(data[:len(magic)]) != magic {
-		return nil, errors.New("keine mailcover-Tabelle")
+		return nil, errors.New("not a mailcover table")
 	}
 	t := &Table{data: data, index: make(map[[idLen]byte]int, slotCount)}
 	for i := 0; i < slotCount; i++ {
@@ -169,7 +169,7 @@ func (t *Table) slot(i int) []byte {
 	return t.data[off : off+recLen]
 }
 
-// Lookup liefert das Ziel eines Alias. Gebraucht wird nur der Alias selbst.
+// Lookup returns the target of an alias. Only the alias itself is needed.
 func (t *Table) Lookup(alias string) (string, bool) {
 	_, target, ok := t.find(alias)
 	return target, ok
@@ -186,11 +186,11 @@ func (t *Table) find(alias string) (int, string, bool) {
 	return i, target, ok
 }
 
-// ---------- Belegungsbitmap und Owner-Plätze (nur mit Owner-Key) ----------
+// ---------- Usage bitmap and owner slots (owner key only) ----------
 
 func ownerAEAD(ownerKey []byte) (cipher.AEAD, error) {
 	if len(ownerKey) != 32 {
-		return nil, errors.New("Owner-Key muss 32 Byte (base64) lang sein")
+		return nil, errors.New("owner key must be 32 bytes (base64)")
 	}
 	k, _ := hkdf.Key(sha256.New, ownerKey, []byte(salt), "owner", chacha20poly1305.KeySize)
 	return chacha20poly1305.NewX(k)
@@ -203,7 +203,7 @@ func (t *Table) ownerSlot(i int) []byte {
 
 func ownerAD(i int) []byte { return append([]byte(magic), byte(i)) }
 
-// wrapOwner legt dk verschlüsselt mit ownerKey in Owner-Platz i.
+// wrapOwner stores dk, encrypted with ownerKey, in owner slot i.
 func (t *Table) wrapOwner(i int, ownerKey []byte) error {
 	aead, err := ownerAEAD(ownerKey)
 	if err != nil {
@@ -215,7 +215,7 @@ func (t *Table) wrapOwner(i int, ownerKey []byte) error {
 	return nil
 }
 
-// openBitmap sucht den Owner-Platz, der zu ownerKey passt, und liefert Bitmap ‖ Owner-Maske.
+// openBitmap finds the owner slot that matches ownerKey and returns bitmap ‖ owner mask.
 func (t *Table) openBitmap(ownerKey []byte) ([]byte, error) {
 	aead, err := ownerAEAD(ownerKey)
 	if err != nil {
@@ -231,7 +231,7 @@ func (t *Table) openBitmap(ownerKey []byte) ([]byte, error) {
 		h := t.data[bmOff:headerLen]
 		bm, err := bmAEAD.Open(nil, h[:nonceLen], h[nonceLen:], []byte(magic))
 		if err != nil || bm[bitmapLen]&(1<<i) == 0 {
-			continue // Platz wurde entfernt
+			continue // slot was removed
 		}
 		t.dk = dk
 		return bm, nil
@@ -246,7 +246,7 @@ func (t *Table) sealBitmap(bm []byte) {
 	copy(t.data[bmOff:headerLen], aead.Seal(nonce, nonce, bm, []byte(magic)))
 }
 
-// AddOwner würfelt einen weiteren Owner-Key und gibt ihn mit seiner Platznummer zurück.
+// AddOwner generates another random owner key and returns it with its slot number.
 func (t *Table) AddOwner(ownerKey []byte) ([]byte, int, error) {
 	bm, err := t.openBitmap(ownerKey)
 	if err != nil {
@@ -267,17 +267,17 @@ func (t *Table) AddOwner(ownerKey []byte) ([]byte, int, error) {
 	return nil, 0, ErrOwners
 }
 
-// RemoveOwner überschreibt Owner-Platz i mit Zufall. Der letzte Owner lässt sich nicht entfernen.
+// RemoveOwner overwrites owner slot i with random data. The last owner cannot be removed.
 func (t *Table) RemoveOwner(ownerKey []byte, i int) error {
 	bm, err := t.openBitmap(ownerKey)
 	if err != nil {
 		return err
 	}
 	if i < 0 || i >= owners || bm[bitmapLen]&(1<<i) == 0 {
-		return fmt.Errorf("Owner-Platz %d ist nicht belegt", i)
+		return fmt.Errorf("owner slot %d is not in use", i)
 	}
 	if bm[bitmapLen] == 1<<i {
-		return errors.New("das ist der letzte Owner, er bleibt")
+		return errors.New("this is the last owner, it stays")
 	}
 	rand.Read(t.ownerSlot(i))
 	bm[bitmapLen] &^= 1 << i
@@ -310,7 +310,7 @@ func (t *Table) randomizeSlot(i int) {
 	t.setSlot(i, r)
 }
 
-// ---------- Änderungen (nur über die CLI, mit Dateisperre) ----------
+// ---------- Changes (CLI only, with file lock) ----------
 
 func newTableData(ownerKey []byte) ([]byte, error) {
 	data := make([]byte, fileLen)
@@ -322,12 +322,12 @@ func newTableData(ownerKey []byte) ([]byte, error) {
 		return nil, err
 	}
 	bm := make([]byte, bitmapLen+1)
-	bm[bitmapLen] = 1 // Owner-Platz 0 belegt
+	bm[bitmapLen] = 1 // owner slot 0 in use
 	t.sealBitmap(bm)
 	return data, nil
 }
 
-// update sperrt die Datei, lädt sie, wendet fn an und ersetzt sie atomar.
+// update locks the file, loads it, applies fn and replaces it atomically.
 func update(dir string, fn func(t *Table) error) error {
 	lock, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -337,7 +337,7 @@ func update(dir string, fn func(t *Table) error) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	// Reste eines abgebrochenen Schreibvorgangs sind volle Kopien der Tabelle: weg damit
+	// leftovers of an aborted write are full copies of the table: remove them
 	if old, _ := filepath.Glob(filepath.Join(dir, ".aliases-*")); len(old) > 0 {
 		for _, f := range old {
 			os.Remove(f)
@@ -398,8 +398,8 @@ func randomFree(bm []byte) (int, error) {
 	return free[n.Int64()], nil
 }
 
-// NewAlias legt einen Alias auf einen zufälligen freien Platz. Ist alias leer, wird einer gewürfelt.
-// Einen vorhandenen Alias anzugeben dient der Wiederherstellung, z. B. auf einer neuen VM.
+// NewAlias puts an alias in a random free slot. If alias is empty, a random one is generated.
+// Passing an existing alias is for restoring, e.g. on a new VM.
 func (t *Table) NewAlias(ownerKey []byte, target, alias string) (string, error) {
 	if err := validTarget(target); err != nil {
 		return "", err
@@ -429,7 +429,7 @@ func (t *Table) NewAlias(ownerKey []byte, target, alias string) (string, error) 
 	return alias, nil
 }
 
-// Off löscht einen Alias: Der Platz wird mit Zufall überschrieben und wieder frei.
+// Off deletes an alias: the slot is overwritten with random data and becomes free again.
 func (t *Table) Off(ownerKey []byte, alias string) error {
 	bm, err := t.openBitmap(ownerKey)
 	if err != nil {
@@ -445,7 +445,7 @@ func (t *Table) Off(ownerKey []byte, alias string) error {
 	return nil
 }
 
-// Retarget ändert das Ziel eines bestehenden Alias.
+// Retarget changes the target of an existing alias.
 func (t *Table) Retarget(ownerKey []byte, alias, target string) error {
 	if err := validTarget(target); err != nil {
 		return err
@@ -464,11 +464,11 @@ func (t *Table) Retarget(ownerKey []byte, alias, target string) error {
 func parseOwnerKey(s string) ([]byte, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return nil, errors.New("MAILCOVER_OWNER_KEY fehlt")
+		return nil, errors.New("MAILCOVER_OWNER_KEY is missing")
 	}
 	k, err := base64.StdEncoding.DecodeString(s)
 	if err != nil || len(k) != 32 {
-		return nil, errors.New("MAILCOVER_OWNER_KEY ist kein 32-Byte-Schlüssel in base64")
+		return nil, errors.New("MAILCOVER_OWNER_KEY is not a 32-byte key in base64")
 	}
 	return k, nil
 }

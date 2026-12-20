@@ -1,18 +1,18 @@
 package main
 
-// Speicher ab v2: eine Datei fester Größe mit drei Bereichen und einem Journal.
+// Storage from v2 on: a fixed-size file with three areas and a journal.
 //
-//	Datei  = Kopf ‖ Journal ‖ Aliasse ‖ Konten ‖ Gutscheine
-//	Kopf   = "MCOVER03" ‖ Generation(8) ‖ 8 × Owner-Platz(72) ‖ Nonce(24) ‖ XChaCha20-Poly1305(dk, Meta, AD = Magic)
-//	Meta   = Bitmap Aliasse ‖ Bitmap Konten ‖ Bitmap Gutscheine ‖ Monat je Gutschein(2) ‖ Owner-Maske(1) ‖ offenes Guthaben(8)
-//	Satz   = id(32) ‖ Nonce(24) ‖ XChaCha20-Poly1305(k, Klartext, AD = id)
+//	File   = Header ‖ Journal ‖ Aliases ‖ Accounts ‖ Vouchers
+//	Header = "MCOVER03" ‖ Generation(8) ‖ 8 × owner slot(72) ‖ Nonce(24) ‖ XChaCha20-Poly1305(dk, Meta, AD = Magic)
+//	Meta   = bitmap aliases ‖ bitmap accounts ‖ bitmap vouchers ‖ month per voucher(2) ‖ owner mask(1) ‖ outstanding credits(8)
+//	Record = id(32) ‖ Nonce(24) ‖ XChaCha20-Poly1305(k, plaintext, AD = id)
 //
-// Ein Satz öffnet sich nur mit dem, woraus id und k abgeleitet sind: Alias, öffentlicher SSH-Schlüssel,
-// Konto-ID oder Gutschein. Freie Plätze sind Zufall. dk schützt nur die Belegung und die Summe des
-// offenen Guthabens, er liegt in der Datei dk im Datenordner und in den Owner-Plätzen.
+// A record opens only with what id and k are derived from: alias, public SSH key,
+// account ID or voucher. Free slots are random. dk protects only the usage and the sum of
+// outstanding credits; it is stored in the file dk in the data directory and in the owner slots.
 //
-// Geschrieben wird an Ort und Stelle: erst alle Änderungen ins Journal, dann an ihre Stellen, dann das
-// Journal mit Zufall überschreiben. Ein Absturz dazwischen wird beim nächsten Öffnen nachgeholt.
+// Writes happen in place: first all changes go to the journal, then to their places, then the
+// journal is overwritten with random data. A crash in between is replayed on the next open.
 
 import (
 	"bytes"
@@ -64,7 +64,7 @@ const (
 	maxDev  = 5
 )
 
-// Bereiche in der Datei und in der Meta-Bitmap.
+// Areas in the file and in the meta bitmap.
 type area struct {
 	off, n, size, bm int
 }
@@ -88,7 +88,7 @@ var (
 	ErrUsed     = errors.New("this voucher was already redeemed")
 )
 
-// ---------- Ableitungen ----------
+// ---------- Derivations ----------
 
 func kdf(secret []byte, info string, n int) []byte {
 	k, _ := hkdf.Key(sha256.New, secret, []byte(salt2), "mailcover/v2/"+info, n)
@@ -99,7 +99,7 @@ func deriveAlias2(alias string) (id, k []byte) {
 	return kdf([]byte(alias), "alias-id", idLen), kdf([]byte(alias), "alias-key", 32)
 }
 
-// Schlüssel-Satz: aus dem öffentlichen SSH-Schlüssel im Wire-Format.
+// Key record: from the public SSH key in wire format.
 func deriveKey(pub []byte) (id, k []byte) {
 	h := sha256.Sum256(pub)
 	return kdf(h[:], "key-id", idLen), kdf(h[:], "key-key", 32)
@@ -113,7 +113,7 @@ func deriveVoucher(v string) (id, k []byte) {
 	return kdf([]byte(v), "voucher-id", idLen), kdf([]byte(v), "voucher-key", 32)
 }
 
-// argonSem begrenzt Argon2id auf 2 gleichzeitige Rechnungen zu je 64 MiB.
+// argonSem limits Argon2id to 2 concurrent computations of 64 MiB each.
 var argonSem = make(chan struct{}, 2)
 
 func addrHash(acct [32]byte, addr string) [16]byte {
@@ -143,7 +143,7 @@ func unseal(rec, id, k []byte) ([]byte, bool) {
 	return pt, err == nil
 }
 
-// ---------- Datei im RAM ----------
+// ---------- File in RAM ----------
 
 type DB struct {
 	mu    sync.RWMutex
@@ -153,7 +153,7 @@ type DB struct {
 	dk    []byte
 	meta  []byte
 	gen   uint64
-	stale bool // Journal geschrieben, an Ort und Stelle aber nicht sicher: vor dem nächsten Vorgang neu laden
+	stale bool // journal written, but in-place write not certain: reload before the next operation
 	idx   [3]map[[idLen]byte]int32
 }
 
@@ -174,7 +174,7 @@ func (db *DB) areaIdx(a area) map[[idLen]byte]int32 {
 	return db.idx[2]
 }
 
-// find sucht einen belegten Satz mit dieser id.
+// find looks for a used record with this id.
 func (db *DB) find(a area, id []byte) (int, bool) {
 	i, ok := db.areaIdx(a)[[idLen]byte(id)]
 	if !ok || !db.used(a, int(i)) {
@@ -195,14 +195,14 @@ func (db *DB) count(a area) int {
 
 func (db *DB) credits() uint64 { return binary.BigEndian.Uint64(db.meta[creditOff:]) }
 
-// OpenDB öffnet die Datei, holt ein offenes Journal nach und liest alles in den Speicher.
+// OpenDB opens the file, replays a pending journal and reads everything into memory.
 func OpenDB(dir string) (*DB, error) {
 	dk, err := os.ReadFile(filepath.Join(dir, dkFile))
 	if err != nil {
-		return nil, fmt.Errorf("dk fehlt: %w", err)
+		return nil, fmt.Errorf("dk missing: %w", err)
 	}
 	if len(dk) != 32 {
-		return nil, errors.New("dk ist kaputt")
+		return nil, errors.New("dk is corrupt")
 	}
 	f, err := os.OpenFile(filepath.Join(dir, dbFile), os.O_RDWR, 0)
 	if err != nil {
@@ -219,7 +219,7 @@ func OpenDB(dir string) (*DB, error) {
 
 func (db *DB) Close() error { return db.f.Close() }
 
-// locked hält die Dateisperre, damit Server und CLI nie gleichzeitig schreiben.
+// locked holds the file lock so that server and CLI never write at the same time.
 func (db *DB) locked(fn func() error) error {
 	lock, err := os.OpenFile(filepath.Join(db.dir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -232,23 +232,23 @@ func (db *DB) locked(fn func() error) error {
 	return fn()
 }
 
-// load liest die ganze Datei neu. Nur unter Sperre aufrufen.
+// load rereads the whole file. Call only while holding the lock.
 func (db *DB) load() error {
 	if err := db.replay(); err != nil {
 		return err
 	}
 	data := make([]byte, db3Len)
 	if _, err := db.f.ReadAt(data, 0); err != nil {
-		return fmt.Errorf("keine mailcover-Datei: %w", err)
+		return fmt.Errorf("not a mailcover file: %w", err)
 	}
 	if string(data[:len(magic3)]) != magic3 {
-		return errors.New("keine mailcover-Datei")
+		return errors.New("not a mailcover file")
 	}
 	aead, _ := chacha20poly1305.NewX(db.dk)
 	h := data[metaOff:head3Len]
 	meta, err := aead.Open(nil, h[:nonceLen], h[nonceLen:], []byte(magic3))
 	if err != nil {
-		return errors.New("dk passt nicht zur Datei")
+		return errors.New("dk does not match the file")
 	}
 	db.data, db.meta = data, meta
 	db.gen = binary.BigEndian.Uint64(data[len(magic3):])
@@ -264,7 +264,7 @@ func (db *DB) load() error {
 	return nil
 }
 
-// Refresh lädt neu, wenn ein anderer Prozess geschrieben hat.
+// Refresh reloads if another process has written.
 func (db *DB) Refresh() error {
 	var g [8]byte
 	if _, err := db.f.ReadAt(g[:], int64(len(magic3))); err != nil {
@@ -291,18 +291,18 @@ func (db *DB) Refresh() error {
 	})
 }
 
-// ---------- Schreiben ----------
+// ---------- Writing ----------
 
 type change struct {
 	off  int
 	data []byte
 }
 
-// txn sammelt Änderungen eines Vorgangs. Sie stehen sofort im RAM, auf die Platte kommen sie alle zusammen.
+// txn collects the changes of one operation. They apply to RAM immediately and go to disk all together.
 type txn struct {
 	db    *DB
 	chg   []change
-	dirty bool // RAM verändert (auch nur die Meta)
+	dirty bool // RAM changed (even if only the meta)
 }
 
 func (t *txn) put(a area, i int, rec []byte) {
@@ -336,7 +336,7 @@ func (t *txn) addCredits(d int64) {
 	t.dirty = true
 }
 
-// randomFreeSlot wählt einen zufälligen freien Platz, damit die Reihenfolge nichts verrät.
+// randomFreeSlot picks a random free slot so that the order reveals nothing.
 func (db *DB) randomFreeSlot(a area) (int, error) {
 	free := make([]int32, 0, 1024)
 	for i := 0; i < a.n; i++ {
@@ -351,11 +351,11 @@ func (db *DB) randomFreeSlot(a area) (int, error) {
 	return int(free[n.Int64()]), nil
 }
 
-// tx führt fn unter Sperre aus und schreibt die Änderungen ins Journal und dann an Ort und Stelle.
-// Vorher wird ein offenes Journal eines abgestürzten anderen Prozesses nachgeholt.
-// Bei einem Fehler in fn wird neu geladen, falls fn den RAM schon geändert hatte.
-// Steht das Journal einmal sicher auf der Platte, gilt der Vorgang als geschehen: Scheitert danach das
-// Schreiben an Ort und Stelle, holt das nächste Laden es aus dem Journal nach.
+// tx runs fn under the lock and writes the changes to the journal and then in place.
+// Before that, a pending journal of another process that crashed is replayed.
+// If fn fails, the file is reloaded in case fn had already changed RAM.
+// Once the journal is safely on disk, the operation counts as done: if the in-place
+// write fails afterwards, the next load replays it from the journal.
 func (db *DB) tx(fn func(t *txn) error) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
@@ -378,7 +378,7 @@ func (db *DB) tx(fn func(t *txn) error) error {
 		if err := fn(t); err != nil {
 			if t.dirty {
 				if lerr := db.load(); lerr != nil {
-					db.stale = true // RAM nicht vertrauen, der nächste Vorgang lädt zuerst
+					db.stale = true // do not trust RAM, the next operation reloads first
 					return lerr
 				}
 			}
@@ -397,7 +397,7 @@ func (db *DB) tx(fn func(t *txn) error) error {
 		journaled, err := db.commit(t.chg)
 		if err != nil {
 			if journaled {
-				db.stale = true // steht im Journal, wird beim nächsten Vorgang nachgeholt
+				db.stale = true // it is in the journal and gets replayed on the next operation
 				return nil
 			}
 			if db.load() != nil {
@@ -409,7 +409,7 @@ func (db *DB) tx(fn func(t *txn) error) error {
 	})
 }
 
-// journalPending: liegt ein gültiges, noch nicht gelöschtes Journal in der Datei?
+// journalPending: is there a valid journal in the file that has not been wiped yet?
 func (db *DB) journalPending() (bool, error) {
 	var m [4]byte
 	if _, err := db.f.ReadAt(m[:], int64(jrnOff)); err != nil {
@@ -420,7 +420,7 @@ func (db *DB) journalPending() (bool, error) {
 
 const jrnMagic = "JRN3"
 
-// commit liefert journaled = true, sobald das Journal sicher auf der Platte steht.
+// commit returns journaled = true as soon as the journal is safely on disk.
 func (db *DB) commit(chg []change) (journaled bool, err error) {
 	j := []byte(jrnMagic)
 	j = binary.BigEndian.AppendUint16(j, uint16(len(chg)))
@@ -432,13 +432,13 @@ func (db *DB) commit(chg []change) (journaled bool, err error) {
 	sum := sha256.Sum256(j)
 	j = append(j, sum[:]...)
 	if len(j) > jrnLen {
-		return false, errors.New("journal zu klein")
+		return false, errors.New("journal too small")
 	}
 	if _, err := db.f.WriteAt(j, int64(jrnOff)); err != nil {
 		return false, err
 	}
 	if err := db.f.Sync(); err != nil {
-		// Ob es auf der Platte steht, ist offen: ungültig machen, dann gilt sicher nichts
+		// unclear whether it reached the disk: invalidate it, then nothing applies for sure
 		db.wipeJournal(len(j))
 		return false, err
 	}
@@ -462,8 +462,8 @@ func (db *DB) wipeJournal(n int) error {
 	return db.f.Sync()
 }
 
-// replay holt ein vollständiges Journal nach. Ein unvollständiges wird verworfen, dann wurde noch
-// nichts an Ort und Stelle geschrieben.
+// replay applies a complete journal. An incomplete one is discarded; in that case nothing
+// was written in place yet.
 func (db *DB) replay() error {
 	j := make([]byte, jrnLen)
 	if _, err := db.f.ReadAt(j, int64(jrnOff)); err != nil {
@@ -477,22 +477,22 @@ func (db *DB) replay() error {
 	var chg []change
 	for k := 0; k < n; k++ {
 		if p+12 > len(j) {
-			return db.wipeJournal(4) // unvollständig: verwerfen, sonst lädt jeder Vorgang neu
+			return db.wipeJournal(4) // incomplete: discard, otherwise every operation reloads
 		}
 		off := int(binary.BigEndian.Uint64(j[p:]))
 		l := int(binary.BigEndian.Uint32(j[p+8:]))
 		p += 12
 		if l > len(j)-p || off < 0 || off+l > db3Len || off < len(magic3) {
-			return db.wipeJournal(4) // unvollständig: verwerfen, sonst lädt jeder Vorgang neu
+			return db.wipeJournal(4) // incomplete: discard, otherwise every operation reloads
 		}
 		chg = append(chg, change{off, j[p : p+l]})
 		p += l
 	}
 	if p+32 > len(j) {
-		return db.wipeJournal(4) // unvollständig: verwerfen, sonst lädt jeder Vorgang neu
+		return db.wipeJournal(4) // incomplete: discard, otherwise every operation reloads
 	}
 	if sum := sha256.Sum256(j[:p]); !bytes.Equal(sum[:], j[p:p+32]) {
-		return db.wipeJournal(4) // unvollständig: verwerfen, sonst lädt jeder Vorgang neu
+		return db.wipeJournal(4) // incomplete: discard, otherwise every operation reloads
 	}
 	for _, c := range chg {
 		if _, err := db.f.WriteAt(c.data, int64(c.off)); err != nil {
@@ -505,12 +505,12 @@ func (db *DB) replay() error {
 	return db.wipeJournal(p + 32)
 }
 
-// ---------- Anlegen ----------
+// ---------- Creation ----------
 
-// CreateDB legt Datei und dk an. ownerKey verpackt dk in Owner-Platz 0.
+// CreateDB creates the file and dk. ownerKey wraps dk in owner slot 0.
 func CreateDB(dir string, ownerKey []byte) error {
 	if _, err := os.Stat(filepath.Join(dir, dbFile)); err == nil {
-		return errors.New("mailcover.bin existiert schon")
+		return errors.New("mailcover.bin already exists")
 	}
 	aead, err := ownerAEAD3(ownerKey)
 	if err != nil {
@@ -548,7 +548,7 @@ func ownerAEAD3(ownerKey []byte) (interface {
 	Open(dst, nonce, ct, ad []byte) ([]byte, error)
 }, error) {
 	if len(ownerKey) != 32 {
-		return nil, errors.New("Owner-Key muss 32 Byte (base64) lang sein")
+		return nil, errors.New("owner key must be 32 bytes (base64)")
 	}
 	return chacha20poly1305.NewX(kdf(ownerKey, "owner", 32))
 }
@@ -560,7 +560,7 @@ func (db *DB) ownerSlot(i int) []byte {
 	return db.data[o : o+ownerLen]
 }
 
-// CheckOwner prüft, ob der Owner-Key einen belegten Owner-Platz öffnet, und liefert seine Nummer.
+// CheckOwner checks whether the owner key opens a used owner slot and returns its number.
 func (db *DB) CheckOwner(ownerKey []byte) (int, error) {
 	aead, err := ownerAEAD3(ownerKey)
 	if err != nil {
@@ -580,7 +580,7 @@ func (db *DB) CheckOwner(ownerKey []byte) (int, error) {
 	return 0, ErrOwnerKey
 }
 
-// AddOwner3 würfelt einen weiteren Owner-Key.
+// AddOwner3 generates another random owner key.
 func (db *DB) AddOwner3(ownerKey []byte) ([]byte, int, error) {
 	if _, err := db.CheckOwner(ownerKey); err != nil {
 		return nil, 0, err
@@ -608,7 +608,7 @@ func (db *DB) AddOwner3(ownerKey []byte) ([]byte, int, error) {
 	return nk, slot, err
 }
 
-// RemoveOwner3 überschreibt einen Owner-Platz mit Zufall. Der letzte bleibt.
+// RemoveOwner3 overwrites an owner slot with random data. The last one stays.
 func (db *DB) RemoveOwner3(ownerKey []byte, i int) error {
 	if _, err := db.CheckOwner(ownerKey); err != nil {
 		return err
@@ -616,10 +616,10 @@ func (db *DB) RemoveOwner3(ownerKey []byte, i int) error {
 	return db.tx(func(t *txn) error {
 		m := db.meta[ownerMaskOff]
 		if i < 0 || i >= owners || m&(1<<i) == 0 {
-			return fmt.Errorf("Owner-Platz %d ist nicht belegt", i)
+			return fmt.Errorf("owner slot %d is not in use", i)
 		}
 		if m == 1<<i {
-			return errors.New("das ist der letzte Owner, er bleibt")
+			return errors.New("this is the last owner, it stays")
 		}
 		o := db.ownerSlot(i)
 		rand.Read(o)
@@ -629,9 +629,9 @@ func (db *DB) RemoveOwner3(ownerKey []byte, i int) error {
 	})
 }
 
-// ---------- Aliasse ----------
+// ---------- Aliases ----------
 
-// Lookup liefert das Ziel eines Alias. v2-Sätze zuerst, dann übernommene v1-Sätze.
+// Lookup returns the target of an alias. v2 records first, then migrated v1 records.
 func (db *DB) Lookup(alias string) (string, bool) {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
@@ -671,7 +671,7 @@ func sealAlias(alias, target string) []byte {
 	return seal(recLen, id, k, pt)
 }
 
-// putPullAlias legt einen Alias mit Pull-Ziel an (nicht über validTarget, das Ziel ist keine Adresse).
+// putPullAlias creates an alias with a pull target (not via validTarget, the target is not an address).
 func (t *txn) putPullAlias(target string) (string, error) {
 	alias := newAliasLocal()
 	for t.db.aliasTaken(alias) {
@@ -685,7 +685,7 @@ func (t *txn) putPullAlias(target string) (string, error) {
 	return alias, nil
 }
 
-// putAlias legt einen Alias an. Ist alias leer, wird einer gewürfelt.
+// putAlias creates an alias. If alias is empty, a random one is generated.
 func (t *txn) putAlias(alias, target string) (string, error) {
 	if err := validTarget(target); err != nil {
 		return "", err
@@ -704,7 +704,7 @@ func (t *txn) putAlias(alias, target string) (string, error) {
 	return alias, nil
 }
 
-// AdminAlias legt einen Alias an ein beliebiges Ziel an (Owner-Key, ohne Konto und Guthaben).
+// AdminAlias creates an alias to any target (owner key, no account or credits).
 func (db *DB) AdminAlias(ownerKey []byte, target, alias string) (string, error) {
 	if _, err := db.CheckOwner(ownerKey); err != nil {
 		return "", err
@@ -713,7 +713,7 @@ func (db *DB) AdminAlias(ownerKey []byte, target, alias string) (string, error) 
 	return alias, err
 }
 
-// AdminOff löscht einen Alias (Owner-Key).
+// AdminOff deletes an alias (owner key).
 func (db *DB) AdminOff(ownerKey []byte, alias string) error {
 	if _, err := db.CheckOwner(ownerKey); err != nil {
 		return err
@@ -721,7 +721,7 @@ func (db *DB) AdminOff(ownerKey []byte, alias string) error {
 	return db.DropAlias(alias, "")
 }
 
-// AdminRetarget ändert das Ziel eines Alias (Owner-Key).
+// AdminRetarget changes the target of an alias (owner key).
 func (db *DB) AdminRetarget(ownerKey []byte, alias, target string) error {
 	if _, err := db.CheckOwner(ownerKey); err != nil {
 		return err
@@ -739,7 +739,7 @@ func (db *DB) AdminRetarget(ownerKey []byte, alias, target string) error {
 	})
 }
 
-// DropAlias löscht einen Alias. Ist want gesetzt, nur wenn das Ziel genau want ist (stop-Adresse).
+// DropAlias deletes an alias. If want is set, only if the target is exactly want (stop address).
 func (db *DB) DropAlias(alias, want string) error {
 	return db.tx(func(t *txn) error {
 		i, target, ok := db.findAlias(alias)
@@ -757,20 +757,20 @@ func sameAddr(a, b string) bool {
 	return ok1 && ok2 && x == y
 }
 
-// ---------- Konten ----------
+// ---------- Accounts ----------
 
-// Account ist der entschlüsselte Konto-Satz.
+// Account is the decrypted account record.
 type Account struct {
 	ID      [32]byte
 	Credits uint32
-	Addr    [maxAddr][16]byte // Argon2id der bestätigten Adressen, null = leer
-	Labels  [maxDev][4]byte   // Geräte-Etiketten, null = leer
-	// Pull: bis zu diesem Tag (seit 1970) bezahlt, und der Ed25519-Schlüssel, an den verschlüsselt wird
+	Addr    [maxAddr][16]byte // Argon2id of the confirmed addresses, zero = empty
+	Labels  [maxDev][4]byte   // device labels, zero = empty
+	// Pull: paid up to this day (since 1970), and the Ed25519 key that mail is encrypted to
 	PullUntil uint32
-	PullKey   [32]byte // Ed25519, an ihn wird verschlüsselt; null = keiner (Gerät gesperrt)
-	PullLabel [4]byte  // Gerät, dem der Pull-Schlüssel gehört
-	// Bit i: Labels[i] = Platz seines Schlüssel-Satzes(2) ‖ id[:2] dieses Satzes, revoke löscht ihn gleich mit.
-	// Ältere Etiketten sind nur Zufall, ihr Satz geht erst, wenn sich der Schlüssel wieder meldet.
+	PullKey   [32]byte // Ed25519, mail is encrypted to it; zero = none (device revoked)
+	PullLabel [4]byte  // device that owns the pull key
+	// Bit i: Labels[i] = slot of its key record(2) ‖ id[:2] of that record, revoke deletes it along with the label.
+	// Older labels are just random, their record goes only when the key logs in again.
 	KeySlot uint8
 }
 
@@ -808,7 +808,7 @@ func unmarshalAcct(id [32]byte, p []byte) (*Account, bool) {
 		copy(a.Labels[i][:], p[o:])
 		o += 4
 	}
-	// Ältere Sätze enden hier, der Rest ist Auffüllung mit Nullen
+	// older records end here, the rest is zero padding
 	if len(p) >= o+4+32+4 {
 		a.PullUntil = binary.BigEndian.Uint32(p[o:])
 		copy(a.PullKey[:], p[o+4:])
@@ -820,15 +820,15 @@ func unmarshalAcct(id [32]byte, p []byte) (*Account, bool) {
 	return a, true
 }
 
-// Session ist eine angemeldete SSH-Verbindung: Schlüssel und, falls vorhanden, ihr Konto.
+// Session is an authenticated SSH connection: key and, if present, its account.
 type Session struct {
-	Pub   []byte // öffentlicher Schlüssel im Wire-Format
+	Pub   []byte // public key in wire format
 	Acct  [32]byte
 	Label [4]byte
 	Has   bool
 }
 
-// Whoami findet das Konto zu einem Schlüssel. Ein Schlüssel mit gesperrtem Etikett wird dabei gelöscht.
+// Whoami finds the account for a key. A key with a revoked label is deleted in the process.
 func (db *DB) Whoami(pub []byte) (Session, error) {
 	s := Session{Pub: pub}
 	db.mu.RLock()
@@ -891,7 +891,7 @@ func (db *DB) account(acct [32]byte) (*Account, bool) {
 	return unmarshalAcct(acct, p)
 }
 
-// Account liefert eine Kopie des Kontos.
+// Account returns a copy of the account.
 func (db *DB) Account(acct [32]byte) (*Account, bool) {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
@@ -911,7 +911,7 @@ func (t *txn) putAccount(a *Account) error {
 	return nil
 }
 
-// dropStaleKey löscht den Schlüssel-Satz eines gesperrten Geräts. Hat der Schlüssel ein Konto: errHasAccount.
+// dropStaleKey deletes the key record of a revoked device. If the key has an account: errHasAccount.
 func (t *txn) dropStaleKey(pub []byte) error {
 	id, _ := deriveKey(pub)
 	i, ok := t.db.find(areaAcct, id)
@@ -927,8 +927,8 @@ func (t *txn) dropStaleKey(pub []byte) error {
 	return nil
 }
 
-// addDevice legt den Schlüssel-Satz an und trägt sein Etikett ins Konto ein (danach putAccount).
-// Etikett = Platz des Satzes(2) ‖ id[:2]: So findet revoke den Satz, ohne den Schlüssel zu kennen.
+// addDevice creates the key record and adds its label to the account (call putAccount afterwards).
+// Label = slot of the record(2) ‖ id[:2]: this way revoke finds the record without knowing the key.
 func (t *txn) addDevice(a *Account, pub []byte) error {
 	if err := t.dropStaleKey(pub); err != nil {
 		return err
@@ -946,7 +946,7 @@ func (t *txn) addDevice(a *Account, pub []byte) error {
 	binary.BigEndian.PutUint16(l[:], uint16(i))
 	copy(l[2:], id)
 	if l == ([4]byte{}) {
-		return ErrNoSpace // null heißt leer; Platz 0 und id[:2] = 0, also 1 zu 2^32: nochmal versuchen
+		return ErrNoSpace // zero means empty; slot 0 and id[:2] = 0, so 1 in 2^32: try again
 	}
 	a.Labels[n] = l
 	a.KeySlot |= 1 << n
@@ -955,7 +955,7 @@ func (t *txn) addDevice(a *Account, pub []byte) error {
 	return nil
 }
 
-// createAccount legt Konto und Schlüssel-Satz an. Der Schlüssel darf noch kein Konto haben.
+// createAccount creates the account and key record. The key must not have an account yet.
 func (t *txn) createAccount(pub []byte, credits uint32) (*Account, error) {
 	a := &Account{Credits: credits}
 	rand.Read(a.ID[:])
@@ -969,7 +969,7 @@ func (t *txn) createAccount(pub []byte, credits uint32) (*Account, error) {
 	return a, nil
 }
 
-// hashIndex sucht die Adresse unter den bestätigten. Der Hash wird vorher berechnet, außerhalb der Sperre.
+// hashIndex looks up the address among the confirmed ones. The hash is computed beforehand, outside the lock.
 func (a *Account) hashIndex(h [16]byte) int {
 	for i, x := range a.Addr {
 		if x == h && h != [16]byte{} {
@@ -979,7 +979,7 @@ func (a *Account) hashIndex(h [16]byte) int {
 	return -1
 }
 
-// NewForAccount legt einen Alias für ein Konto an: Ziel muss bestätigt sein, kostet einen Punkt.
+// NewForAccount creates an alias for an account: the target must be confirmed, costs one credit.
 func (db *DB) NewForAccount(acct [32]byte, target string) (string, error) {
 	h := addrHash(acct, target)
 	var alias string
@@ -1005,7 +1005,7 @@ func (db *DB) NewForAccount(acct [32]byte, target string) (string, error) {
 	return alias, err
 }
 
-// NewPullForAccount legt einen Pull-Alias an: Pull muss bezahlt sein, kostet einen Punkt.
+// NewPullForAccount creates a pull alias: pull must be paid, costs one credit.
 func (db *DB) NewPullForAccount(acct [32]byte, now time.Time) (string, error) {
 	var alias string
 	err := db.tx(func(t *txn) error {
@@ -1030,7 +1030,7 @@ func (db *DB) NewPullForAccount(acct [32]byte, now time.Time) (string, error) {
 	return alias, err
 }
 
-// OffForAccount löscht einen Alias, wenn sein Ziel eine bestätigte Adresse des Kontos ist.
+// OffForAccount deletes an alias if its target is a confirmed address of the account.
 func (db *DB) OffForAccount(acct [32]byte, alias string) error {
 	db.mu.RLock()
 	_, target, ok := db.findAlias(alias)
@@ -1056,7 +1056,7 @@ func (db *DB) OffForAccount(acct [32]byte, alias string) error {
 	})
 }
 
-// AddAddress trägt eine bestätigte Adresse ein (nach verify).
+// AddAddress adds a confirmed address (after verify).
 func (db *DB) AddAddress(acct [32]byte, addr string) error {
 	h := addrHash(acct, addr)
 	return db.tx(func(t *txn) error {
@@ -1077,7 +1077,7 @@ func (db *DB) AddAddress(acct [32]byte, addr string) error {
 	})
 }
 
-// Forget entfernt eine bestätigte Adresse.
+// Forget removes a confirmed address.
 func (db *DB) Forget(acct [32]byte, addr string) error {
 	h := addrHash(acct, addr)
 	return db.tx(func(t *txn) error {
@@ -1094,8 +1094,8 @@ func (db *DB) Forget(acct [32]byte, addr string) error {
 	})
 }
 
-// LinkKey hängt einen neuen Schlüssel an ein Konto (link <code>).
-// issuer ist das Gerät, das den Code ausgegeben hat; ist es inzwischen gesperrt, gilt der Code nicht.
+// LinkKey attaches a new key to an account (link <code>).
+// issuer is the device that issued the code; if it has been revoked since, the code is not valid.
 func (db *DB) LinkKey(acct [32]byte, issuer [4]byte, pub []byte) error {
 	return db.tx(func(t *txn) error {
 		a, ok := db.account(acct)
@@ -1109,7 +1109,7 @@ func (db *DB) LinkKey(acct [32]byte, issuer [4]byte, pub []byte) error {
 	})
 }
 
-// Revoke sperrt das n-te Gerät (ab 1). Das letzte bleibt.
+// Revoke revokes the n-th device (starting at 1). The last one stays.
 func (db *DB) Revoke(acct [32]byte, n int) error {
 	return db.tx(func(t *txn) error {
 		a, ok := db.account(acct)
@@ -1129,11 +1129,11 @@ func (db *DB) Revoke(acct [32]byte, n int) error {
 			return errors.New("this is the last device, it stays")
 		}
 		if a.PullLabel == a.Labels[n-1] {
-			// Das gesperrte Gerät hält den Pull-Schlüssel: nichts mehr an ihn verschlüsseln
+			// the revoked device holds the pull key: stop encrypting to it
 			a.PullKey, a.PullLabel = [32]byte{}, [4]byte{}
 		}
 		if l := a.Labels[n-1]; a.KeySlot&(1<<(n-1)) != 0 {
-			// Den Schlüssel-Satz gleich mit löschen, sonst bliebe er, bis sich der Schlüssel wieder meldet
+			// delete the key record right away, otherwise it would stay until the key logs in again
 			if i := int(binary.BigEndian.Uint16(l[:])); db.used(areaAcct, i) && bytes.Equal(db.region(areaAcct, i)[:2], l[2:]) {
 				t.free(areaAcct, i)
 			}
@@ -1144,7 +1144,7 @@ func (db *DB) Revoke(acct [32]byte, n int) error {
 	})
 }
 
-// AdminAccount legt ein Konto mit bestätigter Adresse und Guthaben direkt an (Owner-Key).
+// AdminAccount directly creates an account with a confirmed address and credits (owner key).
 func (db *DB) AdminAccount(ownerKey, pub []byte, addr string, credits uint32) error {
 	if _, err := db.CheckOwner(ownerKey); err != nil {
 		return err
@@ -1164,9 +1164,9 @@ func (db *DB) AdminAccount(ownerKey, pub []byte, addr string, credits uint32) er
 	return db.AddAddress(acct, addr)
 }
 
-// ---------- Gutscheine ----------
+// ---------- Vouchers ----------
 
-// month zählt Monate seit Januar 2026, für die Freigabe alter Gutschein-Plätze.
+// month counts months since January 2026, for freeing old voucher slots.
 func month(t time.Time) uint16 {
 	return uint16((t.Year()-2026)*12 + int(t.Month()) - 1)
 }
@@ -1175,11 +1175,11 @@ func (db *DB) voucherMonth(i int) uint16 {
 	return binary.BigEndian.Uint16(db.meta[monthOff+2*i:])
 }
 
-// freeOldVouchers gibt Plätze frei, deren Monat mindestens 5 Monate zurückliegt, ohne sie zu öffnen.
-// Die Einlösefrist ist 90 Tage, danach kann der Gutschein nie wieder gelten.
-// Höchstens maxFree je Vorgang, damit das Journal reicht; der Rest kommt beim nächsten Einlösen dran.
-// Monat + 5: Die Einlösefrist (90 Tage, in Blöcken gemessen und bei langsamen Blöcken länger) ist
-// sicher vorbei, auch bei Einlösen am Monatsende.
+// freeOldVouchers frees slots whose month is at least 5 months ago, without opening them.
+// The redemption period is 90 days, after that the voucher can never be valid again.
+// At most maxFree per operation so the journal is big enough; the rest is handled on the next redemption.
+// Month + 5: the redemption period (90 days, measured in blocks and longer with slow blocks) is
+// surely over, even when redeemed at the end of a month.
 func (t *txn) freeOldVouchers(now time.Time) {
 	const maxFree = 16
 	m := month(now)
@@ -1192,14 +1192,14 @@ func (t *txn) freeOldVouchers(now time.Time) {
 	}
 }
 
-// Redeem schreibt einen Gutschein gut: legt ihn als verbraucht ab und das Guthaben aufs Konto.
-// Hat der Schlüssel noch kein Konto, entsteht eins.
+// Redeem credits a voucher: records it as used and adds the credits to the account.
+// If the key has no account yet, one is created.
 func (db *DB) Redeem(pub []byte, voucher string, credits uint32, paid uint64, now time.Time) (*Account, error) {
 	return db.redeem(pub, voucher, credits, paid, now, nil)
 }
 
-// RedeemPull schreibt einen Pull-Gutschein gut: Guthaben und days Tage Pull. Der Schlüssel der
-// Sitzung wird zum Pull-Schlüssel, falls das Konto noch keinen hat; er muss Ed25519 sein.
+// RedeemPull credits a pull voucher: credits and days days of pull. The session's key
+// becomes the pull key if the account has none yet; it must be Ed25519.
 func (db *DB) RedeemPull(pub []byte, voucher string, credits, days uint32, paid uint64, now time.Time) (*Account, error) {
 	edPub, err := pullKeyOf(pub)
 	if err != nil {
@@ -1213,8 +1213,8 @@ func (db *DB) RedeemPull(pub []byte, voucher string, credits, days uint32, paid 
 	})
 }
 
-// SetPullKey macht den Schlüssel dieses Geräts zum Pull-Schlüssel (pullkey). Neue Pull-Mails werden
-// dann an ihn verschlüsselt, die Aliasse bleiben.
+// SetPullKey makes this device's key the pull key (pullkey). New pull mails are
+// then encrypted to it, the aliases stay.
 func (db *DB) SetPullKey(acct [32]byte, label [4]byte, pub []byte) (*Account, error) {
 	edPub, err := pullKeyOf(pub)
 	if err != nil {
@@ -1230,7 +1230,7 @@ func (db *DB) SetPullKey(acct [32]byte, label [4]byte, pub []byte) (*Account, er
 			return errNoPull
 		}
 		if !slices.Contains(a.Labels[:], label) || label == ([4]byte{}) {
-			return errNoAccount // inzwischen gesperrt
+			return errNoAccount // revoked in the meantime
 		}
 		a.PullKey, a.PullLabel = edPub, label
 		out = a
@@ -1239,9 +1239,9 @@ func (db *DB) SetPullKey(acct [32]byte, label [4]byte, pub []byte) (*Account, er
 	return out, err
 }
 
-// voucherKeys: unter diesen Namen wird ein eingelöster Gutschein als verbraucht vermerkt. Bezahlte
-// Gutscheine zusätzlich unter ihrer Zahl-ID: Wer offline zwei Gutscheine mit derselben 8-Byte-ID sucht
-// (Geburtstagssuche), bekommt für eine Zahlung trotzdem nur einen.
+// voucherKeys: a redeemed voucher is recorded as used under these names. Paid
+// vouchers also under their payment ID: whoever searches offline for two vouchers with the same 8-byte ID
+// (birthday search) still gets only one for a single payment.
 func voucherKeys(v string) []string {
 	if strings.HasPrefix(v, "a-") {
 		return []string{v}
@@ -1293,7 +1293,7 @@ func (db *DB) redeem(pub []byte, voucher string, credits uint32, paid uint64, no
 	return out, err
 }
 
-// VoucherUsed sagt, ob ein Gutschein schon eingelöst ist.
+// VoucherUsed reports whether a voucher has already been redeemed.
 func (db *DB) VoucherUsed(voucher string) bool {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
@@ -1310,14 +1310,14 @@ func (db *DB) has(a area, id []byte) bool {
 	return ok
 }
 
-// CanSell sagt, ob noch verkauft wird: offenes Guthaben plus belegte Aliasse unter 80 % der Plätze.
+// CanSell reports whether sales are still open: outstanding credits plus used aliases below 80 % of the slots.
 func (db *DB) CanSell(credits int) bool {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	return db.credits()+uint64(db.count(areaAlias))+uint64(credits) < nAliases*8/10
 }
 
-// Stats für den Admin: belegte Plätze und offenes Guthaben.
+// Stats for the admin: used slots and outstanding credits.
 func (db *DB) Stats() (aliases, accts, vouchers int, credits uint64) {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
@@ -1330,10 +1330,10 @@ var (
 	errNotVerified = errors.New("this address is not confirmed yet, run: verify")
 )
 
-// ---------- Umstellung von v1 ----------
+// ---------- Migration from v1 ----------
 
-// MigrateV1 übernimmt alle Sätze aus aliases.bin (v1) auf zufällige Plätze. Die Sätze bleiben, wie sie sind;
-// sie öffnen sich weiter mit der v1-Ableitung. Danach wird aliases.bin mit Zufall überschrieben und gelöscht.
+// MigrateV1 moves all records from aliases.bin (v1) to random slots. The records stay as they are;
+// they still open with the v1 derivation. Afterwards aliases.bin is overwritten with random data and deleted.
 func (db *DB) MigrateV1(ownerKey []byte) (int, error) {
 	if _, err := db.CheckOwner(ownerKey); err != nil {
 		return 0, err
@@ -1346,8 +1346,8 @@ func (db *DB) MigrateV1(ownerKey []byte) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	// In kleinen Vorgängen, damit das Journal reicht. Schon übernommene werden übersprungen,
-	// ein abgebrochener Lauf lässt sich also einfach wiederholen; aliases.bin bleibt bis zum Schluss.
+	// In small operations so the journal is big enough. Records already migrated are skipped,
+	// so an aborted run can simply be repeated; aliases.bin stays until the end.
 	var todo []int
 	for i := 0; i < slotCount; i++ {
 		if bit(bm, i) {

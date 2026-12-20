@@ -6,10 +6,10 @@ import (
 	"strings"
 )
 
-// QR-Code für die Zahlungsadresse bei buy: Byte-Modus, Fehlerkorrektur M, Version 1 bis 10.
-// Mehr braucht ein monero:-Link nicht (rund 130 Byte). Nach ISO/IEC 18004.
+// QR code for the payment address in buy: byte mode, error correction M, versions 1 to 10.
+// A monero: link needs no more than that (about 130 bytes). Per ISO/IEC 18004.
 
-// qrVersions: je Version Fehlerkorrektur-Bytes pro Block und die Datenlänge jedes Blocks (Stufe M).
+// qrVersions: per version, error correction bytes per block and the data length of each block (level M).
 var qrVersions = [...]struct {
 	ec     int
 	blocks []int
@@ -28,7 +28,7 @@ var qrVersions = [...]struct {
 
 var qrAlign = [...][]int{nil, {6, 18}, {6, 22}, {6, 26}, {6, 30}, {6, 34}, {6, 22, 38}, {6, 24, 42}, {6, 26, 46}, {6, 28, 50}}
 
-var errQRTooLong = errors.New("qr: zu lang")
+var errQRTooLong = errors.New("qr: too long")
 
 const (
 	maxQRSize      = 57 // Version 10: 17 + 4*10
@@ -103,7 +103,7 @@ func (q *qrCode) at(x, y int) bool {
 	return (q.dark[y]>>x)&1 != 0
 }
 
-// qrEncode baut den QR-Code für data mit der kleinsten passenden Version.
+// qrEncode builds the QR code for data with the smallest version that fits.
 func qrEncode(data []byte) (*qrCode, error) {
 	ver := 0
 	for v := 1; v <= len(qrVersions); v++ {
@@ -128,7 +128,7 @@ func qrEncode(data []byte) (*qrCode, error) {
 	var cwBuf [maxQRCodewords]byte
 	q.drawCodewords(qrCodewords(ver, data, cwBuf[:0]))
 
-	// Die Maske mit der kleinsten Strafe nehmen (Anhang: Bewertung nach 7.8.3)
+	// Take the mask with the lowest penalty (annex: evaluation per 7.8.3)
 	best, bestPenalty := 0, -1
 	for m := 0; m < 8; m++ {
 		q.applyMask(m)
@@ -143,7 +143,7 @@ func qrEncode(data []byte) (*qrCode, error) {
 	return q, nil
 }
 
-// qrCodewords: Daten im Byte-Modus mit Füllbytes, in Blöcke geteilt, mit Reed-Solomon, verschränkt.
+// qrCodewords: data in byte mode with pad bytes, split into blocks, with Reed-Solomon, interleaved.
 func qrCodewords(ver int, data, dst []byte) []byte {
 	spec := qrVersions[ver-1]
 	capacity := 0
@@ -206,7 +206,7 @@ func gfMul(x, y byte) byte {
 	return gfExp[int(gfLog[x])+int(gfLog[y])]
 }
 
-// rsDivisor: Generatorpolynom vom Grad deg, ohne den führenden Koeffizienten.
+// rsDivisor: generator polynomial of degree deg, without the leading coefficient.
 func rsDivisor(deg int) []byte {
 	r := make([]byte, deg)
 	r[deg-1] = 1
@@ -280,7 +280,7 @@ func (q *qrCode) drawFunctions(ver int) {
 			}
 		}
 	}
-	q.drawFormat(0) // reserviert die Felder, die echten Bits kommen nach der Maskenwahl
+	q.drawFormat(0) // reserves the fields, the real bits come after the mask is chosen
 	if ver >= 7 {
 		rem := ver
 		for range 12 {
@@ -295,9 +295,9 @@ func (q *qrCode) drawFunctions(ver int) {
 	}
 }
 
-// drawFormat schreibt Fehlerkorrekturstufe M (00) und Maske in beide Formatfelder.
+// drawFormat writes error correction level M (00) and the mask into both format fields.
 func (q *qrCode) drawFormat(mask int) {
-	data := mask // Stufe M hat die Bits 00
+	data := mask // level M has the bits 00
 	rem := data
 	for range 10 {
 		rem = rem<<1 ^ (rem>>9)*0x537
@@ -376,7 +376,7 @@ func linePenalty(r, rowMask uint64) int {
 	return p
 }
 
-// penalty bewertet eine Maske: lange Läufe, 2x2-Flächen, finderähnliche Muster, Hell-Dunkel-Verhältnis.
+// penalty scores a mask: long runs, 2x2 blocks, finder-like patterns, dark/light ratio.
 func (q *qrCode) penalty() int {
 	size := q.size
 	rowMask := (uint64(1) << size) - 1
@@ -413,8 +413,8 @@ func abs(x int) int {
 	return x
 }
 
-// String zeichnet den Code mit Halbblöcken: zwei Modulzeilen je Textzeile, schwarz auf weiß
-// (feste Farben, damit er auch in dunklen Terminals richtig herum lesbar ist), mit Ruhezone.
+// String draws the code with half blocks: two module rows per text line, black on white
+// (fixed colors, so it reads the right way round in dark terminals too), with a quiet zone.
 func (q *qrCode) String() string {
 	const quiet = 4
 	n := q.size + 2*quiet

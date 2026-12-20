@@ -1,4 +1,4 @@
-# Testwerte (erfundene Monero-Schlüssel) in monero_test.go
+# Test values (made-up Monero keys) in monero_test.go
 ccf5758d15931ebedae0ed940728f8acb80c24d5:monero_test.go:generic-api-key:408
 ccf5758d15931ebedae0ed940728f8acb80c24d5:monero_test.go:generic-api-key:409
 ccf5758d15931ebedae0ed940728f8acb80c24d5:monero_test.go:generic-api-key:410

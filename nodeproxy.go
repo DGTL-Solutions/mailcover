@@ -1,10 +1,10 @@
 package main
 
-// mailcover nodeproxy: TLS zum Monero-Node für monero-wallet-rpc. Die Wallet kann Zertifikate nur über
-// einen festen Fingerprint sicher prüfen, und der bricht bei jeder Erneuerung (Let's Encrypt: alle paar
-// Wochen). Mit CA-Datei prüft sie den Hostnamen nicht, dann reicht jedes gültige Zertifikat. Deshalb
-// spricht die Wallet unverschlüsselt mit diesem Proxy auf 127.0.0.1, und der baut TLS mit voller Prüfung
-// (System-CAs, Hostname) zur festen IP des Nodes auf.
+// mailcover nodeproxy: TLS to the Monero node for monero-wallet-rpc. The wallet can only verify certificates
+// securely via a pinned fingerprint, and that breaks on every renewal (Let's Encrypt: every few
+// weeks). With a CA file it does not check the hostname, so any valid certificate would do. That is why
+// the wallet talks plain text to this proxy on 127.0.0.1, and the proxy sets up TLS with full verification
+// (system CAs, hostname) to the node's fixed IP.
 
 import (
 	"context"
@@ -27,7 +27,7 @@ func cmdNodeProxy(args []string) error {
 	}
 	ip := net.ParseIP(args[2])
 	if ip == nil {
-		return fmt.Errorf("keine IP: %s", args[2])
+		return fmt.Errorf("not an IP: %s", args[2])
 	}
 	l, err := net.Listen("tcp", args[0])
 	if err != nil {
@@ -88,7 +88,7 @@ func (p *nodeProxy) handle(c net.Conn) error {
 		return err
 	}
 	defer t.Close()
-	// Hängt eine Seite, endet die Verbindung nach 10 Minuten ohne Daten
+	// If one side hangs, the connection ends after 10 minutes without data
 	idle := func(conns ...net.Conn) {
 		for _, x := range conns {
 			x.SetDeadline(time.Now().Add(10 * time.Minute))
@@ -111,7 +111,7 @@ func (p *nodeProxy) handle(c net.Conn) error {
 				break
 			}
 		}
-		// Halbes Schließen weiterreichen, sonst wartet die andere Seite
+		// Pass on the half-close, otherwise the other side keeps waiting
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 			cw.CloseWrite()
 		} else {

@@ -1,8 +1,8 @@
 package main
 
-// mailcover sync: der Client für Pull. Holt über das ssh des Systems (mit dessen Konfiguration und
-// known_hosts) die verschlüsselten Mails, entschlüsselt sie hier mit dem privaten Schlüssel, legt sie
-// in einen Maildir und löscht sie erst danach auf dem Server. Der Schlüssel verlässt den Rechner nie.
+// mailcover sync: the client for pull. Fetches the encrypted mails via the system's ssh (with its
+// configuration and known_hosts), decrypts them here with the private key, puts them into a Maildir
+// and only then deletes them on the server. The key never leaves the machine.
 
 import (
 	"archive/tar"
@@ -24,7 +24,7 @@ import (
 func cmdSync(args []string) error {
 	home, _ := os.UserHomeDir()
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
-	keyFile := fs.String("i", filepath.Join(home, ".ssh", "mailcover"), "privater ed25519-Schlüssel")
+	keyFile := fs.String("i", filepath.Join(home, ".ssh", "mailcover"), "private ed25519 key")
 	host := fs.String("host", "ssh.mailcover.de", "SSH-Host")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -42,7 +42,7 @@ func cmdSync(args []string) error {
 			return err
 		}
 	}
-	// Frisch angelegte Ordner müssen selbst sicher auf der Platte stehen, bevor etwas bestätigt wird
+	// Freshly created directories must themselves be safely on disk before anything is acknowledged
 	if err := syncDir(md); err != nil {
 		return err
 	}
@@ -53,8 +53,8 @@ func cmdSync(args []string) error {
 		return exec.Command("ssh", append([]string{"-i", *keyFile, "-o", "IdentitiesOnly=yes", *host}, cmd...)...)
 	}
 	total, failed := 0, 0
-	// Der Server liefert pro Runde alles, was da ist. Eine weitere Runde holt, was währenddessen
-	// ankam. Schluss, sobald eine Runde nichts Neues bringt, spätestens nach 10 Runden.
+	// The server delivers everything there is per round. Another round fetches what arrived in the
+	// meantime. Stop as soon as a round brings nothing new, after 10 rounds at the latest.
 	for round := 0; round < 10; round++ {
 		got, bad, err := syncRound(sshCmd("pull"), priv, md)
 		total += len(got)
@@ -81,8 +81,8 @@ func cmdSync(args []string) error {
 	return nil
 }
 
-// syncRound holt eine Runde. Zurück kommen die IDs, die sicher im Maildir liegen.
-// Gelöscht wird auf dem Server erst nach fsync von Datei und Verzeichnis.
+// syncRound fetches one round. It returns the IDs that are safely in the Maildir.
+// Deletion on the server happens only after fsync of file and directory.
 func syncRound(cmd *exec.Cmd, priv ed25519.PrivateKey, md string) (ids []string, bad int, err error) {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -136,13 +136,13 @@ func syncRound(cmd *exec.Cmd, priv ed25519.PrivateKey, md string) (ids []string,
 	}
 	if len(ids) > 0 {
 		if serr := syncDir(filepath.Join(md, "new")); serr != nil {
-			return nil, bad, serr // nichts bestätigen, beim nächsten Mal kommt es noch einmal
+			return nil, bad, serr // acknowledge nothing, it comes again next time
 		}
 	}
 	return ids, bad, err
 }
 
-// writeSynced schreibt in eine neue Datei mit eindeutigem Namen (zwei sync gleichzeitig stören sich nicht).
+// writeSynced writes to a new file with a unique name (two concurrent syncs do not interfere).
 func writeSynced(dir string, b []byte) (string, error) {
 	f, err := os.CreateTemp(dir, "mailcover-*")
 	if err != nil {
@@ -193,7 +193,7 @@ func loadEdKey(path string) (ed25519.PrivateKey, error) {
 	return nil, errNeedEd25519
 }
 
-// readPassphrase liest vom Terminal ohne Echo (stty, damit es bei Go-Stdlib bleibt).
+// readPassphrase reads from the terminal without echo (stty, to stay with the Go stdlib).
 func readPassphrase(prompt string) ([]byte, error) {
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {

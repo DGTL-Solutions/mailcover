@@ -1,7 +1,7 @@
 package main
 
-// Ausgehende Zustellung. Direkt an den MX des Ziels, nur mit TLS und gültigem Zertifikat.
-// Keine Warteschlange: Das Ergebnis geht noch in derselben Verbindung an den Absender zurück.
+// Outbound delivery. Directly to the target's MX, only with TLS and a valid certificate.
+// No queue: the result goes back to the sender within the same connection.
 
 import (
 	"bufio"
@@ -25,8 +25,8 @@ import (
 	"time"
 )
 
-// DeliveryError unterscheidet dauerhafte (5xx) und vorübergehende (4xx) Fehler.
-// Der Text geht nie an den Absender, weil er die Zieladresse verraten könnte.
+// DeliveryError distinguishes permanent (5xx) from temporary (4xx) failures.
+// The text never goes to the sender, because it could reveal the target address.
 type DeliveryError struct {
 	Permanent bool
 	Reason    string
@@ -39,21 +39,21 @@ func temp(format string, a ...any) error {
 }
 
 type Relay struct {
-	Hostname string // HELO-Name, z. B. mx.mailcover.de
-	Domain   string // für die Envelope-Absender b-…@Domain
+	Hostname string // HELO name, e.g. mx.mailcover.de
+	Domain   string // for the envelope senders b-…@Domain
 	Port     string
-	RootCAs  *x509.CertPool // nil = Systemzertifikate
+	RootCAs  *x509.CertPool // nil = system certificates
 	LookupMX func(ctx context.Context, domain string) ([]*net.MX, error)
 	Dial     func(ctx context.Context, network, addr string) (net.Conn, error)
-	STS      *STSCache     // nil = keine MTA-STS-Prüfung
-	Timeout  time.Duration // pro MX
-	MinRate  int           // Byte pro Sekunde, die ein Ziel nach den ersten 30 s mindestens annehmen muss
+	STS      *STSCache     // nil = no MTA-STS check
+	Timeout  time.Duration // per MX
+	MinRate  int           // bytes per second a target must accept at least after the first 30 s
 
 	mu   sync.Mutex
-	busy map[string]bool // MX-IPs mit laufender Zustellung, höchstens eine je IP
+	busy map[string]bool // MX IPs with a delivery in progress, at most one per IP
 }
 
-// NewRelay nutzt res für alle Namen (MX, A, MTA-STS). nil = Standard des Systems.
+// NewRelay uses res for all names (MX, A, MTA-STS). nil = system default.
 func NewRelay(hostname, domain string, res *net.Resolver) *Relay {
 	if res == nil {
 		res = net.DefaultResolver
@@ -81,7 +81,7 @@ func (r *Relay) Deliver(ctx context.Context, target string, msg []byte) error {
 	if r.STS != nil {
 		policy = r.STS.Get(ctx, domain)
 	}
-	var last error = temp("kein MX erreichbar")
+	var last error = temp("no MX reachable")
 	for _, h := range hosts {
 		if policy != nil && policy.Enforce && !policy.Match(h) {
 			continue
@@ -104,10 +104,10 @@ func (r *Relay) mxHosts(ctx context.Context, domain string) ([]string, error) {
 	if err != nil {
 		var dnsErr *net.DNSError
 		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
-			return []string{domain}, nil // implizierter MX (RFC 5321 5.1)
+			return []string{domain}, nil // implicit MX (RFC 5321 5.1)
 		}
 		if len(mxs) == 0 {
-			return nil, temp("MX-Abfrage fehlgeschlagen")
+			return nil, temp("MX lookup failed")
 		}
 	}
 	if len(mxs) == 0 {
@@ -118,7 +118,7 @@ func (r *Relay) mxHosts(ctx context.Context, domain string) ([]string, error) {
 	for _, mx := range mxs {
 		h := strings.TrimSuffix(strings.ToLower(mx.Host), ".")
 		if h == "" {
-			return nil, &DeliveryError{Permanent: true, Reason: "Null-MX, Domain nimmt keine Mails an"}
+			return nil, &DeliveryError{Permanent: true, Reason: "null MX, domain accepts no mail"}
 		}
 		hosts = append(hosts, h)
 	}
@@ -130,13 +130,13 @@ func (r *Relay) try(ctx context.Context, host, target string, msg []byte) error 
 	defer cancel()
 	conn, err := r.Dial(ctx, "tcp", net.JoinHostPort(host, r.Port))
 	if err != nil {
-		return temp("verbindung zu %s fehlgeschlagen", host)
+		return temp("connection to %s failed", host)
 	}
 	defer conn.Close()
-	// Eine Zustellung je MX-IP: Ein langsames Ziel bindet so nur einen Platz
+	// One delivery per MX IP: a slow target thus ties up only one slot
 	ip, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
 	if !r.claim(ip) {
-		return temp("%s ist gerade belegt", host)
+		return temp("%s is busy right now", host)
 	}
 	defer r.release(ip)
 	dl, _ := ctx.Deadline()
@@ -151,11 +151,11 @@ func (r *Relay) try(ctx context.Context, host, target string, msg []byte) error 
 		return classify(err)
 	}
 	if ok, _ := c.Extension("STARTTLS"); !ok {
-		return temp("%s bietet kein STARTTLS", host)
+		return temp("%s does not offer STARTTLS", host)
 	}
-	// Zertifikat muss gültig sein und zum MX-Namen passen. Kein Fallback auf Klartext.
+	// The certificate must be valid and match the MX name. No fallback to plaintext.
 	if err := c.StartTLS(&tls.Config{ServerName: host, RootCAs: r.RootCAs, MinVersion: tls.VersionTLS12}); err != nil {
-		return temp("TLS mit %s fehlgeschlagen", host)
+		return temp("TLS with %s failed", host)
 	}
 	if err := c.Mail(r.bounceAddress()); err != nil {
 		return classify(err)
@@ -168,7 +168,7 @@ func (r *Relay) try(ctx context.Context, host, target string, msg []byte) error 
 		return classify(err)
 	}
 	if _, err := w.Write(msg); err != nil {
-		return temp("schreiben fehlgeschlagen")
+		return temp("write failed")
 	}
 	if err := w.Close(); err != nil {
 		return classify(err)
@@ -196,7 +196,7 @@ func (r *Relay) release(ip string) {
 	r.mu.Unlock()
 }
 
-// paced bricht ab, wenn das Ziel nach 30 s weniger als rate Byte pro Sekunde annimmt.
+// paced aborts when the target accepts fewer than rate bytes per second after 30 s.
 type paced struct {
 	net.Conn
 	start   time.Time
@@ -218,7 +218,7 @@ func (p *paced) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// Envelope-Absender. Bounces an b-…@ nimmt mailcover an und verwirft sie.
+// Envelope sender. mailcover accepts bounces to b-…@ and discards them.
 func (r *Relay) bounceAddress() string {
 	return "b-" + newAliasLocal()[:12] + "@" + r.Domain
 }
@@ -228,10 +228,10 @@ func classify(err error) error {
 	if errors.As(err, &tp) {
 		return &DeliveryError{Permanent: tp.Code >= 500, Reason: strconv.Itoa(tp.Code)}
 	}
-	return temp("smtp-fehler")
+	return temp("smtp error")
 }
 
-// ---------- MTA-STS (RFC 8461), nur im RAM gecacht ----------
+// ---------- MTA-STS (RFC 8461), cached in RAM only ----------
 
 type STSPolicy struct {
 	Enforce bool
@@ -278,8 +278,8 @@ func NewSTSCache(res *net.Resolver) *STSCache {
 	}
 }
 
-// publicOnly verhindert Verbindungen zu eigenen oder privaten Adressen. MX- und A-Einträge bestimmt
-// der Absender-Empfänger, sie dürfen nicht auf 127.0.0.1, das LAN oder den Hoster zeigen.
+// publicOnly prevents connections to our own or private addresses. MX and A records are controlled
+// by the recipient chosen by the sender; they must not point to 127.0.0.1, the LAN or the hoster.
 func publicOnly(_, address string, _ syscall.RawConn) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
@@ -291,17 +291,17 @@ func publicOnly(_, address string, _ syscall.RawConn) error {
 	}
 	ip = ip.Unmap()
 	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-		return fmt.Errorf("%s ist keine öffentliche Adresse", ip)
+		return fmt.Errorf("%s is not a public address", ip)
 	}
 	for _, p := range specialNets {
 		if p.Contains(ip) {
-			return fmt.Errorf("%s ist keine öffentliche Adresse", ip)
+			return fmt.Errorf("%s is not a public address", ip)
 		}
 	}
 	return nil
 }
 
-// specialNets: nicht global erreichbar nach den IANA-Registern für besondere Adressen.
+// specialNets: not globally reachable according to the IANA special-purpose address registries.
 var specialNets = func() (out []netip.Prefix) {
 	for _, s := range []string{"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15",
 		"198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "::/128", "64:ff9b:1::/48", "100::/64",
@@ -311,7 +311,7 @@ var specialNets = func() (out []netip.Prefix) {
 	return
 }()
 
-// localResolver fragt nur den eigenen Resolver unter addr (z. B. Unbound auf 127.0.0.1:5353).
+// localResolver queries only our own resolver at addr (e.g. Unbound on 127.0.0.1:5353).
 func localResolver(addr string) *net.Resolver {
 	return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		var d net.Dialer
@@ -328,7 +328,7 @@ func (s *STSCache) Get(ctx context.Context, domain string) *STSPolicy {
 	}
 	fresh := s.fetch(ctx, domain)
 	if fresh == nil {
-		return p // abgelaufene Policy ist besser als keine (nil, wenn es nie eine gab)
+		return p // an expired policy is better than none (nil if there never was one)
 	}
 	p = fresh
 	s.mu.Lock()
@@ -365,12 +365,12 @@ func (s *STSCache) fetch(ctx context.Context, domain string) *STSPolicy {
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, 64*1024+1))
 	if err != nil || len(body) > 64*1024 {
-		return nil // zu groß oder abgebrochen: nicht als vollständig nehmen
+		return nil // too large or aborted: do not treat as complete
 	}
 	return parseSTS(bytes.NewReader(body), time.Now())
 }
 
-// parseSTS liest eine Policy nach RFC 8461 3.2. Unvollständig oder doppelt: nil.
+// parseSTS reads a policy per RFC 8461 3.2. Incomplete or duplicated: nil.
 func parseSTS(r io.Reader, now time.Time) *STSPolicy {
 	p := &STSPolicy{}
 	version, mode, maxAge := false, "", int64(-1)
@@ -384,7 +384,7 @@ func parseSTS(r io.Reader, now time.Time) *STSPolicy {
 		v = strings.TrimSpace(v)
 		k = strings.TrimSpace(k)
 		if k != "mx" && seen[k] {
-			return nil // doppelte Felder: lieber die alte Policy behalten
+			return nil // duplicate fields: better keep the old policy
 		}
 		seen[k] = true
 		switch k {
@@ -399,12 +399,12 @@ func parseSTS(r io.Reader, now time.Time) *STSPolicy {
 			p.MX = append(p.MX, v)
 		case "max_age":
 			if n, err := strconv.ParseInt(v, 10, 64); err == nil && n >= 0 && n <= 31557600 {
-				maxAge = n // RFC 8461: höchstens ein Jahr
+				maxAge = n // RFC 8461: at most one year
 			}
 		}
 	}
-	// RFC 8461 3.2: version, mode, max_age Pflicht, mx bei enforce und testing. Eine unvollständige
-	// (etwa abgeschnittene) Policy ersetzt die bisherige nicht.
+	// RFC 8461 3.2: version, mode, max_age required, mx for enforce and testing. An incomplete
+	// (e.g. truncated) policy does not replace the previous one.
 	if sc.Err() != nil || !version || maxAge < 0 ||
 		(mode != "enforce" && mode != "testing" && mode != "none") || (mode != "none" && len(p.MX) == 0) {
 		return nil
@@ -414,9 +414,9 @@ func parseSTS(r io.Reader, now time.Time) *STSPolicy {
 	return p
 }
 
-// retryTXT wiederholt eine TXT-Abfrage bei vorübergehenden Fehlern, bis ctx abläuft. Ein kalter
-// Resolver braucht für manche Namen länger als eine Runde des Go-Resolvers (zweimal 5 s), löst aber
-// im Hintergrund weiter auf: Der nächste Versuch kommt dann aus dem Cache.
+// retryTXT repeats a TXT query on temporary errors until ctx expires. A cold resolver
+// needs longer than one round of the Go resolver (twice 5 s) for some names, but keeps
+// resolving in the background: the next attempt is then served from the cache.
 func retryTXT(lookup TXTLookup) TXTLookup {
 	return func(ctx context.Context, name string) ([]string, error) {
 		for {

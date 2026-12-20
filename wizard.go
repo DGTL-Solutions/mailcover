@@ -1,8 +1,8 @@
 package main
 
-// Geführter Ablauf für "ssh ssh.mailcover.de" ohne Befehl im Terminal: Paket wählen, bezahlen,
-// auf die Bestätigungen warten, Adresse bestätigen, ersten Alias anlegen. Er ruft dieselben
-// Funktionen wie die einzelnen Befehle, mit denselben Grenzen. Gespeichert wird dabei nichts extra.
+// Guided flow for "ssh ssh.mailcover.de" without a command in a terminal: pick a package, pay,
+// wait for the confirmations, confirm an address, create the first alias. It calls the same
+// functions as the individual commands, with the same limits. Nothing extra is stored.
 
 import (
 	"context"
@@ -18,24 +18,24 @@ import (
 )
 
 const (
-	wizardMax    = 30               // gleichzeitige Assistenten, deutlich unter MaxConns
-	wizardPerKey = 2                // gleichzeitige Assistenten je IP (über Tor: je Schlüssel)
-	wizardTime   = time.Hour        // länger läuft keiner, auch nicht beim Warten auf die Zahlung
-	wizardIdle   = 15 * time.Minute // ohne Eingabe oder Fortschritt
+	wizardMax    = 30               // concurrent wizards, well below MaxConns
+	wizardPerKey = 2                // concurrent wizards per IP (over Tor: per key)
+	wizardTime   = time.Hour        // none runs longer, not even while waiting for payment
+	wizardIdle   = 15 * time.Minute // without input or progress
 )
 
-var errAbort = errors.New("abgebrochen")
+var errAbort = errors.New("aborted")
 
-// wizardPayPoll: so oft fragt der Assistent die Wallets, während er auf die Zahlung wartet.
+// wizardPayPoll: how often the wizard asks the wallets while it waits for the payment.
 var wizardPayPoll = 15 * time.Second
 
-// tty ist ein Kanal mit Pseudo-Terminal beim Client. Der Client schickt dann jede Taste einzeln
-// und zeigt nichts selbst an: Echo, Löschen und Zeilenenden macht der Server.
-// Nach end bricht jede Eingabe und jedes Warten ab, und die Verbindung wird nicht mehr verlängert.
+// tty is a channel with a pseudo-terminal on the client. The client then sends each key separately
+// and displays nothing itself: echo, backspace and line endings are done by the server.
+// After end every input and every wait aborts, and the connection is no longer extended.
 type tty struct {
 	ch   ssh.Channel
 	in   chan byte
-	done chan struct{} // zu, wenn der Assistent fertig ist: der Lese-Goroutine nicht mehr blockieren
+	done chan struct{} // closed when the wizard is done: the read goroutine must not block anymore
 	end  time.Time
 	ext  func(time.Duration)
 }
@@ -67,20 +67,20 @@ func newTTY(ch ssh.Channel, extend func(time.Duration), end time.Time) *tty {
 	return t
 }
 
-// close beendet die Lese-Goroutine, auch wenn der Client weiter schickt.
+// close stops the read goroutine, even if the client keeps sending.
 func (t *tty) close() { close(t.done) }
 
-// extend verlängert die Verbindung, höchstens bis end.
+// extend extends the connection, at most until end.
 func (t *tty) extend(d time.Duration) { t.ext(min(d, time.Until(t.end))) }
 
 func (t *tty) expired() bool { return !time.Now().Before(t.end) }
 
-// say schreibt Text, Zeilenenden als CRLF.
+// say writes text, line endings as CRLF.
 func (t *tty) say(s string) {
 	t.ch.Write([]byte(strings.ReplaceAll(s, "\n", "\r\n")))
 }
 
-// ask liest eine Zeile mit Echo. Strg-C, Strg-D oder Ende der Verbindung: errAbort.
+// ask reads a line with echo. Ctrl-C, Ctrl-D or end of connection: errAbort.
 func (t *tty) ask(prompt string) (string, error) {
 	t.say(prompt)
 	var line []byte
@@ -121,7 +121,7 @@ func (t *tty) ask(prompt string) (string, error) {
 	}
 }
 
-// skipEscape überliest eine Steuerfolge wie die Pfeiltasten (ESC [ … Endzeichen).
+// skipEscape skips a control sequence such as the arrow keys (ESC [ … final byte).
 func (t *tty) skipEscape() {
 	for i := 0; i < 8; i++ {
 		select {
@@ -135,8 +135,8 @@ func (t *tty) skipEscape() {
 	}
 }
 
-// wait dreht einen Spinner mit label, bis poll fertig meldet. poll läuft sofort und dann alle every.
-// Strg-C oder q bricht ab.
+// wait spins a spinner with label until poll reports done. poll runs immediately and then every every.
+// Ctrl-C or q aborts.
 func (t *tty) wait(every time.Duration, poll func() (label string, done bool)) error {
 	frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 	label, done := poll()
@@ -185,7 +185,7 @@ var (
 	wizardsBy = map[string]int{}
 )
 
-// wizardSlot belegt einen Platz, global und je limitKey. Die Rückgabe gibt ihn frei, nil: kein Platz.
+// wizardSlot takes a slot, globally and per limitKey. The returned func frees it, nil: no slot.
 func wizardSlot(limitKey string) func() {
 	if wizards.Add(1) > wizardMax {
 		wizards.Add(-1)
@@ -208,7 +208,7 @@ func wizardSlot(limitKey string) func() {
 	}
 }
 
-// wizard führt durch Kauf, Bestätigung und den ersten Alias und zeigt danach ein Menü.
+// wizard guides through purchase, confirmation and the first alias, and then shows a menu.
 func (d *SSHD) wizard(ch ssh.Channel, extend func(time.Duration), pub []byte, limitKey string) {
 	t := newTTY(ch, extend, time.Now().Add(wizardTime))
 	defer t.close()
@@ -218,7 +218,7 @@ func (d *SSHD) wizard(ch ssh.Channel, extend func(time.Duration), pub []byte, li
 		return
 	}
 	defer free()
-	t.extend(wizardIdle + time.Minute) // erst mit Platz: Abgewiesene enden nach den üblichen 30 s
+	t.extend(wizardIdle + time.Minute) // only once we have a slot: rejected ones end after the usual 30 s
 	t.say("\n" + ansiBold + "mailcover" + ansiReset + "  email aliases we know nothing about\n\n")
 	skipVerify := false
 	for !t.expired() {
@@ -306,7 +306,7 @@ func (d *SSHD) wizBuy(t *tty, pub []byte, head string) error {
 		}
 		out, code := d.redeem(pub, q.voucher)
 		if code != 0 {
-			return out, false // etwa: zu wenig, den Rest an dieselbe Adresse
+			return out, false // e.g.: too little, send the rest to the same address
 		}
 		result = out
 		return "", true
@@ -327,7 +327,7 @@ func (d *SSHD) wizVerify(t *tty, pub []byte, acct [32]byte) error {
 	}
 	before := addrCount(a)
 	for {
-		// Vor jedem Token: gehört der Schlüssel noch zu diesem Konto (revoke während der Sitzung)?
+		// Before each token: does the key still belong to this account (revoke during the session)?
 		if s, err := d.DB.Whoami(pub); err != nil || !s.Has || s.Acct != acct {
 			return errAbort
 		}
@@ -352,7 +352,7 @@ Nothing else in the subject. The text does not matter.
 				return "", true
 			}
 			if !d.Codes.HasVerify(token) {
-				// Das Token ist weg, bevor die Adresse eingetragen ist (der Hash ist absichtlich langsam)
+				// The token is gone before the address is stored (the hash is slow on purpose)
 				for range 20 {
 					time.Sleep(250 * time.Millisecond)
 					if a, ok := d.DB.Account(acct); ok && addrCount(a) > before {
