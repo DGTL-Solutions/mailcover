@@ -55,20 +55,29 @@ Ohne unser Programm: `ssh … pull > m.tar`, entpacken, `age -d -i ~/.ssh/mailco
 ### `mailcover sync` installieren und prüfen
 
 Fertige Programme für Linux und macOS (amd64, arm64) liegen bei jedem
-[Release](https://github.com/DGTL-Solutions/mailcover/releases). Vor dem Ausführen prüfen, dass sie aus
-genau diesem Repo und Tag gebaut wurden ([cosign](https://docs.sigstore.dev/cosign/system_config/installation/)):
+[Release](https://github.com/DGTL-Solutions/mailcover/releases). Vor dem Ausführen prüfen, dass die
+Prüfsummen vom Release-Workflow genau dieses Tags und Commits signiert sind
+([cosign](https://docs.sigstore.dev/cosign/system_config/installation/)). Schlägt ein Schritt fehl, bricht
+der Block ab und installiert nichts:
 
 ```bash
-v=v2.0.0; f=mailcover-darwin-arm64
+v=v2.0.3; f=mailcover-darwin-arm64
+(set -eu
+c=$(git ls-remote https://github.com/DGTL-Solutions/mailcover "refs/tags/$v^{}" | cut -f1)
 for x in $f SHA256SUMS SHA256SUMS.sigstore.json; do
   curl -fsSLO https://github.com/DGTL-Solutions/mailcover/releases/download/$v/$x
 done
 cosign verify-blob --bundle SHA256SUMS.sigstore.json \
   --certificate-identity "https://github.com/DGTL-Solutions/mailcover/.github/workflows/release.yml@refs/tags/$v" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-github-workflow-sha "$c" SHA256SUMS
 shasum -a 256 -c --ignore-missing SHA256SUMS
-install -m 0755 $f ~/.local/bin/mailcover
+install -m 0755 $f ~/.local/bin/mailcover && echo "$v geprüft und installiert")
 ```
+
+Die Sigstore-Signatur zeigt, dass der Workflow dieses Repos den Tag gebaut hat. Wer einen Tag pushen kann,
+bekommt sie auch. Die VM verlangt deshalb zusätzlich die GPG-Signatur des Owners am Tag; am sichersten ist,
+selbst zu bauen und zu vergleichen.
 
 Oder selbst bauen, gleiches Ergebnis Byte für Byte: `TARGETS=darwin/arm64 ./deploy/release.sh`
 (braucht Go, die Version steht in `go.mod`).
