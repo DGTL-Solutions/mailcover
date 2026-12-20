@@ -115,13 +115,14 @@ type Pay struct {
 // 20 Sekunden alt ist unschädlich: Eine Zahlung zählt ohnehin erst nach 3 Bestätigungen, etwa 6 Minuten.
 const viewFor = 20 * time.Second
 
-// walletView ist eine Abfrage beider Wallets: Höhen und alle Zahlungen seit since.
+// walletView ist eine Abfrage beider Wallets: Höhen und die übereinstimmenden Zahlungen seit since.
 type walletView struct {
-	at   time.Time
-	done chan struct{} // zu, sobald hs, ps und err feststehen
-	hs   [2]uint64
-	ps   [2][]Payment
-	err  error
+	at        time.Time
+	done      chan struct{} // zu, sobald hs, agreed, confirmed und err feststehen
+	hs        [2]uint64
+	agreed    []Payment // ab 1 Bestätigung (für Progress)
+	confirmed []Payment // ab minConf Bestätigungen (Anfang von agreed, für Check)
+	err       error
 }
 
 // wallets liefert eine Abfrage, die höchstens viewFor alt ist. Eine gescheiterte wird nicht aufbewahrt.
@@ -152,26 +153,56 @@ func (v *walletView) failed() bool {
 }
 
 // fetch läuft ohne den Kontext der Sitzung, die sie anstößt: Bricht die ab, bekommen die anderen
-// Wartenden trotzdem ihre Antwort.
+// Wartenden trotzdem ihre Antwort. Beide Wallets werden gleichzeitig gefragt.
 func (v *walletView) fetch(ws [2]*Wallet) {
 	defer close(v.done)
 	ctx, cancel := context.WithTimeout(context.Background(), viewFor)
 	defer cancel()
-	for i, w := range ws {
-		if v.hs[i], v.err = w.Height(ctx); v.err != nil {
-			return
-		}
+	if v.err = runBoth(ctx, func(ctx context.Context, i int) error {
+		var err error
+		v.hs[i], err = ws[i].Height(ctx)
+		return err
+	}); v.err != nil {
+		return
 	}
 	// Doppelt so weit zurück wie die Frist, damit eine alte erste Zahlung sicher auffällt
 	since, lo := uint64(0), min(v.hs[0], v.hs[1])
 	if back := uint64(2 * redeemDays * blocksPerDay); lo > back {
 		since = lo - back
 	}
-	for i, w := range ws {
-		if v.ps[i], v.err = w.Payments(ctx, since); v.err != nil {
-			return
-		}
+	var ps [2][]Payment
+	if v.err = runBoth(ctx, func(ctx context.Context, i int) error {
+		var err error
+		ps[i], err = ws[i].Payments(ctx, since)
+		return err
+	}); v.err != nil {
+		return
 	}
+	v.agreed = agreed(ps[0], ps[1], v.hs[0], v.hs[1], 1)
+	n := 0
+	for n < len(v.agreed) && lo-v.agreed[n].Height >= minConf {
+		n++
+	}
+	v.confirmed = v.agreed[:n]
+}
+
+// runBoth ruft fn für beide Wallets gleichzeitig auf. Beim ersten Fehler wird die andere abgebrochen.
+func runBoth(ctx context.Context, fn func(context.Context, int) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var firstErr error
+	var once sync.Once
+	var wg sync.WaitGroup
+	for i := range 2 {
+		wg.Go(func() {
+			if err := fn(ctx, i); err != nil {
+				once.Do(func() { firstErr = err })
+				cancel()
+			}
+		})
+	}
+	wg.Wait()
+	return firstErr
 }
 
 // Quote erzeugt einen Gutschein mit Zahladresse und Betrag. Gespeichert wird nichts.
@@ -217,12 +248,12 @@ func (p *Pay) Check(ctx context.Context, voucher string, now time.Time) (uint32,
 	if !ok {
 		return 0, 0, errVoucher
 	}
-	hs, ps, err := p.scan(ctx)
+	v, err := p.scan(ctx)
 	if err != nil {
 		return 0, 0, err
 	}
-	lo := min(hs[0], hs[1])
-	sum, first := paidFor(agreed(ps[0], ps[1], hs[0], hs[1], minConf), paymentID(voucher))
+	lo := min(v.hs[0], v.hs[1])
+	sum, first := paidFor(v.confirmed, paymentID(voucher))
 	if sum == 0 {
 		return 0, 0, errNotPaid
 	}
@@ -239,34 +270,34 @@ func (p *Pay) Check(ctx context.Context, voucher string, now time.Time) (uint32,
 	return pkg, sum, nil
 }
 
-// scan liefert Höhe und Zahlungseingänge beider Wallets, aus der geteilten Abfrage (siehe viewFor).
-func (p *Pay) scan(ctx context.Context) (hs [2]uint64, ps [2][]Payment, err error) {
+// scan liefert die geteilte Abfrage beider Wallets (siehe viewFor), wenn keine hinterherhängt.
+func (p *Pay) scan(ctx context.Context) (*walletView, error) {
 	if p.Wallets[0] == nil || p.Wallets[1] == nil {
-		return hs, ps, errNotReady
+		return nil, errNotReady
 	}
 	v, err := p.wallets(ctx)
 	if err != nil {
-		return hs, ps, errNotReady
+		return nil, errNotReady
 	}
 	// Hängt eine Wallet hinterher (ihr Node ist ausgefallen), fehlen ihr neue Zahlungen und die Frist
 	// stünde still. Dann „nicht bereit“, nie „nicht bezahlt“.
 	if max(v.hs[0], v.hs[1])-min(v.hs[0], v.hs[1]) > maxLag {
-		return hs, ps, errNotReady
+		return nil, errNotReady
 	}
-	return v.hs, v.ps, nil
+	return v, nil
 }
 
 // Progress sagt, wie weit die Zahlung zu einem Gutschein ist: 0 = noch in keinem Block,
 // sonst die Bestätigungen der jüngsten Zahlung, die beide Wallets gleich sehen. Nur zur Anzeige,
 // gültig wird ein Gutschein allein über Check.
 func (p *Pay) Progress(ctx context.Context, voucher string) (uint64, error) {
-	hs, ps, err := p.scan(ctx)
+	v, err := p.scan(ctx)
 	if err != nil {
 		return 0, err
 	}
-	lo, id := min(hs[0], hs[1]), paymentID(voucher)
+	lo, id := min(v.hs[0], v.hs[1]), paymentID(voucher)
 	var conf uint64
-	for _, x := range agreed(ps[0], ps[1], hs[0], hs[1], 1) {
+	for _, x := range v.agreed {
 		if x.PaymentID == id && (conf == 0 || lo-x.Height < conf) {
 			conf = lo - x.Height
 		}

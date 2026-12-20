@@ -236,49 +236,14 @@ func (w *Wallet) Payments(ctx context.Context, since uint64) ([]Payment, error) 
 		return nil, err
 	}
 
-	var in struct {
-		Transfers []struct {
-			Amount       uint64     `json:"amount"`
-			TxHash       string     `json:"tx_hash"`
-			Pubkey       string     `json:"pubkey"`
-			BlockHeight  uint64     `json:"block_height"`
-			SubaddrIndex rpcSubaddr `json:"subaddr_index"`
-		} `json:"transfers"`
-	}
-	req = map[string]any{"transfer_type": "all", "account_index": 0, "subaddr_indices": []uint32{0}}
-	if err := w.call(ctx, "incoming_transfers", req, &in); err != nil {
-		return nil, err
-	}
 	type outs struct {
 		keys   []string
 		sum    uint64
 		height uint64
 		bad    bool
 	}
-	byTx := map[string]*outs{}
-	for _, t := range in.Transfers {
-		if t.SubaddrIndex != (rpcSubaddr{}) {
-			continue
-		}
-		tx, ok := hex32(t.TxHash)
-		if !ok {
-			continue
-		}
-		o := byTx[tx]
-		if o == nil {
-			o = &outs{height: t.BlockHeight}
-			byTx[tx] = o
-		}
-		key, ok := hex32(t.Pubkey)
-		s, carry := bits.Add64(o.sum, t.Amount, 0)
-		if !ok || carry != 0 || t.BlockHeight != o.height {
-			o.bad = true
-		}
-		o.keys = append(o.keys, key)
-		o.sum = s
-	}
-
 	var ps []Payment
+	var byTx map[string]*outs
 	for _, p := range bulk.Payments {
 		// Nur Hauptadresse (integrierte Adressen), nur ohne Sperrfrist, nur mit 8-Byte-ID.
 		if p.UnlockTime != 0 || p.Amount == 0 || p.BlockHeight == 0 || p.SubaddrIndex != (rpcSubaddr{}) {
@@ -292,13 +257,62 @@ func (w *Wallet) Payments(ctx context.Context, since uint64) ([]Payment, error) 
 		if !ok {
 			continue
 		}
-		pay := Payment{PaymentID: pid, TxHash: tx, Amount: p.Amount, Height: p.BlockHeight}
-		if o := byTx[tx]; o != nil && !o.bad && o.sum == p.Amount && o.height == p.BlockHeight {
-			keys := append([]string(nil), o.keys...)
-			sort.Strings(keys)
-			pay.OutKey = strings.Join(keys, ",")
+		ps = append(ps, Payment{PaymentID: pid, TxHash: tx, Amount: p.Amount, Height: p.BlockHeight})
+		if byTx == nil {
+			byTx = make(map[string]*outs, len(bulk.Payments))
 		}
-		ps = append(ps, pay)
+		byTx[tx] = nil
+	}
+
+	var in struct {
+		Transfers []struct {
+			Amount       uint64     `json:"amount"`
+			TxHash       string     `json:"tx_hash"`
+			Pubkey       string     `json:"pubkey"`
+			BlockHeight  uint64     `json:"block_height"`
+			SubaddrIndex rpcSubaddr `json:"subaddr_index"`
+		} `json:"transfers"`
+	}
+	req = map[string]any{"transfer_type": "all", "account_index": 0, "subaddr_indices": []uint32{0}}
+	if err := w.call(ctx, "incoming_transfers", req, &in); err != nil {
+		return nil, err
+	}
+	if len(byTx) > 0 {
+		for _, t := range in.Transfers {
+			if t.SubaddrIndex != (rpcSubaddr{}) {
+				continue
+			}
+			tx, ok := hex32(t.TxHash)
+			if !ok {
+				continue
+			}
+			o, needed := byTx[tx]
+			if !needed {
+				continue
+			}
+			if o == nil {
+				o = &outs{height: t.BlockHeight}
+				byTx[tx] = o
+			}
+			key, ok := hex32(t.Pubkey)
+			s, carry := bits.Add64(o.sum, t.Amount, 0)
+			if !ok || carry != 0 || t.BlockHeight != o.height {
+				o.bad = true
+			}
+			o.keys = append(o.keys, key)
+			o.sum = s
+		}
+		for i := range ps {
+			p := &ps[i]
+			if o := byTx[p.TxHash]; o != nil && !o.bad && o.sum == p.Amount && o.height == p.Height {
+				if len(o.keys) == 1 {
+					p.OutKey = o.keys[0]
+				} else if len(o.keys) > 1 {
+					sort.Strings(o.keys)
+					p.OutKey = strings.Join(o.keys, ",")
+				}
+			}
+		}
 	}
 	return ps, nil
 }
@@ -323,13 +337,35 @@ func shortPaymentID(s string) (pid [8]byte, ok bool) {
 	return pid, pid != [8]byte{}
 }
 
-// hex32 prüft 32 Byte Hex und gibt die Kleinschreibung zurück.
+// hex32 prüft 32 Byte Hex und gibt die Kleinschreibung zurück, ohne Kopie, wenn sie schon klein ist.
 func hex32(s string) (string, bool) {
-	b, err := hex.DecodeString(s)
-	if err != nil || len(b) != 32 {
+	if len(s) != 64 {
 		return "", false
 	}
-	return hex.EncodeToString(b), true
+	upper := false
+	for i := range 64 {
+		c := s[i]
+		if c >= '0' && c <= '9' || c >= 'a' && c <= 'f' {
+			continue
+		}
+		if c >= 'A' && c <= 'F' {
+			upper = true
+			continue
+		}
+		return "", false
+	}
+	if !upper {
+		return s, true
+	}
+	var b [64]byte
+	for i := range 64 {
+		c := s[i]
+		if c >= 'A' && c <= 'F' {
+			c += 'a' - 'A'
+		}
+		b[i] = c
+	}
+	return string(b[:]), true
 }
 
 func (w *Wallet) call(ctx context.Context, method string, params, out any) error {
@@ -364,12 +400,9 @@ func (w *Wallet) call(ctx context.Context, method string, params, out any) error
 		if err != nil {
 			return fmt.Errorf("wallet rpc %s: %w", method, err)
 		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, walletMaxBody+1))
-		resp.Body.Close()
-		if err != nil {
-			return fmt.Errorf("wallet rpc %s: %w", method, err)
-		}
 		if resp.StatusCode == http.StatusUnauthorized {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+			resp.Body.Close()
 			// Erste Anfrage, abgelaufene Nonce oder neu gestartete Wallet: neue Challenge, einmal.
 			if fresh || w.User == "" {
 				w.dg = nil
@@ -383,33 +416,104 @@ func (w *Wallet) call(ctx context.Context, method string, params, out any) error
 			w.dg, w.nc, fresh = dg, 0, true
 			continue
 		}
-		if int64(len(data)) > walletMaxBody {
-			return fmt.Errorf("wallet rpc %s: antwort zu groß", method)
-		}
 		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
 			return fmt.Errorf("wallet rpc %s: http %d", method, resp.StatusCode)
 		}
-		var env struct {
-			Result json.RawMessage `json:"result"`
-			Error  *struct {
-				Code    int    `json:"code"`
-				Message string `json:"message"`
-			} `json:"error"`
+		err = decodeRPC(resp.Body, method, out)
+		resp.Body.Close()
+		return err
+	}
+}
+
+// decodeRPC liest eine JSON-RPC-Antwort in einem Durchgang: höchstens walletMaxBody, genau ein Objekt,
+// ein gemeldeter Fehler geht vor, ein fehlendes oder leeres Ergebnis ist ein Fehler.
+func decodeRPC(r io.Reader, method string, out any) error {
+	lr := &io.LimitedReader{R: r, N: walletMaxBody + 1}
+	dec := json.NewDecoder(lr)
+	wrap := func(err error) error {
+		if lr.N == 0 {
+			return fmt.Errorf("wallet rpc %s: antwort zu groß", method)
 		}
-		if err := json.Unmarshal(data, &env); err != nil {
-			return fmt.Errorf("wallet rpc %s: %w", method, err)
+		return fmt.Errorf("wallet rpc %s: %w", method, err)
+	}
+	expectEOF := func() error {
+		if _, err := dec.Token(); err != io.EOF {
+			if err == nil {
+				err = errors.New("unexpected trailing JSON")
+			}
+			return wrap(err)
 		}
-		if env.Error != nil {
-			return fmt.Errorf("wallet rpc %s: fehler %d: %s", method, env.Error.Code, env.Error.Message)
-		}
-		if len(env.Result) == 0 || string(env.Result) == "null" {
-			return fmt.Errorf("wallet rpc %s: ergebnis fehlt", method)
-		}
-		if err := json.Unmarshal(env.Result, out); err != nil {
-			return fmt.Errorf("wallet rpc %s: %w", method, err)
+		if lr.N == 0 {
+			return fmt.Errorf("wallet rpc %s: antwort zu groß", method)
 		}
 		return nil
 	}
+	tok, err := dec.Token()
+	if err != nil {
+		return wrap(err)
+	}
+	if tok == nil {
+		if err := expectEOF(); err != nil {
+			return err
+		}
+		return fmt.Errorf("wallet rpc %s: ergebnis fehlt", method)
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return wrap(fmt.Errorf("unexpected JSON token %v", tok))
+	}
+	var rpcErr *struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+	var haveResult bool
+	var discard json.RawMessage
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return wrap(err)
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return wrap(fmt.Errorf("unexpected JSON key %v", keyTok))
+		}
+		switch key {
+		case "result":
+			if rpcErr != nil {
+				if err := dec.Decode(&discard); err != nil {
+					return wrap(err)
+				}
+				continue
+			}
+			res := out
+			if err := dec.Decode(&res); err != nil {
+				return wrap(err)
+			}
+			haveResult = res != nil
+		case "error":
+			rpcErr = nil
+			if err := dec.Decode(&rpcErr); err != nil {
+				return wrap(err)
+			}
+		default:
+			if err := dec.Decode(&discard); err != nil {
+				return wrap(err)
+			}
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return wrap(err)
+	}
+	if err := expectEOF(); err != nil {
+		return err
+	}
+	if rpcErr != nil {
+		return fmt.Errorf("wallet rpc %s: fehler %d: %s", method, rpcErr.Code, rpcErr.Message)
+	}
+	if !haveResult {
+		return fmt.Errorf("wallet rpc %s: ergebnis fehlt", method)
+	}
+	return nil
 }
 
 // ---------- HTTP-Digest (RFC 7616, qop=auth) ----------

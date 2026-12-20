@@ -679,3 +679,556 @@ func TestProgressWalletBehind(t *testing.T) {
 		t.Fatalf("%v, erwartet errNotReady", err)
 	}
 }
+
+func TestProgressAndCheckConfirmationSplit(t *testing.T) {
+	fa, wa := newFakeWallet(t)
+	fb, wb := newFakeWallet(t)
+	const price uint64 = 15_000_000_000
+
+	vPending := "g20-" + randB32(16)
+	vReady := "g20-" + randB32(16)
+	pidPending := paymentID(vPending)
+	pidReady := paymentID(vReady)
+
+	fa.height, fb.height = 1000, 1000
+	// txA at 997 (3 confs = minConf, keyA), txB at 999 (1 conf, keyB), txC at 999 (1 conf, duplicate keyA).
+	bulk := "[" + strings.Join([]string{
+		bulkJSON(hex.EncodeToString(pidReady[:]), txA, price, 997, 0, 0),
+		bulkJSON(hex.EncodeToString(pidPending[:]), txB, price, 999, 0, 0),
+		bulkJSON(hex.EncodeToString(pidPending[:]), txC, price, 998, 0, 0),
+	}, ",") + "]"
+	trans := "[" + strings.Join([]string{
+		transferJSON(txA, keyA, price, 997),
+		transferJSON(txB, keyB, price, 999),
+		transferJSON(txC, keyA, price, 998), // shares OutKey with earlier txA -> must be dropped
+	}, ",") + "]"
+	fa.payments, fb.payments = bulk, bulk
+	fa.trans, fb.trans = trans, trans
+
+	p := &Pay{
+		Prices:  Prices{Now: map[uint32]uint64{20: price}},
+		Wallets: [2]*Wallet{wa, wb},
+	}
+	ctx := ctx5(t)
+	now := time.Now()
+
+	// vReady has 3 confs: Check succeeds and Progress reports 3.
+	if pkg, sum, err := p.Check(ctx, vReady, now); err != nil || pkg != 20 || sum != price {
+		t.Fatalf("Check(ready): pkg=%d sum=%d err=%v", pkg, sum, err)
+	}
+	if conf, err := p.Progress(ctx, vReady); err != nil || conf != 3 {
+		t.Fatalf("Progress(ready): conf=%d err=%v", conf, err)
+	}
+	// vPending has only 1 conf (txB at 999; txC at 998 is dropped by OutKey dedup): Check returns errNotPaid, Progress returns 1.
+	if _, _, err := p.Check(ctx, vPending, now); err != errNotPaid {
+		t.Fatalf("Check(pending): got %v, want errNotPaid", err)
+	}
+	if conf, err := p.Progress(ctx, vPending); err != nil || conf != 1 {
+		t.Fatalf("Progress(pending): conf=%d err=%v", conf, err)
+	}
+}
+
+var hex32Sink string
+
+func TestHex32(t *testing.T) {
+	if got, ok := hex32(txA); !ok || got != txA {
+		t.Fatalf("lowercase: got %q, %v", got, ok)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		var ok bool
+		hex32Sink, ok = hex32(txA)
+		if !ok {
+			t.Fatal("expected valid hex32")
+		}
+	}); allocs != 0 {
+		t.Fatalf("lowercase hex32 allocated %.1f times, want 0", allocs)
+	}
+
+	upper := strings.ToUpper(txA)
+	if got, ok := hex32(upper); !ok || got != txA {
+		t.Fatalf("uppercase: got %q, %v", got, ok)
+	}
+	mixed := upper[:32] + txA[32:]
+	if got, ok := hex32(mixed); !ok || got != txA {
+		t.Fatalf("mixed: got %q, %v", got, ok)
+	}
+
+	for _, bad := range []string{
+		"",
+		txA[:63],
+		txA + "0",
+		"/" + txA[1:],
+		":" + txA[1:],
+		"@" + txA[1:],
+		"G" + txA[1:],
+		"`" + txA[1:],
+		"g" + txA[1:],
+		txA[:63] + " ",
+	} {
+		if got, ok := hex32(bad); ok || got != "" {
+			t.Errorf("hex32(%q) = %q, %v; want invalid", bad, got, ok)
+		}
+	}
+}
+
+func TestWalletCallEdgeCases(t *testing.T) {
+	var mu sync.Mutex
+	status := http.StatusOK
+	body := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		st, b := status, body
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(st)
+		io.WriteString(w, b)
+	}))
+	t.Cleanup(srv.Close)
+	w := &Wallet{URL: srv.URL, HTTP: srv.Client()}
+	ctx := ctx5(t)
+
+	set := func(st int, b string) {
+		mu.Lock()
+		status, body = st, b
+		mu.Unlock()
+	}
+
+	for _, tc := range []struct {
+		name    string
+		status  int
+		body    string
+		wantErr string
+	}{
+		{"missing result", http.StatusOK, `{"id":"0","jsonrpc":"2.0"}`, "ergebnis fehlt"},
+		{"null result", http.StatusOK, `{"id":"0","jsonrpc":"2.0","result":null}`, "ergebnis fehlt"},
+		{"top-level null", http.StatusOK, `null`, "ergebnis fehlt"},
+		{"rpc error", http.StatusOK, `{"id":"0","jsonrpc":"2.0","error":{"code":-13,"message":"No wallet file"}}`, "fehler -13: No wallet file"},
+		{"rpc error with null result before", http.StatusOK, `{"id":"0","jsonrpc":"2.0","result":null,"error":{"code":-13,"message":"No wallet file"}}`, "fehler -13: No wallet file"},
+		{"rpc error with null result after", http.StatusOK, `{"id":"0","jsonrpc":"2.0","error":{"code":-13,"message":"No wallet file"},"result":null}`, "fehler -13: No wallet file"},
+		{"trailing garbage", http.StatusOK, `{"id":"0","jsonrpc":"2.0","result":{"height":1}} trailing`, "wallet rpc get_height:"},
+		{"http 500", http.StatusInternalServerError, `error`, "http 500"},
+	} {
+		set(tc.status, tc.body)
+		var out struct {
+			Height *uint64 `json:"height"`
+		}
+		err := w.call(ctx, "get_height", struct{}{}, &out)
+		if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Errorf("%s: got %v, want substring %q", tc.name, err, tc.wantErr)
+		}
+	}
+
+	// Null error with valid result succeeds.
+	set(http.StatusOK, `{"id":"0","jsonrpc":"2.0","error":null,"result":{"height":42}}`)
+	var out struct {
+		Height *uint64 `json:"height"`
+	}
+	if err := w.call(ctx, "get_height", struct{}{}, &out); err != nil || out.Height == nil || *out.Height != 42 {
+		t.Fatalf("null error + valid result: out=%+v err=%v", out, err)
+	}
+
+	// Exact walletMaxBody boundary: equal succeeds, +1 fails.
+	oldMax := walletMaxBody
+	t.Cleanup(func() { walletMaxBody = oldMax })
+	exact := `{"id":"0","jsonrpc":"2.0","result":{"height":7}}`
+	walletMaxBody = int64(len(exact))
+	set(http.StatusOK, exact)
+	out.Height = nil
+	if err := w.call(ctx, "get_height", struct{}{}, &out); err != nil || out.Height == nil || *out.Height != 7 {
+		t.Fatalf("exact max body: out=%+v err=%v", out, err)
+	}
+	set(http.StatusOK, exact+" ")
+	if err := w.call(ctx, "get_height", struct{}{}, &out); err == nil || !strings.Contains(err.Error(), "zu groß") {
+		t.Fatalf("max body + 1: got %v, want zu groß", err)
+	}
+}
+
+func TestWalletPaymentsHistoricalAndEdgeCases(t *testing.T) {
+	f, w := newFakeWallet(t)
+	long := pidX + strings.Repeat("0", 48)
+	f.payments = "[" + strings.Join([]string{
+		bulkJSON(long, txA, 500, 1000, 0, 0),
+		bulkJSON(long, txB, 300, 1001, 0, 0),
+		bulkJSON(long, txC, 400, 1002, 0, 0),
+		bulkJSON(long, txD, 200, 1003, 0, 0),
+		bulkJSON(long, txE, 100, 1004, 0, 0),
+		bulkJSON(long, txF, 600, 1005, 0, 0),
+	}, ",") + "]"
+
+	trans := make([]string, 0, 210)
+	for i := range 200 {
+		trans = append(trans, transferJSON(fmt.Sprintf("9%063x", i+1), fmt.Sprintf("8%063x", i+1), 999, uint64(500+i)))
+	}
+	// txA: uppercase tx_hash and pubkey in incoming_transfers must match and lowercase.
+	trans = append(trans, transferJSON(strings.ToUpper(txA), strings.ToUpper(keyA), 500, 1000))
+	// txB: two outputs out of key order must sort to keyB,keyC.
+	trans = append(trans,
+		transferJSON(txB, keyC, 100, 1001),
+		transferJSON(txB, keyB, 200, 1001),
+	)
+	// txC: mismatched block_height across outputs -> empty OutKey.
+	trans = append(trans,
+		transferJSON(txC, keyA, 200, 1002),
+		transferJSON(txC, keyB, 200, 1009),
+	)
+	// txD: one invalid pubkey -> empty OutKey.
+	trans = append(trans,
+		transferJSON(txD, keyA, 100, 1003),
+		transferJSON(txD, "zz", 100, 1003),
+	)
+	// txE: uint64 sum overflow -> empty OutKey.
+	trans = append(trans,
+		transferJSON(txE, keyA, ^uint64(0), 1004),
+		transferJSON(txE, keyB, 101, 1004),
+	)
+	// txF: transfer on non-zero subaddress -> ignored, empty OutKey.
+	trans = append(trans, fmt.Sprintf(`{"amount":600,"block_height":1005,"pubkey":"%s","subaddr_index":{"major":0,"minor":1},"tx_hash":"%s"}`, keyD, txF))
+	f.trans = "[" + strings.Join(trans, ",") + "]"
+
+	ps, err := w.Payments(ctx5(t), 900)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pid [8]byte
+	hex.Decode(pid[:], []byte(pidX))
+	want := []Payment{
+		{PaymentID: pid, TxHash: txA, Amount: 500, Height: 1000, OutKey: keyA},
+		{PaymentID: pid, TxHash: txB, Amount: 300, Height: 1001, OutKey: keyB + "," + keyC},
+		{PaymentID: pid, TxHash: txC, Amount: 400, Height: 1002, OutKey: ""},
+		{PaymentID: pid, TxHash: txD, Amount: 200, Height: 1003, OutKey: ""},
+		{PaymentID: pid, TxHash: txE, Amount: 100, Height: 1004, OutKey: ""},
+		{PaymentID: pid, TxHash: txF, Amount: 600, Height: 1005, OutKey: ""},
+	}
+	if fmt.Sprint(ps) != fmt.Sprint(want) {
+		t.Fatalf("\n got %v\nwant %v", ps, want)
+	}
+
+	// Empty bulk.Payments must still call incoming_transfers.
+	f.payments = "[]"
+	f.mu.Lock()
+	before := f.calls["incoming_transfers"]
+	f.mu.Unlock()
+	ps, err = w.Payments(ctx5(t), 900)
+	if err != nil || len(ps) != 0 {
+		t.Fatalf("empty bulk: ps=%v err=%v", ps, err)
+	}
+	f.mu.Lock()
+	after := f.calls["incoming_transfers"]
+	f.mu.Unlock()
+	if after != before+1 {
+		t.Fatalf("incoming_transfers calls: got %d, want %d", after, before+1)
+	}
+}
+
+func TestPayCheckParallelCancelAndRace(t *testing.T) {
+	v := "g20-" + randB32(16)
+	vpid := paymentID(v)
+	pidHex := hex.EncodeToString(vpid[:])
+	const price uint64 = 15_000_000_000
+
+	// Phase 1: failure in wallet 0 during get_height cancels slow wallet 1 (and proves parallel start).
+	t.Run("height_cancel", func(t *testing.T) {
+		started := make(chan struct{})
+		canceled := make(chan struct{}, 1)
+		stop := make(chan struct{})
+		srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			select {
+			case <-started:
+			case <-r.Context().Done():
+				return
+			case <-stop:
+				return
+			}
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}))
+		srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			close(started)
+			select {
+			case <-r.Context().Done():
+				select {
+				case canceled <- struct{}{}:
+				default:
+				}
+			case <-stop:
+			}
+		}))
+		t.Cleanup(srvA.Close)
+		t.Cleanup(srvB.Close)
+		t.Cleanup(func() { close(stop) })
+
+		p := &Pay{
+			Prices:  Prices{Now: map[uint32]uint64{20: price}},
+			Wallets: [2]*Wallet{{URL: srvA.URL, HTTP: srvA.Client()}, {URL: srvB.URL, HTTP: srvB.Client()}},
+		}
+		start := time.Now()
+		if _, _, err := p.Check(ctx5(t), v, time.Now()); err != errNotReady {
+			t.Fatalf("got %v, want errNotReady", err)
+		}
+		if d := time.Since(start); d > 2*time.Second {
+			t.Fatalf("Check took %v, expected fast cancellation", d)
+		}
+		select {
+		case <-canceled:
+		case <-time.After(2 * time.Second):
+			t.Fatal("sibling wallet request was not canceled")
+		}
+	})
+
+	// Phase 2: failure in Payments cancels sibling, failed view is not reused, then concurrent checks pass -race.
+	t.Run("payments_cancel_and_concurrent_cache", func(t *testing.T) {
+		var mu sync.Mutex
+		failPayments := true
+		started := make(chan struct{})
+		canceled := make(chan struct{}, 1)
+		stop := make(chan struct{})
+
+		payBody := fmt.Sprintf(`{"id":"0","jsonrpc":"2.0","result":{"payments":[%s]}}`, bulkJSON(pidHex, txA, price, 990, 0, 0))
+		transBody := fmt.Sprintf(`{"id":"0","jsonrpc":"2.0","result":{"transfers":[%s]}}`, transferJSON(txA, keyA, price, 990))
+		heightBody := `{"id":"0","jsonrpc":"2.0","result":{"height":1000}}`
+
+		handler := func(isA bool) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Method string `json:"method"`
+				}
+				json.NewDecoder(r.Body).Decode(&req)
+				io.Copy(io.Discard, r.Body)
+				w.Header().Set("Content-Type", "application/json")
+				if req.Method == "get_height" {
+					io.WriteString(w, heightBody)
+					return
+				}
+				mu.Lock()
+				failing := failPayments
+				mu.Unlock()
+				if failing {
+					if isA {
+						select {
+						case <-started:
+						case <-r.Context().Done():
+							return
+						case <-stop:
+							return
+						}
+						http.Error(w, "boom", http.StatusInternalServerError)
+						return
+					}
+					close(started)
+					select {
+					case <-r.Context().Done():
+						select {
+						case canceled <- struct{}{}:
+						default:
+						}
+					case <-stop:
+					}
+					return
+				}
+				if req.Method == "get_bulk_payments" {
+					io.WriteString(w, payBody)
+					return
+				}
+				io.WriteString(w, transBody)
+			}
+		}
+		srvA := httptest.NewServer(handler(true))
+		srvB := httptest.NewServer(handler(false))
+		t.Cleanup(srvA.Close)
+		t.Cleanup(srvB.Close)
+		t.Cleanup(func() { close(stop) })
+
+		p := &Pay{
+			Prices:  Prices{Now: map[uint32]uint64{20: price}},
+			Wallets: [2]*Wallet{{URL: srvA.URL, HTTP: srvA.Client()}, {URL: srvB.URL, HTTP: srvB.Client()}},
+		}
+		ctx := ctx5(t)
+		if _, _, err := p.Check(ctx, v, time.Now()); err != errNotReady {
+			t.Fatalf("failing Check: got %v, want errNotReady", err)
+		}
+		select {
+		case <-canceled:
+		case <-time.After(2 * time.Second):
+			t.Fatal("sibling wallet Payments request was not canceled")
+		}
+
+		// Recover wallets: failed view must not be reused.
+		mu.Lock()
+		failPayments = false
+		mu.Unlock()
+
+		var wg sync.WaitGroup
+		now := time.Now()
+		for i := range 32 {
+			wg.Go(func() {
+				if i%2 == 0 {
+					pkg, sum, err := p.Check(ctx, v, now)
+					if err != nil || pkg != 20 || sum != price {
+						t.Errorf("paid Check: pkg=%d sum=%d err=%v", pkg, sum, err)
+					}
+				} else {
+					if _, _, err := p.Check(ctx, "g20-"+randB32(16), now); err != errNotPaid {
+						t.Errorf("unpaid Check: got %v, want errNotPaid", err)
+					}
+				}
+			})
+		}
+		wg.Wait()
+	})
+}
+
+// ---------- Benchmarks ----------
+
+func newBenchWallet(b *testing.B, nHist, nRecent int, delay time.Duration) (*Wallet, string, uint64) {
+	b.Helper()
+	const height uint64 = 3200000
+	const price uint64 = 15_000_000_000
+
+	voucher := "g20-" + b32.EncodeToString(make([]byte, 16))
+	vpid := paymentID(voucher)
+	targetPID := hex.EncodeToString(vpid[:]) + strings.Repeat("0", 48)
+
+	var payBuf, transBuf strings.Builder
+	payBuf.WriteString(`{"id":"0","jsonrpc":"2.0","result":{"payments":[`)
+	transBuf.WriteString(`{"id":"0","jsonrpc":"2.0","result":{"transfers":[`)
+
+	for i := range nHist {
+		if i > 0 {
+			transBuf.WriteByte(',')
+		}
+		tx := fmt.Sprintf("1%063x", i+1)
+		key := fmt.Sprintf("2%063x", i+1)
+		transBuf.WriteString(transferJSON(tx, key, price, 3000000+uint64(i)))
+	}
+	for i := range nRecent {
+		if i > 0 {
+			payBuf.WriteByte(',')
+		}
+		if nHist > 0 || i > 0 {
+			transBuf.WriteByte(',')
+		}
+		tx := fmt.Sprintf("a%063x", i+1)
+		key := fmt.Sprintf("b%063x", i+1)
+		pid := fmt.Sprintf("%016x", i+1) + strings.Repeat("0", 48)
+		if i == nRecent-1 {
+			pid = targetPID
+		}
+		h := height - uint64(minConf) - uint64(i)
+		payBuf.WriteString(bulkJSON(pid, tx, price, h, 0, 0))
+		transBuf.WriteString(transferJSON(tx, key, price, h))
+	}
+	payBuf.WriteString(`]}}`)
+	transBuf.WriteString(`]}}`)
+
+	heightResp := fmt.Appendf(nil, `{"id":"0","jsonrpc":"2.0","result":{"height":%d}}`, height)
+	payResp := []byte(payBuf.String())
+	transResp := []byte(transBuf.String())
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Method string `json:"method"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if delay > 0 {
+			t := time.NewTimer(delay)
+			select {
+			case <-t.C:
+			case <-r.Context().Done():
+				t.Stop()
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch req.Method {
+		case "get_height":
+			w.Write(heightResp)
+		case "get_bulk_payments":
+			w.Write(payResp)
+		case "incoming_transfers":
+			w.Write(transResp)
+		default:
+			http.Error(w, "unknown method", http.StatusBadRequest)
+		}
+	}))
+	b.Cleanup(srv.Close)
+	return &Wallet{URL: srv.URL, HTTP: srv.Client()}, voucher, price
+}
+
+func benchmarkWalletPayments(b *testing.B, nHist, nRecent int) {
+	w, _, _ := newBenchWallet(b, nHist, nRecent, 0)
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		ps, err := w.Payments(ctx, 3100000)
+		if err != nil || len(ps) != nRecent {
+			b.Fatalf("Payments: len=%d err=%v", len(ps), err)
+		}
+	}
+}
+
+func BenchmarkWalletPayments100(b *testing.B) {
+	benchmarkWalletPayments(b, 100, 20)
+}
+
+func BenchmarkWalletPayments5000(b *testing.B) {
+	benchmarkWalletPayments(b, 5000, 20)
+}
+
+func BenchmarkPayCheckCold2Wallets1000(b *testing.B) {
+	wa, voucher, price := newBenchWallet(b, 1000, 20, 2*time.Millisecond)
+	wb, _, _ := newBenchWallet(b, 1000, 20, 2*time.Millisecond)
+	prices := Prices{Now: map[uint32]uint64{20: price}}
+	ctx := context.Background()
+	now := time.Now()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		p := &Pay{Prices: prices, Wallets: [2]*Wallet{wa, wb}}
+		pkg, sum, err := p.Check(ctx, voucher, now)
+		if err != nil || pkg != 20 || sum != price {
+			b.Fatalf("Check: pkg=%d sum=%d err=%v", pkg, sum, err)
+		}
+	}
+}
+
+func BenchmarkPayCheckCached1000(b *testing.B) {
+	wa, voucher, price := newBenchWallet(b, 1000, 200, 0)
+	wb, _, _ := newBenchWallet(b, 1000, 200, 0)
+	p := &Pay{Prices: Prices{Now: map[uint32]uint64{20: price}}, Wallets: [2]*Wallet{wa, wb}}
+	ctx := context.Background()
+	now := time.Now()
+	if pkg, sum, err := p.Check(ctx, voucher, now); err != nil || pkg != 20 || sum != price {
+		b.Fatalf("warmup Check: pkg=%d sum=%d err=%v", pkg, sum, err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		pkg, sum, err := p.Check(ctx, voucher, now)
+		if err != nil || pkg != 20 || sum != price {
+			b.Fatalf("Check: pkg=%d sum=%d err=%v", pkg, sum, err)
+		}
+	}
+}
+
+func BenchmarkPayProgressCached1000(b *testing.B) {
+	wa, voucher, price := newBenchWallet(b, 1000, 200, 0)
+	wb, _, _ := newBenchWallet(b, 1000, 200, 0)
+	p := &Pay{Prices: Prices{Now: map[uint32]uint64{20: price}}, Wallets: [2]*Wallet{wa, wb}}
+	ctx := context.Background()
+	if conf, err := p.Progress(ctx, voucher); err != nil || conf < minConf {
+		b.Fatalf("warmup Progress: conf=%d err=%v", conf, err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		conf, err := p.Progress(ctx, voucher)
+		if err != nil || conf < minConf {
+			b.Fatalf("Progress: conf=%d err=%v", conf, err)
+		}
+	}
+}
