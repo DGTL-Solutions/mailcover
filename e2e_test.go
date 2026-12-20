@@ -421,9 +421,9 @@ func TestRateLimit(t *testing.T) {
 	db, key := newTestDB(t)
 	alias, _ := db.AdminAlias(key, "x@example.org", "")
 	alias2, _ := db.AdminAlias(key, "x@example.org", "")
-	s := &Server{Domain: "mailcover.test", PerHour: 3, PerTarget: 4, DB: db, Codes: NewCodes()}
+	s := &Server{Domain: "mailcover.test", PerHour: 3, DB: db, Codes: NewCodes()}
 	s.init()
-	deliver := func(a string) { s.hourly.add("a:"+a+"@mailcover.test", 1); s.hourly.add("t:x@example.org", 1) }
+	deliver := func(a string) { s.hourly.add("a:"+a+"@mailcover.test", 1) }
 	for i := 0; i < 3; i++ {
 		if _, _, _, _, _, ok := s.route(alias + "@mailcover.test"); !ok {
 			t.Fatalf("Mail %d abgelehnt", i+1)
@@ -436,13 +436,9 @@ func TestRateLimit(t *testing.T) {
 	if code, _, _, _, _, ok := s.route(alias + "@mailcover.test"); ok || code != 451 {
 		t.Fatalf("Mail 4: ok=%v code=%d, erwartet 451", ok, code)
 	}
-	// Grenze je Zieladresse greift auch über einen anderen Alias
+	// The limit is per alias: another alias with the same target stays open
 	if _, _, _, _, _, ok := s.route(alias2 + "@mailcover.test"); !ok {
 		t.Fatal("zweiter Alias abgelehnt")
-	}
-	deliver(alias2)
-	if code, _, _, _, _, ok := s.route(alias2 + "@mailcover.test"); ok || code != 451 {
-		t.Fatalf("Zieladresse: ok=%v code=%d, erwartet 451", ok, code)
 	}
 }
 

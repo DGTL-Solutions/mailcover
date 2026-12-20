@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net"
 	"net/smtp"
@@ -215,5 +216,126 @@ func TestSessionAfterMailMayPause(t *testing.T) {
 	io.WriteString(w, message)
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// slowRelay delivers after delay and reports each start on started.
+type slowRelay struct {
+	delay   time.Duration
+	started chan string
+}
+
+func (r *slowRelay) Deliver(ctx context.Context, target string, msg []byte) error {
+	select {
+	case r.started <- target:
+	default:
+	}
+	select {
+	case <-time.After(r.delay):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// send sends one mail to alias and returns the time from the end of the data to the reply.
+func send(t *testing.T, c *smtp.Client, alias string) (time.Duration, error) {
+	t.Helper()
+	if err := c.Mail("shop@amazon.example"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Rcpt(alias + "@mailcover.test"); err != nil {
+		return 0, err
+	}
+	w, err := c.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.WriteString(w, message)
+	start := time.Now()
+	err = w.Close()
+	return time.Since(start), err
+}
+
+// A sender who knows two aliases must not see from the reply time whether they share a target:
+// while a mail to A is being delivered, B must answer just as fast, wherever B forwards to.
+func TestDeliveryTimeHidesSharedTarget(t *testing.T) {
+	const delay = 500 * time.Millisecond
+	relay := &slowRelay{delay: delay, started: make(chan string, 1)}
+	r := setup(t, &fakeMX{}, func(s *Server) { s.Relay = relay })
+	same, err := r.srv.DB.AdminAlias(r.key, "geheim@target.test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := r.srv.DB.AdminAlias(r.key, "anders@target.test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := func(b string) time.Duration {
+		a := r.dialFrom(t, "192.0.2.1")
+		defer a.Close()
+		done := make(chan error, 1)
+		go func() { _, err := send(t, a, r.alias); done <- err }()
+		select { // A is being delivered
+		case <-relay.started:
+		case err := <-done:
+			t.Fatalf("A before delivery: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("A not being delivered")
+		}
+		c := r.dialFrom(t, "198.51.100.7")
+		defer c.Close()
+		d, err := send(t, c, b)
+		if err != nil {
+			t.Fatalf("B: %v", err)
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("A: %v", err)
+		}
+		return d
+	}
+	dSame, dOther := probe(same), probe(other)
+	t.Logf("reply for B while A is delivered: same target %v, other target %v", dSame, dOther)
+	// Without a dependency both are delay plus a few ms. A fifth of the delivery time is far above the
+	// noise and far below what waiting for A adds (almost a whole delivery).
+	if diff := (dSame - dOther).Abs(); diff > delay/5 {
+		t.Fatalf("same target %v, other target %v: difference %v reveals the shared target", dSame, dOther, diff)
+	}
+}
+
+// Someone who knows several aliases of a target and fills them up to the limit must not see from RCPT
+// to another alias whether it has the same target. Only the per-alias limit applies.
+func TestRcptLimitHidesSharedTarget(t *testing.T) {
+	r := setup(t, &fakeMX{}, func(s *Server) { s.Relay = &slowRelay{started: make(chan string, 1)} })
+	aliases := []string{r.alias}
+	for len(aliases) < 7 {
+		a, err := r.srv.DB.AdminAlias(r.key, "geheim@target.test", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		aliases = append(aliases, a)
+	}
+	// The hourly window must not roll over during the test
+	if left := time.Until(time.Now().Truncate(time.Hour).Add(time.Hour)); left < 10*time.Second {
+		time.Sleep(left + 100*time.Millisecond)
+	}
+	c := dialTLS(t, r.addr)
+	defer c.Close()
+	per := 50                       // default PerHour
+	for _, a := range aliases[:6] { // 6 × 50 = 300 to the same target
+		for i := 0; i < per; i++ {
+			if _, err := send(t, c, a); err != nil {
+				t.Fatalf("mail %d to %s: %v", i+1, a, err)
+			}
+		}
+	}
+	if err := c.Mail("shop@amazon.example"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Rcpt(aliases[0] + "@mailcover.test"); code(err) != 451 {
+		t.Fatalf("per-alias limit: %v, want 451", err)
+	}
+	if err := c.Rcpt(aliases[6] + "@mailcover.test"); err != nil {
+		t.Fatalf("unused alias with the same target: %v", err)
 	}
 }
