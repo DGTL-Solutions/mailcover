@@ -10,7 +10,7 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>WFCommentActionText</key>
-				<string>mailcover: creates a new alias address that forwards to your real address. The alias is copied to the clipboard.</string>
+				<string>mailcover: makes a new alias that forwards to your confirmed address and copies it.</string>
 			</dict>
 		</dict>
 		<dict>
@@ -19,7 +19,7 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>UUID</key>
-				<string>4D75C775-1B20-4848-A79E-95BCF515419E</string>
+				<string>5A0C17FD-62C6-5449-A669-CAAE03FFB072</string>
 				<key>WFTextActionText</key>
 				<string>you@example.com</string>
 			</dict>
@@ -30,11 +30,11 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>UUID</key>
-				<string>90494081-EBE7-4CF8-B8AB-5F6C2CEEE4C1</string>
+				<string>FF2B4CB3-66C9-5DA9-B5E1-156935AC3A07</string>
 				<key>WFSSHAuthenticationType</key>
 				<string>SSH Key</string>
 				<key>WFSSHHost</key>
-				<string>mx.mailcover.de</string>
+				<string>ssh.mailcover.de</string>
 				<key>WFSSHPort</key>
 				<string>22</string>
 				<key>WFSSHScript</key>
@@ -48,7 +48,7 @@
 								<key>OutputName</key>
 								<string>Text</string>
 								<key>OutputUUID</key>
-								<string>4D75C775-1B20-4848-A79E-95BCF515419E</string>
+								<string>5A0C17FD-62C6-5449-A669-CAAE03FFB072</string>
 								<key>Type</key>
 								<string>ActionOutput</string>
 							</dict>
@@ -60,7 +60,7 @@
 					<string>WFTextTokenString</string>
 				</dict>
 				<key>WFSSHUser</key>
-				<string>mcuser</string>
+				<string>mailcover</string>
 			</dict>
 		</dict>
 		<dict>
@@ -75,7 +75,7 @@
 						<key>OutputName</key>
 						<string>Shell Script Result</string>
 						<key>OutputUUID</key>
-						<string>90494081-EBE7-4CF8-B8AB-5F6C2CEEE4C1</string>
+						<string>FF2B4CB3-66C9-5DA9-B5E1-156935AC3A07</string>
 						<key>Type</key>
 						<string>ActionOutput</string>
 					</dict>
@@ -100,7 +100,7 @@
 								<key>OutputName</key>
 								<string>Shell Script Result</string>
 								<key>OutputUUID</key>
-								<string>90494081-EBE7-4CF8-B8AB-5F6C2CEEE4C1</string>
+								<string>FF2B4CB3-66C9-5DA9-B5E1-156935AC3A07</string>
 								<key>Type</key>
 								<string>ActionOutput</string>
 							</dict>
@@ -139,7 +139,7 @@
 			<key>ParameterKey</key>
 			<string>WFTextActionText</string>
 			<key>Text</key>
-			<string>Which real email address should your aliases forward to?</string>
+			<string>Which confirmed address should new aliases forward to?</string>
 		</dict>
 	</array>
 	<key>WFWorkflowInputContentItemClasses</key>

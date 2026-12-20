@@ -1,5 +1,5 @@
 # Common tasks. `make check` runs what CI runs.
-.PHONY: build test race lint vuln check release verify
+.PHONY: build test race lint vuln check release verify shortcuts
 
 build:
 	CGO_ENABLED=0 go build -trimpath -o mailcover ./cmd/mailcover
@@ -28,3 +28,7 @@ release:
 # Rebuild a tagged release and compare it with GitHub: make verify TAG=v2.0.5
 verify:
 	deploy/release.sh --check $(TAG)
+
+# Apple Shortcuts for the website: plist sources in deploy/ios, signed files in site/dl (macOS, signed into iCloud)
+shortcuts:
+	python3 deploy/ios/build.py --sign
