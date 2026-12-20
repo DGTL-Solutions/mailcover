@@ -2,17 +2,18 @@
 # öffentlichen Log Rekor), als GitHub-Release veröffentlichen. Dieser Workflow hat keinen Zugang zum Server.
 # Die VM holt sich das Release selbst, prüft die Tag-Signatur des Owners und diese Sigstore-Signatur und
 # baut aus dem Quelltext nach. Nur wenn ihr Build byte-gleich ist, spielt sie ihn ein (deploy/fcos/mc-update).
+# Zwei Jobs: Tests und Build laufen ohne id-token, signiert wird nur im zweiten Job, der nichts ausführt
+# außer cosign und gh.
 name: release
 on:
   push:
     tags: ["v*"]
 permissions: {}
 jobs:
-  release:
+  build:
     runs-on: ubuntu-24.04
     permissions:
-      contents: write # Release anlegen
-      id-token: write # Sigstore ohne eigenen Schlüssel
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,10 +25,29 @@ jobs:
           cache: false
       - run: go vet ./... && go test -count=1 ./...
       - run: deploy/release.sh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # Release anlegen
+      id-token: write # Sigstore ohne eigenen Schlüssel
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
       - env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes "Commit $GITHUB_SHA. Prüfen: siehe README, Abschnitt Releases."
+          gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes "Commit $GITHUB_SHA. Prüfen: siehe README, Abschnitt mailcover sync installieren und prüfen."

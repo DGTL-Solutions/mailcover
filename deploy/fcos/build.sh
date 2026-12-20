@@ -12,7 +12,8 @@
 # und prüft Zertifikat und Hostnamen, die Wallet spricht nur mit dem Proxy.
 #
 # RELEASE_FPR: Nur Tags, die dieser Schlüssel signiert hat, spielt die VM ein. Der öffentliche Schlüssel
-# wird aus dem lokalen gpg exportiert und kommt in die Ignition, nicht ins Repo.
+# wird aus dem lokalen gpg exportiert und kommt in die Ignition. Die VM nimmt nicht die Kopie für Nutzer
+# in deploy/release-key.asc, sonst könnte jeder mit Schreibrecht am Repo den Schlüssel tauschen.
 #
 # Ergebnis im Ausgabeordner (Standard: deploy/fcos/out): mailcover.bu (ausgefüllt) und mailcover.ign.
 # Ein Programm kommt nicht mit: Die VM holt sich beim ersten Start das neueste Release (mc-update).
