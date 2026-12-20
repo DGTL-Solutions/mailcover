@@ -1,4 +1,4 @@
-# Reproduzierbarer Build: gleiche Quelle + gleiches Basis-Image = bitgleiche Datei
+# Reproducible build: same source + same base image = bit-identical file
 FROM golang:1.27-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -7,7 +7,7 @@ COPY *.go ./
 RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o /out/mailcover . \
  && mkdir -p /out/data && chown 65532:65532 /out/data && chmod 700 /out/data
 
-# Nur das Programm und die CA-Zertifikate. Keine Shell, kein Paketmanager, keine libc.
+# Only the binary and the CA certificates. No shell, no package manager, no libc.
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/mailcover /mailcover

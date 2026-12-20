@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fake für curl: Release-Dateien gibt es nur für Tags mit dem Merkmal assets. SHA256SUMS passt zum Build
-# des git-Fakes, außer bei badhash.
+# Fake for curl: release files exist only for tags with the feature assets. SHA256SUMS matches the build
+# of the git fake, except with badhash.
 . "$(dirname "$0")/lib.sh"
 out=
 for ((i=1; i<=$#; i++)); do [ "${!i}" = -o ] && { j=$((i+1)); out=${!j}; }; done

@@ -1,9 +1,9 @@
-# Release aus einem Tag v*: testen, reproduzierbar bauen, SHA256SUMS über Sigstore signieren (Eintrag im
-# öffentlichen Log Rekor), als GitHub-Release veröffentlichen. Dieser Workflow hat keinen Zugang zum Server.
-# Die VM holt sich das Release selbst, prüft die Tag-Signatur des Owners und diese Sigstore-Signatur und
-# baut aus dem Quelltext nach. Nur wenn ihr Build byte-gleich ist, spielt sie ihn ein (deploy/fcos/mc-update).
-# Zwei Jobs: Tests und Build laufen ohne id-token, signiert wird nur im zweiten Job, der nichts ausführt
-# außer cosign und gh.
+# Release from a tag v*: test, build reproducibly, sign SHA256SUMS via Sigstore (entry in the
+# public Rekor log), publish as a GitHub release. This workflow has no access to the server.
+# The VM fetches the release itself, checks the owner's tag signature and this Sigstore signature, and
+# rebuilds from source. Only if its build is byte-identical does it install it (deploy/fcos/mc-update).
+# Two jobs: tests and build run without id-token, signing happens only in the second job, which runs
+# nothing except cosign and gh.
 name: release
 on:
   push:
@@ -36,8 +36,8 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     permissions:
-      contents: write # Release anlegen
-      id-token: write # Sigstore ohne eigenen Schlüssel
+      contents: write # create the release
+      id-token: write # Sigstore without our own key
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -50,4 +50,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes "Commit $GITHUB_SHA. Prüfen: siehe README, Abschnitt mailcover sync installieren und prüfen."
+          gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes "Commit $GITHUB_SHA. Verify: see README, section Install and verify mailcover sync."

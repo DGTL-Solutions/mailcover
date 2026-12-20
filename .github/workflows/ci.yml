@@ -1,4 +1,4 @@
-# Tests bei jedem Push und Pull Request. Keine Geheimnisse, keine Schreibrechte.
+# Tests on every push and pull request. No secrets, no write permissions.
 name: ci
 on:
   push:

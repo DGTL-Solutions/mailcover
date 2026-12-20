@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fake für podman: Der Go-Container führt sein Skript direkt auf dem Host aus (mit den Fakes für git und
-# gpg), cosign besteht nur für Tags mit dem Merkmal sigstore.
+# Fake for podman: the Go container runs its script directly on the host (with the fakes for git and
+# gpg), cosign passes only for tags with the feature sigstore.
 . "$(dirname "$0")/lib.sh"
 args=("$@"); vol=; img=
 for ((i=0; i<${#args[@]}; i++)); do

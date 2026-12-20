@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# mc-update: holt das neueste Release und spielt es ein, nur wenn alles stimmt. Läuft als root per Timer.
+# mc-update: fetches the newest release and installs it, only if everything checks out. Runs as root via timer.
 #
-#   mc-update               neuestes Release prüfen und einspielen (Timer, alle 15 Minuten); fällt ein Tag
-#                           durch, kommt der nächstältere dran, solange er neuer ist als das installierte
-#   mc-update <tag>         genau dieses Release (nur neuer als das installierte, außer mit --force)
-#   mc-update --rollback    zurück auf das vorige Programm
-#   mc-update --status      installiert, vorher, abgelehnt, unsigniert
+#   mc-update               check and install the newest release (timer, every 15 minutes); if a tag
+#                           fails, the next older one is tried, as long as it is newer than the installed one
+#   mc-update <tag>         exactly this release (only newer than the installed one, unless --force)
+#   mc-update --rollback    back to the previous binary
+#   mc-update --status      installed, previous, rejected, unsigned
 #
-# Bedingungen, alle müssen erfüllt sein:
-#   1. Der Tag ist vom Owner signiert (GPG, Fingerprint fest in /etc/mailcover/release-fpr).
-#   2. SHA256SUMS des GitHub-Releases ist über Sigstore signiert, und zwar vom Release-Workflow genau
-#      dieses Tags in genau diesem Repo; der Eintrag steht im öffentlichen Log Rekor.
-#   3. Die VM baut selbst aus dem signierten Tag, mit fester Go-Version im festen Container, und bekommt
-#      denselben SHA-256 wie im Release.
-# Danach: Programm tauschen, Dienst neu starten, Banner auf 25 und 22 prüfen. Kommt er nicht hoch, geht es
-# automatisch zurück auf das vorige Programm, und der Tag wird nie wieder versucht.
-# Ein kompromittiertes CI allein bringt so nichts auf den Server (Punkt 1 und 3), ein gestohlener
-# GitHub-Zugang auch nicht (Punkt 1), und alles, was läuft, steht öffentlich im Log (Punkt 2).
+# Conditions, all must be met:
+#   1. The tag is signed by the owner (GPG, fingerprint fixed in /etc/mailcover/release-fpr).
+#   2. SHA256SUMS of the GitHub release is signed via Sigstore, namely by the release workflow of exactly
+#      this tag in exactly this repo; the entry is in the public Rekor log.
+#   3. The VM builds the signed tag itself, with a fixed Go version in a fixed container, and gets
+#      the same SHA-256 as in the release.
+# Then: swap the binary, restart the service, check the banners on 25 and 22. If it does not come up, it
+# automatically goes back to the previous binary, and the tag is never tried again.
+# A compromised CI alone thus gets nothing onto the server (points 1 and 3), nor does a stolen
+# GitHub login (point 1), and everything that runs is public in the log (point 2).
 set -Eeuo pipefail
 REPO=$(cat /etc/mailcover/release-repo 2>/dev/null || echo DGTL-Solutions/mailcover)
 FPR=$(tr -d ' \n' </etc/mailcover/release-fpr)
@@ -30,14 +30,14 @@ touch "$ST/bad" "$ST/unsigned"
 log() { echo "mc-update: $*" >&2; }
 installed() { cat "$ST/installed" 2>/dev/null || echo none; }
 
-# Timer und Handaufruf nie gleichzeitig
+# Timer and manual run never at the same time
 exec 9>"$ST/lock"
-flock -w 1800 9 || { log "läuft schon"; exit 0; }
+flock -w 1800 9 || { log "already running"; exit 0; }
 
-# Brach ein Update zwischen Tausch und Gesundheitsprüfung ab (Absturz, Neustart), zurück auf das vorige
+# If an update was cut off between swap and health check (crash, reboot), go back to the previous one
 if [ -f "$ST/pending" ] && [[ "${1:-}" != --* ]]; then
   read -r ptag pcur <"$ST/pending"
-  log "$ptag: Update wurde unterbrochen, zurück auf $pcur"
+  log "$ptag: update was interrupted, back to $pcur"
   [ -x "$BIN.prev" ] && mv -f "$BIN.prev" "$BIN"
   if [ -d /etc/mailcover/containers.old ]; then
     rm -rf /etc/mailcover/containers && mv /etc/mailcover/containers.old /etc/mailcover/containers
@@ -50,86 +50,86 @@ fi
 
 case "${1:-}" in
   --status)
-    echo "installiert: $(installed)"; echo "vorher:      $(cat "$ST/previous" 2>/dev/null || echo none)"
-    echo "abgelehnt:   $(tr '\n' ' ' <"$ST/bad")"
-    echo "unsigniert:  $(cut -d' ' -f1 "$ST/unsigned" | tr '\n' ' ')"; exit 0 ;;
+    echo "installed: $(installed)"; echo "previous:  $(cat "$ST/previous" 2>/dev/null || echo none)"
+    echo "rejected:  $(tr '\n' ' ' <"$ST/bad")"
+    echo "unsigned:  $(cut -d' ' -f1 "$ST/unsigned" | tr '\n' ' ')"; exit 0 ;;
   --rollback)
-    [ -x "$BIN.prev" ] || { log "kein voriges Programm"; exit 1; }
+    [ -x "$BIN.prev" ] || { log "no previous binary"; exit 1; }
     cp -p "$BIN" "$BIN.rollback" && mv -f "$BIN.prev" "$BIN" && mv -f "$BIN.rollback" "$BIN.prev"
     a=$(installed); b=$(cat "$ST/previous" 2>/dev/null || echo none)
     echo "$b" >"$ST/installed"; echo "$a" >"$ST/previous"; echo "$a" >>"$ST/bad"
     systemctl restart mailcover.service || true
-    log "zurück auf $b, $a gesperrt"; exit 0 ;;
+    log "back to $b, $a blocked"; exit 0 ;;
 esac
 
 force=0
 [ "${2:-}" = --force ] && force=1
-# In einem Container mit fester Go-Version, git und gpg. Netz des Hosts (Firewall: root darf 443).
+# In a container with a fixed Go version, git and gpg. Host network (firewall: root may use 443).
 in_go() { podman run --rm --network host --pull=missing -v "$ST/w:/w:Z" -w /w -e HOME=/w/home "$GOIMG" bash -euo pipefail -c "$1"; }
 mkdir -p "$ST/w/home"
 install -m 0644 /etc/mailcover/release-key.asc "$ST/w/release-key.asc"
 
-# Prüft einen Tag (Bedingungen 1 bis 3) und lässt Quellen und Build in $ST/w liegen.
-# 0: alles gültig. 2: Release-Dateien noch nicht da. 3: Tag nicht vom Owner signiert. 1: sonst.
+# Checks a tag (conditions 1 to 3) and leaves sources and build in $ST/w.
+# 0: all valid. 2: release files not there yet. 3: tag not signed by the owner. 1: otherwise.
 pruefen() {
   tag=$1
   rel="$ST/w/rel-$tag"
   rm -rf "$rel" && mkdir -p "$rel" || return 1
-  # Das Release muss es schon geben (der Workflow braucht ein paar Minuten nach dem Tag)
+  # The release must already exist (the workflow needs a few minutes after the tag)
   for f in SHA256SUMS SHA256SUMS.sigstore.json; do
-    curl -fsSL --proto '=https' -o "$rel/$f" "https://github.com/$REPO/releases/download/$tag/$f" || { log "$tag: Release noch nicht fertig"; return 2; }
+    curl -fsSL --proto '=https' -o "$rel/$f" "https://github.com/$REPO/releases/download/$tag/$f" || { log "$tag: release not ready yet"; return 2; }
   done
-  log "$tag: prüfen"
+  log "$tag: checking"
 
-  # 1 und 3: Tag-Signatur prüfen, dann selbst bauen
+  # 1 and 3: check the tag signature, then build it ourselves
   local rc=0
   in_go "
     rm -rf src-$tag out-$tag gnupg && mkdir -m 700 gnupg && export GNUPGHOME=/w/gnupg
     gpg -q --batch --import /w/release-key.asc
     git init -q src-$tag && cd src-$tag
     git fetch -q --depth 1 https://github.com/$REPO refs/tags/$tag:refs/tags/$tag
-    # VALIDSIG endet mit dem Fingerprint des Hauptschlüssels, auch wenn ein Unterschlüssel signiert hat
-    git -c gpg.program=gpg verify-tag --raw $tag 2>&1 | grep '^\[GNUPG:\] VALIDSIG .* $FPR\$' >/dev/null || { echo 'Tag nicht vom Owner signiert' >&2; exit 3; }
-    # Der Name steht im signierten Tag-Objekt selbst, nicht nur im Ref
-    [ \"\$(git cat-file tag $tag | sed -n 's/^tag //p')\" = $tag ] || { echo 'Tag-Name passt nicht zur Signatur' >&2; exit 3; }
+    # VALIDSIG ends with the fingerprint of the primary key, even if a subkey signed
+    git -c gpg.program=gpg verify-tag --raw $tag 2>&1 | grep '^\[GNUPG:\] VALIDSIG .* $FPR\$' >/dev/null || { echo 'tag not signed by the owner' >&2; exit 3; }
+    # The name is in the signed tag object itself, not only in the ref
+    [ \"\$(git cat-file tag $tag | sed -n 's/^tag //p')\" = $tag ] || { echo 'tag name does not match the signature' >&2; exit 3; }
     git -c advice.detachedHead=false checkout -q $tag
     TARGETS=linux/amd64 deploy/release.sh /w/out-$tag >/dev/null || exit 1
   " || rc=$?
-  [ $rc = 3 ] && { log "$tag: nicht vom Owner signiert"; return 3; }
-  [ $rc = 0 ] || { log "$tag: Holen oder Build fehlgeschlagen, nächster Versuch beim nächsten Lauf"; return 1; }
+  [ $rc = 3 ] && { log "$tag: not signed by the owner"; return 3; }
+  [ $rc = 0 ] || { log "$tag: fetch or build failed, will retry on the next run"; return 1; }
   built=$(sha256sum "$ST/w/out-$tag/mailcover-linux-amd64" | cut -d' ' -f1) || return 1
 
-  # 2: Sigstore, nur der Release-Workflow dieses Tags in diesem Repo
-  # Als root im Container: Die Firewall lässt HTTPS nur für root und mailcover durch
+  # 2: Sigstore, only the release workflow of this tag in this repo
+  # As root in the container: the firewall lets HTTPS through only for root and mailcover
   podman run --rm --network host --user 0:0 --pull=missing -v "$rel:/r:Z,ro" "$COSIGN" verify-blob \
     --bundle /r/SHA256SUMS.sigstore.json \
     --certificate-identity "https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$tag" \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-    /r/SHA256SUMS >/dev/null 2>&1 || { log "$tag: Sigstore-Prüfung fehlgeschlagen, nächster Versuch beim nächsten Lauf"; return 1; }
+    /r/SHA256SUMS >/dev/null 2>&1 || { log "$tag: Sigstore check failed, will retry on the next run"; return 1; }
   want=$(awk '$2=="mailcover-linux-amd64"{print $1}' "$rel/SHA256SUMS")
-  [ -n "$want" ] && [ "$built" = "$want" ] || { log "$tag: eigener Build $built, Release $want"; echo "$tag" >>"$ST/bad"; return 1; }
-  log "$tag: Signaturen gültig, eigener Build gleich dem Release ($built)"
+  [ -n "$want" ] && [ "$built" = "$want" ] || { log "$tag: own build $built, release $want"; echo "$tag" >>"$ST/bad"; return 1; }
+  log "$tag: signatures valid, own build equals the release ($built)"
 }
 
 cur=$(installed)
 if [ -n "${1:-}" ]; then
   tag=$1
-  [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { log "kein gültiger Tag: $tag"; exit 1; }
+  [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { log "not a valid tag: $tag"; exit 1; }
   [ "$tag" = "$cur" ] && exit 0
-  grep -qxF "$tag" "$ST/bad" && [ $force = 0 ] && { log "$tag ist gesperrt"; exit 0; }
+  grep -qxF "$tag" "$ST/bad" && [ $force = 0 ] && { log "$tag is blocked"; exit 0; }
   if [ "$cur" != none ] && [ $force = 0 ] && [ "$(printf '%s\n%s\n' "$cur" "$tag" | sort -V | tail -1)" != "$tag" ]; then
-    log "$tag ist nicht neuer als $cur"; exit 0
+    log "$tag is not newer than $cur"; exit 0
   fi
   rc=0; pruefen "$tag" || rc=$?
   [ $rc = 2 ] && exit 0
   [ $rc = 0 ] || exit 1
 else
-  # Vom neuesten Tag abwärts der erste, der alles erfüllt. Ein Tag, der nicht vom Owner signiert ist,
-  # hält so keine Updates auf (ein gestohlener GitHub-Zugang könnte sonst v999.0.0 pushen) und wird mit
-  # seinem Objekt in $ST/unsigned gemerkt, damit er nicht jedes Mal neu geholt wird.
+  # From the newest tag downwards, the first one that meets everything. A tag not signed by the owner
+  # thus does not hold up updates (a stolen GitHub login could otherwise push v999.0.0) and is recorded
+  # with its object in $ST/unsigned, so that it is not fetched again every time.
   tags=$(in_go "git ls-remote --tags --refs https://github.com/$REPO 'v*'" | sed 's|refs/tags/||' |
     awk '$2 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ {print $2, $1}' | sort -rV || true)
-  [ -n "$tags" ] || { log "kein Release gefunden"; exit 0; }
+  [ -n "$tags" ] || { log "no release found"; exit 0; }
   tag='' failed=0
   while read -r t obj; do
     [ "$t" = "$cur" ] && break
@@ -146,12 +146,12 @@ else
   [ -n "$tag" ] || exit $failed
 fi
 
-# Ab hier ist ein Abbruch ein unterbrochenes Update: der nächste Lauf geht zurück auf $BIN.prev
+# From here on, an abort is an interrupted update: the next run goes back to $BIN.prev
 [ -x "$BIN" ] && cp -p "$BIN" "$BIN.prev"
 echo "$tag $cur" >"$ST/pending"
 rm -rf /etc/mailcover/containers.old
 
-# Container-Rezepte aus dem geprüften Tag übernehmen, wenn sie sich geändert haben
+# Take over the container recipes from the checked tag if they have changed
 src="$ST/w/src-$tag/deploy/fcos/containers"
 if ! diff -qr "$src" /etc/mailcover/containers >/dev/null 2>&1; then
   rm -rf /etc/mailcover/containers.new && cp -r "$src" /etc/mailcover/containers.new
@@ -163,17 +163,17 @@ if ! diff -qr "$src" /etc/mailcover/containers >/dev/null 2>&1; then
     rm -rf /etc/mailcover/containers && mv /etc/mailcover/containers.old /etc/mailcover/containers
     systemctl restart mailcover-images.service || true
     rm -f "$ST/pending"
-    log "$tag: Container bauen fehlgeschlagen, alte Rezepte bleiben"; echo "$tag" >>"$ST/bad"; exit 1
+    log "$tag: building containers failed, old recipes stay"; echo "$tag" >>"$ST/bad"; exit 1
   fi
 fi
 
-# Einspielen mit Rückweg
+# Install with a way back
 install -m 0755 "$ST/w/out-$tag/mailcover-linux-amd64" "$BIN.new"
 mv -f "$BIN.new" "$BIN"
 restorecon "$BIN" 2>/dev/null || true
 
 healthy() {
-  [ -f /var/lib/mailcover/mailcover.bin ] || return 0 # vor "mc init" läuft der Dienst noch nicht
+  [ -f /var/lib/mailcover/mailcover.bin ] || return 0 # before "mc init" the service is not running yet
   for _ in $(seq 30); do
     if systemctl is-active -q mailcover.service &&
        timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/25; head -c 3 <&3' 2>/dev/null | grep -q 220 &&
@@ -187,7 +187,7 @@ healthy() {
 systemctl restart mailcover.service || true
 systemctl try-restart mc-nodeproxy1.service mc-nodeproxy2.service || true
 if ! healthy; then
-  log "$tag: Dienst kommt nicht hoch, zurück auf $cur"
+  log "$tag: service does not come up, back to $cur"
   [ -x "$BIN.prev" ] && mv -f "$BIN.prev" "$BIN"
   if [ -d /etc/mailcover/containers.old ]; then
     rm -rf /etc/mailcover/containers && mv /etc/mailcover/containers.old /etc/mailcover/containers
@@ -204,4 +204,4 @@ echo "$cur" >"$ST/previous"
 echo "$tag" >"$ST/installed"
 rm -f "$ST/pending"
 rm -rf "$ST/w/src-$tag" "$ST/w/out-$tag" "$rel" /etc/mailcover/containers.old
-log "$tag installiert (vorher $cur)"
+log "$tag installed (previously $cur)"

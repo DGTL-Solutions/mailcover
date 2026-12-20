@@ -1,30 +1,30 @@
 #!/usr/bin/env bash
-# mc: mailcover v2 vom eigenen Rechner aus verwalten (Admin). Nutzer brauchen das nicht, die nehmen ssh.
+# mc: manage mailcover v2 from your own machine (admin). Users do not need this, they use ssh.
 #
-#   mc new --to du@gmail.com [alias]   Alias an beliebiges Ziel, ohne Konto
-#   mc off <alias>                     Alias löschen
-#   mc to <alias> --to neu@x.de        Ziel ändern
-#   mc check <alias>                   Ziel anzeigen
-#   mc account "<ssh-key>" <adr> <n>   Konto mit bestätigter Adresse und n Guthaben anlegen
-#   mc stats                           belegte Plätze, offenes Guthaben
-#   mc migrate                         Aliasse aus v1 (aliases.bin) übernehmen, einmalig
-#   mc init                            neue Datei (nur bei einer neuen VM)
-#   mc owner add | owner off <n>       weiteren Owner-Key anlegen bzw. entfernen
-#   mc version                         laufendes Programm
-#   mc update [tag] | --status | --rollback    Releases (sonst automatisch alle 15 Minuten)
-#   mc voucher <n> <tage>              Admin-Gutschein über n Aliasse (lokal signiert)
+#   mc new --to you@gmail.com [alias]  alias to any destination, without an account
+#   mc off <alias>                     delete alias
+#   mc to <alias> --to new@x.de        change destination
+#   mc check <alias>                   show destination
+#   mc account "<ssh-key>" <addr> <n>  create account with confirmed address and n credits
+#   mc stats                           used slots, outstanding credit
+#   mc migrate                         take over aliases from v1 (aliases.bin), one time
+#   mc init                            new file (only on a new VM)
+#   mc owner add | owner off <n>       add or remove another owner key
+#   mc version                         running binary
+#   mc update [tag] | --status | --rollback    releases (otherwise automatic every 15 minutes)
+#   mc voucher <n> <days>              admin voucher for n aliases (signed locally)
 #
-# Verbindung: Host "mailcover" aus ~/.ssh/config, Port 2222, Benutzer mailcoveradmin, über den Proxmox-Host, z. B.
+# Connection: host "mailcover" from ~/.ssh/config, port 2222, user mailcoveradmin, via the Proxmox host, e.g.
 #   Host mailcover
-#     HostName <ip der VM>
+#     HostName <IP of the VM>
 #     Port 2222
 #     User mailcoveradmin
 #     ProxyJump proxmox
 #
-# Der Owner-Key wird bei jedem Aufruf aus deinem SSH-Schlüssel abgeleitet: Der Schlüssel unterschreibt einen
-# festen Text, der SHA-256 der Unterschrift ist der Key. RSA- und Ed25519-Unterschriften sind deterministisch,
-# es kommt also immer derselbe Key heraus. Gespeichert wird er nirgends, er geht nur per stdin an die VM.
-# FIDO- und ECDSA-Schlüssel gehen nicht, deren Unterschriften ändern sich bei jedem Mal.
+# The owner key is derived from your SSH key on every call: the key signs a fixed text, the SHA-256 of
+# the signature is the key. RSA and Ed25519 signatures are deterministic, so the same key always comes
+# out. It is stored nowhere, it only goes to the VM via stdin.
+# FIDO and ECDSA keys do not work, their signatures change every time.
 set -euo pipefail
 HOST="${MAILCOVER_SSH:-mailcover}"
 KEY="${MAILCOVER_SSH_KEY:-$HOME/.ssh/id_rsa}"
@@ -36,18 +36,18 @@ ownerkey() {
     | ssh-keygen -q -Y sign -f "$KEY" -n mailcover-owner-key - \
     | openssl dgst -sha256 -binary | base64
 }
-# Argumente einzeln maskieren, damit die Shell auf der VM nichts davon ausführt
+# Quote arguments one by one so that the shell on the VM executes none of them
 remote() { local cmd=$1; shift; command ssh "$HOST" sudo "$cmd" "$(printf '%q ' "$@")"; }
 
 case "${1:-}" in
   init)
-    [ "$(ownerkey)" = "$(ownerkey)" ] || { echo "Dieser SSH-Schlüssel unterschreibt nicht deterministisch." >&2; exit 1; }
+    [ "$(ownerkey)" = "$(ownerkey)" ] || { echo "This SSH key does not sign deterministically." >&2; exit 1; }
     ownerkey | remote mc "$@" ;;
   new|off|to|owner|account|stats|migrate) ownerkey | remote mc "$@" ;;
   update) shift; remote mc-update "$@" < /dev/null ;;
   voucher)
     shift
-    command -v mailcover >/dev/null || { echo "mailcover fehlt lokal (Release herunterladen, siehe README)" >&2; exit 1; }
+    command -v mailcover >/dev/null || { echo "mailcover missing locally (download a release, see README)" >&2; exit 1; }
     mailcover voucher "$VOUCHER_KEY" "$@" ;;
   ""|-h|help) sed -n '3,16p' "$0" | cut -c3- ;;
   *) remote mc "$@" < /dev/null ;;
