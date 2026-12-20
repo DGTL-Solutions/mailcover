@@ -227,7 +227,6 @@ func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, lim
 					}
 				}
 			}()
-			extend(wizardIdle + time.Minute)
 			d.wizard(ch, extend, pub, limitKey)
 			ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
 			return

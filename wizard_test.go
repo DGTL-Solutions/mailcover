@@ -226,3 +226,103 @@ func TestWizardSlots(t *testing.T) {
 		t.Fatalf("Plätze nicht frei: %d %v", wizards.Load(), wizardsBy)
 	}
 }
+
+// Ein abgewiesener Assistent verlängert die Verbindung nicht, ein zugelassener schon.
+func TestWizardBusyNoExtend(t *testing.T) {
+	db, _ := newTestDB(t)
+	d := &SSHD{DB: db, Host: "ssh.mailcover.test"}
+	var mu sync.Mutex
+	var longest time.Duration
+	ext := func(x time.Duration) {
+		mu.Lock()
+		longest = max(longest, x)
+		mu.Unlock()
+	}
+	run := func(key string) time.Duration {
+		mu.Lock()
+		longest = 0
+		mu.Unlock()
+		r, w := io.Pipe()
+		reqs := make(chan *ssh.Request, 2)
+		reqs <- &ssh.Request{Type: "pty-req"}
+		reqs <- &ssh.Request{Type: "shell"}
+		close(reqs)
+		done := make(chan struct{})
+		go func() { d.session(pipeChan{r, io.Discard}, reqs, []byte("k"), key, ext); close(done) }()
+		time.Sleep(100 * time.Millisecond)
+		w.Close()
+		<-done
+		mu.Lock()
+		defer mu.Unlock()
+		return longest
+	}
+	var free []func()
+	for range wizardPerKey {
+		free = append(free, wizardSlot("ip:voll"))
+	}
+	if l := run("ip:voll"); l != 0 {
+		t.Fatalf("abgewiesen, trotzdem bis %v verlängert", l)
+	}
+	for _, f := range free {
+		f()
+	}
+	if l := run("ip:frei"); l < wizardIdle {
+		t.Fatalf("zugelassen, nur bis %v verlängert", l)
+	}
+}
+
+// openWizard startet den Assistenten mit Terminal über SSH.
+func (f *flow) openWizard(dev device) (*screen, io.Writer) {
+	f.t.Helper()
+	c, err := ssh.Dial("tcp", f.sshAddr, &ssh.ClientConfig{
+		User: "egal", Auth: []ssh.AuthMethod{ssh.PublicKeys(dev.signer)},
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { c.Close() })
+	s, _ := c.NewSession()
+	scr := &screen{}
+	s.Stdout = scr
+	in, _ := s.StdinPipe()
+	if err := s.RequestPty("xterm", 40, 120, ssh.TerminalModes{}); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := s.Shell(); err != nil {
+		f.t.Fatal(err)
+	}
+	return scr, in
+}
+
+// Ein gesperrtes Gerät bekommt im laufenden Assistenten keine neue Bestätigung.
+func TestWizardRevokedKeyNoNewVerify(t *testing.T) {
+	f := newFlow(t)
+	me, phone := newDevice(), newDevice()
+	f.must(me, "redeem "+SignAdminVoucher(f.adminKey, 3, time.Now().AddDate(0, 0, 1)))
+	code := regexp.MustCompile(`link ([a-z2-7]{13})`).FindStringSubmatch(f.must(me, "link"))
+	f.must(phone, "link "+code[1])
+
+	scr, in := f.openWizard(phone)
+	out := scr.expect(t, "Waiting for your email")
+	m := reVerify.FindAllStringSubmatch(out, -1)
+	if len(m) != 1 {
+		t.Fatal(out)
+	}
+	n := ""
+	for _, l := range strings.Split(f.must(me, "keys"), "\n") {
+		if l != "" && !strings.Contains(l, "(this device)") {
+			n = strings.Fields(l)[0]
+		}
+	}
+	f.must(me, "revoke "+n)
+	if c := f.mail("alice@example.com", m[0][1], signedMail(t, "alice@example.com", m[0][1], "mailcover falsch")); c != 550 {
+		t.Fatalf("falscher Betreff: %d", c)
+	}
+	scr.expect(t, "Try again?")
+	io.WriteString(in, "\r")
+	out = scr.expect(t, "Bye.")
+	if m := reVerify.FindAllStringSubmatch(out, -1); len(m) != 1 {
+		t.Fatalf("neues Token nach revoke:\n%s", out)
+	}
+}

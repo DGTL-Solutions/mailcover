@@ -218,6 +218,7 @@ func (d *SSHD) wizard(ch ssh.Channel, extend func(time.Duration), pub []byte, li
 		return
 	}
 	defer free()
+	t.extend(wizardIdle + time.Minute) // erst mit Platz: Abgewiesene enden nach den üblichen 30 s
 	t.say("\n" + ansiBold + "mailcover" + ansiReset + "  email aliases we know nothing about\n\n")
 	skipVerify := false
 	for !t.expired() {
@@ -234,7 +235,7 @@ func (d *SSHD) wizard(ch ssh.Channel, extend func(time.Duration), pub []byte, li
 		case a == nil:
 			err = d.wizBuy(t, pub, "No account for this key yet. Pick a package:")
 		case a.PullUntil == 0 && addrCount(a) == 0 && !skipVerify:
-			if err = d.wizVerify(t, s.Acct); err == nil {
+			if err = d.wizVerify(t, pub, s.Acct); err == nil {
 				err = d.wizNew(t, pub, limitKey)
 			}
 			skipVerify = true
@@ -319,13 +320,17 @@ func (d *SSHD) wizBuy(t *tty, pub []byte, head string) error {
 	return nil
 }
 
-func (d *SSHD) wizVerify(t *tty, acct [32]byte) error {
+func (d *SSHD) wizVerify(t *tty, pub []byte, acct [32]byte) error {
 	a, found := d.DB.Account(acct)
 	if !found {
 		return errAbort
 	}
 	before := addrCount(a)
 	for {
+		// Vor jedem Token: gehört der Schlüssel noch zu diesem Konto (revoke während der Sitzung)?
+		if s, err := d.DB.Whoami(pub); err != nil || !s.Has || s.Acct != acct {
+			return errAbort
+		}
 		token, code, msg := d.startVerify(acct)
 		if token == "" {
 			t.say(badLine(msg))
@@ -407,7 +412,7 @@ func (d *SSHD) wizMenu(t *tty, pub []byte, limitKey string, a *Account) error {
 		items = append(items, item{"new pull alias", func() error { return d.wizAlias(t, pub, limitKey, "new --pull") }})
 	}
 	items = append(items,
-		item{"confirm an address", func() error { return d.wizVerify(t, a.ID) }},
+		item{"confirm an address", func() error { return d.wizVerify(t, pub, a.ID) }},
 		item{"buy more", func() error { return d.wizBuy(t, pub, "Pick a package:") }},
 		item{"status", func() error {
 			out, _ := d.run(pub, limitKey, "status")
