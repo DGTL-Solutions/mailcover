@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Builds a Cloudflare Worker (one module, no dependencies) from index.html, impressum.html, datenschutz.html, agb.html,
-the icons (favicon.svg, apple-touch-icon.png) and the signed Apple Shortcuts in dl/ (deploy/ios/build.py --sign).
+the icons (favicon.svg, apple-touch-icon.png, the App Store badge app-store.svg) and the signed Apple Shortcuts in dl/ (deploy/ios/build.py --sign).
 
     python3 site/build-worker.py > /tmp/worker.js
 """
@@ -11,7 +11,8 @@ pages = {"/": (here / "index.html").read_text()}
 pages.update({"/" + n: (here / (n + ".html")).read_text() for n in ("impressum", "datenschutz", "agb")})
 # Files: path -> [content type, base64, download]
 files = {"/favicon.svg": ["image/svg+xml", base64.b64encode((here / "favicon.svg").read_bytes()).decode(), False],
-         "/apple-touch-icon.png": ["image/png", base64.b64encode((here / "apple-touch-icon.png").read_bytes()).decode(), False]}
+         "/apple-touch-icon.png": ["image/png", base64.b64encode((here / "apple-touch-icon.png").read_bytes()).decode(), False],
+         "/app-store.svg": ["image/svg+xml", base64.b64encode((here / "app-store.svg").read_bytes()).decode(), False]}
 files.update({"/dl/" + f.name: ["application/octet-stream", base64.b64encode(f.read_bytes()).decode(), True]
               for f in sorted((here / "dl").glob("*.shortcut"))})
 # Old paths redirect

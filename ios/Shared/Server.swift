@@ -6,6 +6,8 @@ import Foundation
 enum Server {
     static let host = "ssh.mailcover.de"
     static let domain = "mailcover.de"
+    /// The HTTPS API that password managers call with a token (docs/design.md, section 18).
+    static let api = "https://api.mailcover.de"
     /// The server's ed25519 host key. A server with another key is never sent anything (SSHClient). A new key needs
     /// an app update, the old one stays listed until every server has moved.
     static let endpoint = SSHClient.Endpoint(host: host, hostKeys: [
@@ -53,6 +55,8 @@ enum Server {
         var number: Int
         var label: String
         var current: Bool
+        /// An API token for a password manager, not a phone or computer.
+        var token = false
     }
 
     // MARK: Parsing
@@ -91,13 +95,19 @@ enum Server {
         text.split(whereSeparator: \.isWhitespace).last.map(String.init)
     }
 
-    /// "1  0a1b2c3d  (this device)"
+    /// "1  0a1b2c3d  (this device)", "2  4e5f6a7b  (API token)"
     static func parseDevices(_ text: String) -> [Device] {
         text.split(separator: "\n").compactMap { line in
             let f = line.split(separator: " ", omittingEmptySubsequences: true)
             guard f.count >= 2, let n = Int(f[0]) else { return nil }
-            return Device(number: n, label: String(f[1]), current: line.contains("(this device)"))
+            return Device(number: n, label: String(f[1]), current: line.contains("(this device)"), token: line.contains("(API token)"))
         }
+    }
+
+    /// The token the server printed (stdout holds only the token), or nil if the answer is something else.
+    static func parseToken(_ text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.hasPrefix("mct1_") && t.count > 40 && t.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) ? t : nil
     }
 
     /// The alias the server printed, or nil if the answer is something else.

@@ -78,7 +78,7 @@ func newFlow(t *testing.T) *flow {
 	}
 	f.apple = testutil.NewApplePKI(t, true, true)
 	apple := appstore.New("de.mailcover.app", map[string]uint32{"de.mailcover.app.credits20": 20}, false).WithRoots(f.apple.Roots)
-	d := &SSHD{DB: db, Pay: pay, Codes: codes, Domain: "mailcover.test", Host: "ssh.mailcover.test", Version: "test", Keys: keys, NewPerMin: 1000, Boxes: f.boxes, Apple: apple}
+	d := &SSHD{DB: db, Pay: pay, Codes: codes, Domain: "mailcover.test", Host: "ssh.mailcover.test", Version: "test", Keys: keys, NewPerMin: 1000, Boxes: f.boxes, Apple: apple, API: "https://api.mailcover.test"}
 	sl, _ := net.Listen("tcp", "127.0.0.1:0")
 	t.Cleanup(func() { sl.Close() })
 	go d.Serve(sl)
@@ -475,4 +475,70 @@ func TestRedeemApple(t *testing.T) {
 	foreign := testutil.NewApplePKI(t, true, true).Sign(t, tx("1000000002", "de.mailcover.app.credits20"))
 	f.fails(other, "redeem-apple "+foreign, "not a valid App Store purchase")
 	f.fails(other, "redeem-apple "+f.apple.Sign(t, tx("1000000003", "de.mailcover.app.pull")), "unknown product")
+}
+
+// token: stdout is exactly the token, the note goes to stderr; the token is a device in keys and goes with revoke.
+func TestFlowToken(t *testing.T) {
+	f := newFlow(t)
+	me := testutil.NewDevice()
+	a, err := f.db.Redeem(me.Signer.PublicKey().Marshal(), "g20-token", 20, 1, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.fails(me, "token me@example.org", "not confirmed")
+	f.fails(me, "token x@mailcover.test", "not a valid address")
+	f.fails(me, "token nonsense", "not a valid address")
+	f.fails(testutil.NewDevice(), "token me@example.org", "no account")
+	if err := f.db.AddAddress(a.ID, "me@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut := f.raw(me, "token ME@example.org")
+	tok := strings.TrimSuffix(string(out), "\n")
+	if !strings.HasPrefix(tok, "mct1_") || strings.Contains(tok, "\n") || !strings.Contains(errOut, "https://api.mailcover.test") || !strings.Contains(errOut, "shown once") {
+		t.Fatalf("stdout %q, stderr %q", out, errOut)
+	}
+	acct, addr, err := f.db.TokenAccount(tok)
+	if err != nil || acct != a.ID || addr != "me@example.org" {
+		t.Fatalf("token opens to %q: %v", addr, err)
+	}
+	keys := f.must(me, "keys")
+	if !strings.Contains(keys, "1  ") || !strings.Contains(keys, "(this device)") || !strings.Contains(keys, "2  ") || !strings.Contains(keys, "(API token)") {
+		t.Fatalf("keys: %q", keys)
+	}
+	f.fails(me, "revoke 1", "last device")
+	if out := f.must(me, "revoke 2"); !strings.Contains(out, "revoked") {
+		t.Fatal(out)
+	}
+	if _, _, err := f.db.TokenAccount(tok); err == nil {
+		t.Fatal("revoked token still works")
+	}
+	// Attempts count, failed ones too (each costs an Argon2id): one failed, one made, three more
+	for range 3 {
+		f.must(me, "token me@example.org")
+	}
+	f.fails(me, "token me@example.org", "5 new tokens per day")
+	if h := f.must(me, "help"); !strings.Contains(h, "token <address>") {
+		t.Fatal("help without token")
+	}
+}
+
+func TestFailedNewDoesNotSpendDailyQuota(t *testing.T) {
+	f := newFlow(t)
+	me := testutil.NewDevice()
+	a, err := f.db.Redeem(me.Signer.PublicKey().Marshal(), "g20-day", 20, 1, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.db.AddAddress(a.ID, "me@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		f.fails(me, "new typo@example.org", "not confirmed")
+		f.fails(me, "new --pull", store.ErrNoPull.Error())
+	}
+	f.must(me, "new me@example.org")
+	after, _ := f.db.Account(a.ID)
+	if after.Credits != 19 {
+		t.Fatalf("credits: %d", after.Credits)
+	}
 }

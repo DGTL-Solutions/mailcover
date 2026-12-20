@@ -8,7 +8,8 @@ The top priority is zero knowledge.
 ## 1. Goal
 
 Anyone can use mailcover without an account, password or name. Anyone who has an SSH key and pays with
-Monero creates cover addresses themselves, on the Mac via the terminal or on the iPhone via a shortcut. The server knows
+Monero creates cover addresses themselves, on the Mac via the terminal, on the iPhone via the app, or straight from a
+password manager (section 18). The server knows
 nothing it does not need for the mail currently in transit, and nothing readable lies on the disk.
 
 **Non-goals:** web interface, passwords, replies under the alias, subscriptions, recovery via the
@@ -30,6 +31,7 @@ mail address, statistics, logs, spam filters with content inspection.
 | Targets | An alias forwards only to a confirmed address of its account, at most 3 per account |
 | Monero | Two view-only wallets on two independent third-party nodes, rootless Podman containers in the VM. A payment counts only if both see it. No own node |
 | Pull | Optional: mails to pull aliases are not forwarded, but encrypted on receipt to the Ed25519 key (age) and held for 72 h for pickup. 30 € per year, 20 aliases included, without a target address. Section 17 |
+| API | Optional HTTPS endpoint `api.mailcover.de:443` for password managers, in the request formats of addy.io and SimpleLogin. A token per confirmed address, which is a device of its account. Certificate from Let's Encrypt over TLS-ALPN-01, on the VM, not behind Cloudflare. Section 18 |
 | Dependencies | Go standard library and `golang.org/x/crypto`. Nothing else in the Go code |
 
 ## 3. Threat model
@@ -45,6 +47,7 @@ in place, instead of creating new copies of the file.
 | plus an alias | the target of this alias | which account, other aliases |
 | Sender, shop | only the cover address | target, account, other aliases |
 | Someone on the internet | that the service exists | whether someone else's key has an account |
+| Holder of an API token (e.g. whoever reads the password vault) | can create aliases to the token's address, spending credit, until it is revoked | the address itself (sealed with `dk`), the aliases, other addresses of the account |
 | Takeover of the wallet container | incoming payments with amount | vouchers, accounts, mails |
 | Takeover of the running VM or the Proxmox host | everything currently passing through and in RAM, plus everything from the first row | targets of past mails, aliases it does not know |
 
@@ -94,6 +97,15 @@ in place, instead of creating new copies of the file.
   brings back a v1 alias deleted in the meantime.
 - A cached MTA-STS policy applies until `max_age`, even if the recipient publishes a new one earlier.
   The consequence would be delayed delivery, never unprotected delivery.
+- An API token works without the SSH key. Whoever reads the password vault where it is kept can create aliases to its
+  address and spend the credit, until `revoke`. They cannot read the address, list aliases or delete them.
+- Over the API the server sees the client IP and the time an account creates an alias, as over SSH. The website the
+  password manager names (in the body, and for SimpleLogin also as `?hostname=` in the URL) is discarded unparsed,
+  but it does pass through RAM.
+- `forget` stops the tokens of an address only until it is confirmed again. `keys` cannot say which address a token
+  is for (the server does not know): whoever is unsure revokes all tokens and makes new ones.
+- The API certificate is in the public Certificate Transparency logs. They show that `api.mailcover.de` exists, nothing
+  about its users.
 - DKIM verification accepts RSA keys from 1024 bits, because some large senders still use them. A
   1024-bit key can be cracked by states; the damage would be a target address confirmed by someone else.
 
@@ -328,7 +340,11 @@ only it via 127.0.0.1:53. This way no central resolver sees which domains mailco
 | new aliases per account | 20 per day |
 | `buy`, `redeem`, `link <code>` per IP | 10 per hour each |
 | `verify` per account | 5 per day |
-| devices per account | 5 |
+| devices per account (API tokens included) | 5 |
+| new API tokens per account | 5 per day |
+| API requests per IP | 30 per minute (every request), 8 connections, 2,048 in total, idle connections closed after 5 s |
+| wrong API tokens per IP | 200 per hour, then all its requests wait for the next hour |
+| Alias creation attempts per account | 60 per day over HTTPS with a valid token and 60 over SSH (including Tor). Only successful creations count toward the shared 20. |
 
 No limit depends on the target address, neither a counter nor a slot: a sender who knows two aliases
 would otherwise see from a rejection or the reply time whether they have the same target. Mails to the same
@@ -362,7 +378,7 @@ providers; a slow or malicious target still binds only one slot per MX IP.
 - **No ZFS snapshots** of the volume on the Proxmox host.
 - **VM:** 3 GB RAM, 2 vCPU, disk as today plus about 5 GB. mailcover `MemoryMax=512M`,
   `GOMEMLIMIT=400MiB`, 768 MB per wallet.
-- **Firewall inbound:** 25 and 22 open, 2222 only from the Proxmox host.
+- **Firewall inbound:** 25, 22 and 443 open (22 and 443 rate-limited per IP), 2222 only from the Proxmox host.
 - **Firewall outbound:** as today, plus the two node addresses only for `monero`, DNS only for Unbound.
   The user `tor` may make outbound TCP connections to any port (Tor relays), nothing else.
 - **Backup:** the whole VM once a day into the existing backup server, encrypted there on the client side,
@@ -507,6 +523,11 @@ Each phase: tests, `go vet`, staticcheck, govulncheck, race detector.
 | Address filter and MTA-STS too lax (round 4) | all IANA special-purpose ranges, empty `mx` and overly long policy rejected |
 | Updater: tag name only in the ref, abort between swap and check (round 4) | Name from the signed object, lock, `pending` with a rollback path, also for containers |
 | Waiting for the slot per target address and the hourly counter per target address told a sender with two aliases whether they have the same target | Deliveries to the same target run at the same time; only limits per alias, per MX IP, per sender IP and in total remain |
+| API (round 5): a few IPs could hold all connections; HTTP/2 streams passed the limits in parallel | 2,048 connections, 5 s idle, every request counted, HTTP/1.1 only, check and count under one lock |
+| API: a disk that refuses the certificate would have ordered a new one every few minutes | use first, then save; errors to the journal |
+| API: the token told the length of its address; a revoke during Argon2id did not stop the request | padded to one length; token checked again in the transaction |
+| API: refused requests used up the 20 aliases a day; the lockout after wrong tokens hit whole NATs | only made aliases count, separate 60 a day; lockout at 200 |
+| API: Bitwarden showed errors twice and the web vault cannot reach other servers | one error field per format; documented which Bitwarden apps work |
 
 ## 17. Pull
 
@@ -570,3 +591,75 @@ whether that person's mailbox is among them. Content, sender and subject they do
 **Later:** IMAP server in the client (`mailcover sync --imap`), so that mail programs read directly. Until then:
 Maildir, which mutt, aerc, neomutt and Dovecot read locally.
 
+## 18. API for password managers
+
+Bitwarden (and Vaultwarden, which uses the same apps) generates usernames with alias services and can point two of
+them, addy.io and SimpleLogin, at a self-hosted server. mailcover answers both request formats. Nothing else in the
+API exists: no login, no list, no delete.
+
+It works in the browser extensions, the desktop app and the mobile apps. **Not in the web vault at
+vault.bitwarden.com**: its Content-Security-Policy lets the page connect only to the real addy.io and SimpleLogin
+servers, so the browser blocks the request before it is sent. A self-hosted Vaultwarden web vault works once its
+admin adds `https://api.mailcover.de` to `ALLOWED_CONNECT_SRC`.
+
+**Flow**
+
+```
+ssh ssh.mailcover.de token you@gmail.com     token mct1_… on stdout, shown once; the address must be confirmed
+Bitwarden: Generator > Username > Forwarded email alias > addy.io
+           API key = the token, Email domain = mailcover.de, Server URL = https://api.mailcover.de
+ssh ssh.mailcover.de keys | revoke <n>        the token is listed as a device and goes like one
+```
+
+| Format | Request | Answer |
+|---|---|---|
+| addy.io | `POST /api/v1/aliases`, `Authorization: Bearer <token>` | `201 {"data":{"email":"…@mailcover.de",…}}` |
+| SimpleLogin | `POST /api/alias/random/new`, `Authentication: <token>` | `201 {"alias":"…@mailcover.de"}` |
+
+Errors carry the text in `message` (addy.io) or `error` (SimpleLogin), never both: Bitwarden joins both and would
+show the text twice. 401 wrong token, 402 no credits, 403 address no longer confirmed, 429 limit, 503 no free slot.
+Repeated slashes in the path are folded, because a server URL with a trailing slash yields `//api/…` and the
+clients do not follow redirects.
+
+**Token**
+
+- `token = "mct1_" ‖ base64url(secret(32) ‖ nonce(24) ‖ XChaCha20-Poly1305(HKDF(dk, "token-address"), length(1) ‖ address ‖ zeros up to 255, AD = record id))`.
+  Every token has the same length (441 characters), so it does not tell the length of its address either.
+- The record is an ordinary key record (section 5.3), derived from `string("mailcover-api-token") ‖ secret` in SSH
+  wire format, a type no SSH key has. On disk it cannot be told apart from a device.
+- The account record marks which labels are tokens (one byte after the label slots; older records read as none).
+  A token takes one of the 5 device slots, is listed by `keys` as `(API token)` and removed by `revoke`, record and
+  all. The last SSH key cannot be revoked; tokens always can. A token cannot issue link codes.
+- The address travels in the token, sealed with a key from `dk`: the server stores it nowhere, and whoever holds only
+  the token cannot read it. The alias is made by the same `NewForAccount` as over SSH: the address must still be
+  confirmed (`forget` stops every token for it, until it is confirmed again), one credit, 20 new aliases a day per
+  account, counted together with both SSH listeners. Only successful creations count toward the 20. Separate attempt limits for SSH and HTTPS
+  bound Argon2id work without letting failed API requests exhaust the SSH attempt budget.
+- The token is checked twice: before Argon2id, and again inside the transaction that makes the alias, so a `revoke`
+  that lands meanwhile still stops it. Cancellation is checked after hashing
+  and again after acquiring the transaction locks, before spending a credit. The issuing SSH device must still
+  be present in the account when a new token is created.
+
+**Server**
+
+- Go `net/http` with TLS 1.2+, HTTP/1.1 only (no parallel streams to get around the limits), header and body
+  limits (16 KB), timeouts, the error log switched off (it would name client addresses). The request body and the
+  query string are discarded unparsed: the server does not learn for which website an alias is.
+- Every request counts against the per-IP limit, also `GET /`, 404 and preflights. Check and count happen under one
+  lock, so parallel requests cannot all pass before any of them is counted.
+- CORS: `Access-Control-Allow-Origin: *`. The token travels in a header, never in a cookie, so a foreign web page
+  gains nothing from the browser of a user. Preflights are answered for the two paths.
+- Only the configured host name gets a certificate and an answer (421 otherwise).
+- Certificate: own small ACME client on `golang.org/x/crypto/acme` (autocert would add `golang.org/x/net`). Account key
+  and certificate in `acme/<SHA-256 of directory URL>/` in the data directory, 0600. Renewed when a third of its lifetime is left, checked every
+  hour, failures retried after 2 minutes, doubling up to 1 hour (Let's Encrypt allows 5 failed validations per hour).
+  A new certificate is used before it is saved, so a disk that refuses does not turn into an order every few minutes.
+  ACME failures go to the journal (they name the host and the CA, never a client). Tested against Pebble
+  (`MAILCOVER_PEBBLE`, see `internal/api/certs_pebble_test.go`).
+- Not behind Cloudflare: a proxy would see every token and every new alias.
+- `MAILCOVER_API_LISTEN` (`:443`) switches it on, `MAILCOVER_API_HOST` (default `api.<domain>`) names it, the DNS
+  record is not proxied. Without it, `token` answers that tokens are not available.
+
+**Other password managers** (as of 2026-12): as far as we know, only Bitwarden lets the user name the server of an
+alias service. 1Password works with Fastmail, Proton Pass with its own SimpleLogin; neither takes another server.
+For those and all others, the iOS app, its widget or `ssh … new` makes the alias, and it is pasted into the login.

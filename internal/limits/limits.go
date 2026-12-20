@@ -7,6 +7,7 @@ package limits
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"errors"
 	"sync"
 	"time"
 
@@ -23,21 +24,69 @@ type Window struct {
 
 func NewWindow(span time.Duration) *Window { return &Window{span: span, n: map[[32]byte]int{}} }
 
-// Take counts an event if there is still room.
+// Take counts an event if there is still room. Check and count happen under one lock, so parallel callers
+// cannot all pass the check before any of them counts.
 func (w *Window) Take(key string, max int) bool {
-	if w.Add(key, 0) >= max {
-		return false
+	_, ok := w.take(sha256.Sum256([]byte(key)), max)
+	return ok
+}
+
+func (w *Window) take(k [32]byte, max int) (int64, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	now := time.Now().UnixNano() / int64(w.span)
+	if now != w.cur {
+		w.cur, w.n = now, map[[32]byte]int{}
 	}
-	w.Add(key, 1)
-	return true
+	if w.n[k] >= max {
+		return now, false
+	}
+	w.n[k]++
+	return now, true
+}
+
+var (
+	ErrAliasLimit   = errors.New("20 new aliases per day, try again tomorrow")
+	ErrAttemptLimit = errors.New("60 alias attempts per day, try again tomorrow")
+)
+
+// Keep the attempt budgets separate so a stale API token cannot block SSH.
+type AliasSource string
+
+const (
+	API AliasSource = "api"
+	SSH AliasSource = "ssh"
+)
+
+// NewAlias reserves one of the account's 20 slots across SSH, Tor and HTTPS.
+// Bound failed work too, without holding the counter lock during creation.
+func (w *Window) NewAlias(source AliasSource, acct [32]byte, create func() (string, error)) (string, error) {
+	if !w.Take("try:"+string(source)+":"+string(acct[:]), 60) {
+		return "", ErrAttemptLimit
+	}
+	k := sha256.Sum256([]byte("new:" + string(acct[:])))
+	day, ok := w.take(k, 20)
+	if !ok {
+		return "", ErrAliasLimit
+	}
+	alias, err := create()
+	if err != nil {
+		w.mu.Lock()
+		// A failure from yesterday must not refund a slot reserved today.
+		if w.cur == day {
+			w.n[k]--
+		}
+		w.mu.Unlock()
+	}
+	return alias, err
 }
 
 // Peek reads the counter without creating an entry.
 func (w *Window) Peek(key string) int {
 	k := sha256.Sum256([]byte(key))
-	now := time.Now().UnixNano() / int64(w.span)
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	now := time.Now().UnixNano() / int64(w.span)
 	if now != w.cur {
 		return 0
 	}
@@ -47,9 +96,9 @@ func (w *Window) Peek(key string) int {
 // Add increases the counter by d and returns the new value.
 func (w *Window) Add(key string, d int) int {
 	k := sha256.Sum256([]byte(key))
-	now := time.Now().UnixNano() / int64(w.span)
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	now := time.Now().UnixNano() / int64(w.span)
 	if now != w.cur {
 		w.cur, w.n = now, map[[32]byte]int{}
 	}

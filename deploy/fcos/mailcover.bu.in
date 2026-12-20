@@ -61,6 +61,7 @@ storage:
           MAILCOVER_LISTEN=:25
           MAILCOVER_SSH_LISTEN=:22
           MAILCOVER_TOR_LISTEN=127.0.0.1:2223
+          MAILCOVER_API_LISTEN=:443
           MAILCOVER_DNS=127.0.0.1:5353
           MAILCOVER_ADMIN=@ADMIN@
           MAILCOVER_WALLET1=http://127.0.0.1:18083
@@ -199,7 +200,8 @@ storage:
       mode: 0440
       # !syslog: otherwise sudo would write every command with its arguments to the journal, i.e. alias and target.
       contents: { inline: "mailcoveradmin ALL=(ALL) NOPASSWD: ALL\nDefaults:mailcoveradmin !syslog, !log_allowed, !log_denied\n" }
-    # Inbound: 25 and 22 for everyone (22 rate-limited per IP), 2222 only from the admin.
+    # Inbound: 25, 22 and 443 for everyone (22 and 443 rate-limited per IP), 2222 only from the admin.
+    # 443 is the API for password managers; Let's Encrypt validates its certificate there too (TLS-ALPN-01).
     # Outbound per user: mailcover only 25 and 443/80 (MTA-STS), wallets only to their two nodes, Unbound only
     # DNS, Tor any TCP, root for updates and building the containers, NTP (123) only root and chrony.
     # Only mailcover (and root for setup) may reach the wallet RPC and the resolver on 127.0.0.1.
@@ -211,6 +213,7 @@ storage:
           flush ruleset
           table inet filter {
             set ssh { type ipv4_addr; flags dynamic; timeout 10m; }
+            set api { type ipv4_addr; flags dynamic; timeout 10m; }
             chain input {
               type filter hook input priority 0; policy drop;
               ct state established,related accept
@@ -220,6 +223,7 @@ storage:
               tcp dport 25 accept
               ip saddr @SSH_FROM@ tcp dport 2222 accept
               tcp dport 22 ct state new add @ssh { ip saddr limit rate 20/minute burst 10 packets } accept
+              tcp dport 443 ct state new add @api { ip saddr limit rate 30/minute burst 10 packets } accept
             }
             chain forward {
               type filter hook forward priority 0; policy drop;

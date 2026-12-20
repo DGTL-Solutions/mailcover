@@ -27,6 +27,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/DGTL-Solutions/mailcover/internal/api"
 	"github.com/DGTL-Solutions/mailcover/internal/appstore"
 	"github.com/DGTL-Solutions/mailcover/internal/dkim"
 	"github.com/DGTL-Solutions/mailcover/internal/limits"
@@ -51,6 +52,8 @@ type config struct {
 	Listen    string
 	SSHListen string
 	TorListen string
+	APIListen string
+	APIHost   string
 	Admin     string
 	CertFile  string
 	KeyFile   string
@@ -70,6 +73,7 @@ func loadConfig() (config, error) {
 		Listen:    env("MAILCOVER_LISTEN", ":2525"),
 		SSHListen: os.Getenv("MAILCOVER_SSH_LISTEN"),
 		TorListen: os.Getenv("MAILCOVER_TOR_LISTEN"),
+		APIListen: os.Getenv("MAILCOVER_API_LISTEN"),
 		Admin:     os.Getenv("MAILCOVER_ADMIN"),
 	}
 	if c.Domain == "" {
@@ -77,6 +81,7 @@ func loadConfig() (config, error) {
 	}
 	c.Hostname = strings.ToLower(env("MAILCOVER_HOSTNAME", "mx."+c.Domain))
 	c.SSHHost = strings.ToLower(env("MAILCOVER_SSH_HOST", "ssh."+c.Domain))
+	c.APIHost = strings.ToLower(env("MAILCOVER_API_HOST", "api."+c.Domain))
 	c.CertFile = filepath.Join(c.Data, "tls.crt")
 	c.KeyFile = filepath.Join(c.Data, "tls.key")
 	return c, nil
@@ -151,7 +156,7 @@ func main() {
 func usage() {
 	fmt.Fprint(os.Stderr, `mailcover
 
-  serve                            start the SMTP and SSH service
+  serve                            start the SMTP, SSH and API service
   init                             create file, dk, TLS and host keys (once)                     (owner key)
   migrate                          import aliases from aliases.bin (v1)                          (owner key)
   dns [ipv4] [ipv6]                print DNS records
@@ -175,7 +180,9 @@ Environment: MAILCOVER_DOMAIN, MAILCOVER_HOSTNAME, MAILCOVER_SSH_HOST, MAILCOVER
              MAILCOVER_SSH_LISTEN, MAILCOVER_TOR_LISTEN, MAILCOVER_ADMIN, MAILCOVER_DNS, MAILCOVER_OWNER_KEY ("-" = stdin),
              MAILCOVER_XMR_ADDRESS, MAILCOVER_XMR_NET, MAILCOVER_PRICE, MAILCOVER_PRICE_PREV,
              MAILCOVER_PRICE_PREV_UNTIL, MAILCOVER_WALLET1, MAILCOVER_WALLET2, MAILCOVER_VOUCHER_PUB,
-             MAILCOVER_PULL (directory of the pull mailboxes, empty = pull off)
+             MAILCOVER_PULL (directory of the pull mailboxes, empty = pull off),
+             MAILCOVER_API_LISTEN (HTTPS API for password managers, e.g. :443, empty = off), MAILCOVER_API_HOST,
+             MAILCOVER_ACME_DIRECTORY (empty = Let's Encrypt)
 `)
 	os.Exit(2)
 }
@@ -272,8 +279,24 @@ func serve(cfg config) error {
 	if err != nil {
 		return err
 	}
-	errc := make(chan error, 3)
+	errc := make(chan error, 4)
 	go func() { errc <- srv.Serve(l) }()
+
+	// One daily counter for both SSH listeners and the API: 20 new aliases a day per account, whichever way.
+	perDay := limits.NewWindow(24 * time.Hour)
+	apiURL := ""
+	if cfg.APIListen != "" {
+		al, err := listen(cfg.APIListen)
+		if err != nil {
+			return err
+		}
+		certs := &api.Certs{Host: cfg.APIHost, Dir: filepath.Join(cfg.Data, "acme"), Directory: os.Getenv("MAILCOVER_ACME_DIRECTORY"),
+			Log: func(err error) { fmt.Fprintln(os.Stderr, "api certificate:", err) }}
+		go certs.Run(ctx)
+		a := &api.Server{DB: db, Domain: cfg.Domain, Host: cfg.APIHost, PerDay: perDay}
+		go func() { errc <- a.Serve(al, certs) }()
+		apiURL = "https://" + cfg.APIHost
+	}
 
 	if cfg.SSHListen != "" || cfg.TorListen != "" {
 		keys, err := sshd.LoadHostKeys(cfg.Data)
@@ -295,7 +318,7 @@ func serve(cfg config) error {
 			if err != nil {
 				return err
 			}
-			d := &sshd.SSHD{DB: db, Pay: pay, Codes: codes, Domain: cfg.Domain, Host: cfg.SSHHost, Version: version(), Keys: keys, Tor: a.tor, Boxes: boxes, Apple: loadApple()}
+			d := &sshd.SSHD{DB: db, Pay: pay, Codes: codes, Domain: cfg.Domain, Host: cfg.SSHHost, Version: version(), Keys: keys, Tor: a.tor, Boxes: boxes, Apple: loadApple(), API: apiURL, PerDay: perDay}
 			go func() { errc <- d.Serve(sl) }()
 		}
 	}
