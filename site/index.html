@@ -65,6 +65,7 @@
 
   <h2>What we can't hide</h2>
   <p>To forward a mail, the server has to read where it goes. That is true for every forwarding service. The mail sits in memory only while it is being forwarded, usually a few seconds, and is never written to disk. Then it is gone.</p>
+  <p>Mail is processed entirely in memory. Message contents are never written to disk. Our infrastructure is built on an immutable operating system with no persistent application logs.</p>
 
   <h2>Don't trust us</h2>
   <ul>
