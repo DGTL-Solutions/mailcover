@@ -26,9 +26,11 @@ OUT=.build/AppStore
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-echo "App Store profile for $BUNDLE_ID (team $TEAM) …"
+echo "App Store profiles for $BUNDLE_ID and its widgets (team $TEAM) …"
 python3 Scripts/asc_profile.py "$ASC_KEY_ID" "$ASC_ISSUER_ID" "$KEY_PATH" "$BUNDLE_ID" "$DIST_CERT_DIR/dist.pem" - \
   "$WORK/app.mobileprovision" "mailcover iOS App Store" IOS_APP_STORE
+python3 Scripts/asc_profile.py "$ASC_KEY_ID" "$ASC_ISSUER_ID" "$KEY_PATH" "$BUNDLE_ID.widgets" "$DIST_CERT_DIR/dist.pem" - \
+  "$WORK/widgets.mobileprovision" "mailcover Widgets iOS App Store" IOS_APP_STORE
 
 echo "Build $BUILD_NUMBER …"
 xcodegen generate >/dev/null
@@ -39,26 +41,33 @@ xcodebuild -project Mailcover.xcodeproj -scheme Mailcover -configuration Release
 [[ -d "$APP" ]] || { echo "Build failed." >&2; exit 1; }
 
 echo "Signing …"
-# App Store entitlements: no get-task-allow; beta-reports-active lets TestFlight take the build. The app group that
-# keeps the account key across an app transfer is signed in only once the profile grants it (developer portal).
-openssl smime -inform der -verify -noverify -in "$WORK/app.mobileprovision" -out "$WORK/profile.plist" 2>/dev/null
-/usr/libexec/PlistBuddy -c "Clear dict" \
-  -c "Add :application-identifier string $TEAM.$BUNDLE_ID" \
-  -c "Add :com.apple.developer.team-identifier string $TEAM" \
-  -c "Add :beta-reports-active bool true" \
-  -c "Add :keychain-access-groups array" -c "Add :keychain-access-groups:0 string $TEAM.$BUNDLE_ID" \
-  "$WORK/app.plist" >/dev/null
-if /usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.security.application-groups" "$WORK/profile.plist" 2>/dev/null | grep -q "group.$BUNDLE_ID"; then
-  /usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups array" \
-    -c "Add :com.apple.security.application-groups:0 string group.$BUNDLE_ID" "$WORK/app.plist" >/dev/null
-else
-  echo "The app group group.$BUNDLE_ID is not in the profile. Create it in the developer portal and assign it to the App ID:" >&2
-  echo "without it the account key would be lost when the app moves to another developer account." >&2
-  [[ "${ALLOW_NO_GROUP:-0}" == 1 ]] || exit 1
-fi
+# App Store entitlements: no get-task-allow; beta-reports-active lets TestFlight take the build. The app group holds the
+# account key and the list the widgets show, and keeps the key across an app transfer: it is signed in once the
+# profile grants it (developer portal: App Groups, then assign it to both App IDs).
+entitlements() { # bundle ID, profile, output
+  openssl smime -inform der -verify -noverify -in "$2" -out "$WORK/profile.plist" 2>/dev/null
+  /usr/libexec/PlistBuddy -c "Clear dict" \
+    -c "Add :application-identifier string $TEAM.$1" \
+    -c "Add :com.apple.developer.team-identifier string $TEAM" \
+    -c "Add :beta-reports-active bool true" \
+    -c "Add :keychain-access-groups array" -c "Add :keychain-access-groups:0 string $TEAM.$BUNDLE_ID" \
+    "$3" >/dev/null
+  if /usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.security.application-groups" "$WORK/profile.plist" 2>/dev/null | grep -q "group.$BUNDLE_ID"; then
+    /usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups array" \
+      -c "Add :com.apple.security.application-groups:0 string group.$BUNDLE_ID" "$3" >/dev/null
+  else
+    echo "The app group group.$BUNDLE_ID is not in the profile for $1. Create it in the developer portal and assign it" >&2
+    echo "to the App ID: without it the widgets can't see the list, and the key would not survive an app transfer." >&2
+    [[ "${ALLOW_NO_GROUP:-0}" == 1 ]] || exit 1
+  fi
+}
+entitlements "$BUNDLE_ID" "$WORK/app.mobileprovision" "$WORK/app.plist"
+entitlements "$BUNDLE_ID.widgets" "$WORK/widgets.mobileprovision" "$WORK/widgets.plist"
 chmod -R u+w "$APP"
 keys=(--pem-file "$DIST_CERT_DIR/dist.key" --pem-file "$DIST_CERT_DIR/dist.pem")
-for item in "$APP"/Frameworks/*(N); do "$RCODESIGN" sign "${keys[@]}" "$item" >/dev/null 2>&1; done
+WIDGETS="$APP/PlugIns/MailcoverWidgets.appex"
+cp "$WORK/widgets.mobileprovision" "$WIDGETS/embedded.mobileprovision"
+"$RCODESIGN" sign "${keys[@]}" --entitlements-xml-file "$WORK/widgets.plist" "$WIDGETS" >/dev/null 2>&1
 cp "$WORK/app.mobileprovision" "$APP/embedded.mobileprovision"
 "$RCODESIGN" sign "${keys[@]}" --entitlements-xml-file "$WORK/app.plist" --exclude '**' "$APP" >/dev/null 2>&1
 codesign --verify --strict --deep "$APP"

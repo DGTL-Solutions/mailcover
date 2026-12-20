@@ -128,6 +128,8 @@ private struct AliasDetail: View {
 struct NewAliasView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    /// From the Control Center, a widget or a quick action: make it at once, the label can follow.
+    var quick = false
     @State private var label = ""
     @State private var target = ""
     @State private var made: Vault.Alias?
@@ -150,6 +152,14 @@ struct NewAliasView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
+                    }
+                    if quick {
+                        Section {
+                            TextField("Label, e.g. the shop", text: $label)
+                                .onSubmit { model.rename(made, to: label) }
+                        } footer: {
+                            Text("Only on this phone. The server never sees it.")
+                        }
                     }
                 } else if model.confirmedAddresses.isEmpty {
                     Section {
@@ -178,7 +188,10 @@ struct NewAliasView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(made == nil ? "Cancel" : "Done", role: made == nil ? .cancel : nil) { dismiss() }
+                    Button(made == nil ? "Cancel" : "Done", role: made == nil ? .cancel : nil) {
+                        if let made, quick, label != made.label { model.rename(made, to: label) }
+                        dismiss()
+                    }
                 }
                 if made == nil && !model.confirmedAddresses.isEmpty {
                     ToolbarItem(placement: .confirmationAction) {
@@ -194,6 +207,10 @@ struct NewAliasView: View {
                 }
             }
             .onAppear { if target.isEmpty { target = model.confirmedAddresses.first ?? "" } }
+            .task {
+                guard quick, made == nil, !target.isEmpty, !model.busy else { return }
+                made = await model.newAlias(to: target, label: "")
+            }
             .sheet(isPresented: $confirming) { NavigationStack { ConfirmAddressView() } }
         }
     }

@@ -16,11 +16,35 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>1.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(MAILCOVER_BUNDLE_ID)</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>mailcover</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>MailcoverAppGroup</key>
 	<string>group.$(MAILCOVER_BUNDLE_ID)</string>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>plus</string>
+			<key>UIApplicationShortcutItemSubtitle</key>
+			<string>Made and copied</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>New Alias</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>de.mailcover.new</string>
+		</dict>
+	</array>
 </dict>
 </plist>

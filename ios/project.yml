@@ -18,9 +18,12 @@ targets:
   Mailcover:
     type: application
     platform: iOS
-    sources: [Mailcover]
+    sources: [Mailcover, Shared]
+    dependencies:
+      - target: MailcoverWidgets
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) MAILCOVER_APP
         PRODUCT_NAME: Mailcover
         PRODUCT_BUNDLE_IDENTIFIER: $(MAILCOVER_BUNDLE_ID)
         CODE_SIGN_ENTITLEMENTS: Mailcover/Mailcover.entitlements
@@ -42,6 +45,36 @@ targets:
         CFBundleDevelopmentRegion: en
         # The app group the account key lives in (Identity.appGroup): it moves along with an app transfer.
         MailcoverAppGroup: group.$(MAILCOVER_BUNDLE_ID)
+        # Links from the widgets: mailcover://new
+        CFBundleURLTypes:
+          - CFBundleURLName: $(MAILCOVER_BUNDLE_ID)
+            CFBundleURLSchemes: [mailcover]
+        # The first quick action is there before the first launch; the app adds its newest aliases.
+        UIApplicationShortcutItems:
+          - UIApplicationShortcutItemType: de.mailcover.new
+            UIApplicationShortcutItemTitle: New Alias
+            UIApplicationShortcutItemSubtitle: Made and copied
+            UIApplicationShortcutItemIconSymbolName: plus
+  # Home Screen and Lock Screen widgets, the Control Center button.
+  MailcoverWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [MailcoverWidgets, Shared]
+    settings:
+      base:
+        PRODUCT_NAME: MailcoverWidgets
+        PRODUCT_BUNDLE_IDENTIFIER: $(MAILCOVER_BUNDLE_ID).widgets
+        CODE_SIGN_ENTITLEMENTS: MailcoverWidgets/MailcoverWidgets.entitlements
+        TARGETED_DEVICE_FAMILY: '1,2'
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: mailcover
+        SKIP_INSTALL: YES
+    info:
+      path: MailcoverWidgets/Info.plist
+      properties:
+        MailcoverAppGroup: group.$(MAILCOVER_BUNDLE_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   MailcoverTests:
     type: bundle.unit-test
     platform: iOS

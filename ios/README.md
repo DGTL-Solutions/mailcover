@@ -6,7 +6,9 @@ The same account as `ssh ssh.mailcover.de`, as an app. SwiftUI only, no third-pa
 - **The key is the account.** It is generated on first launch and stored in this device's keychain only. It never goes to iCloud Keychain or a backup. A new phone joins with a link code.
 - **The aliases list lives only on the phone.** The server has no list. The app writes down every alias it makes, every address it confirms and every voucher it buys, in one file that is kept out of backups. You can export it as text.
 - **No purchases in the app.** It redeems vouchers bought elsewhere and manages the account, as App Store rule 3.1.3(f) allows for companion apps.
-- **New Alias** is also an App Intent, so it works with Siri, Spotlight, the Action button and the Shortcuts app.
+- **New Alias from anywhere:** a Control Center button (also for the Lock Screen and the Action button), Home Screen and Lock Screen widgets, and quick actions on the app icon (a new alias, or copy one of the newest three). For Siri, Spotlight and the Shortcuts app it is also an App Intent, which returns the alias.
+
+`Shared/` is compiled into the app and into the widget extension. Both read the list and the key from the app group.
 
 ## Build
 

@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import UIKit
+import WidgetKit
 
 /// The account as this phone sees it: what the server says (status) and what only the phone knows (vault).
 @MainActor
@@ -16,13 +17,20 @@ final class AppModel {
 
     var phase: Phase = .starting
     var status = Server.Status()
-    var vault: Vault
+    var vault: Vault {
+        didSet {
+            guard vault != oldValue else { return }
+            QuickActions.update(vault)
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
     /// The last thing that went wrong, shown as an alert.
     var problem: String?
     var busy = false
 
     init(vault: Vault = .load()) {
         self.vault = vault
+        QuickActions.update(vault)
         phase = UserDefaults.standard.bool(forKey: "hasAccount") ? .ready : .starting
         #if DEBUG
         if demo { showDemo() }
@@ -115,7 +123,7 @@ final class AppModel {
             guard let c = Server.parseConfirmation(text) else { throw Server.Refusal(message: text) }
             vault.addresses.removeAll { $0.email == email }
             vault.addresses.append(.init(email: email, confirmed: false, requested: .now))
-            try vault.save()
+            try save()
             return c
         }
     }
@@ -127,7 +135,7 @@ final class AppModel {
         await refresh()
         guard status.addresses > before, let i = vault.addresses.firstIndex(where: { $0.email == email }) else { return false }
         vault.addresses[i].confirmed = true
-        try? vault.save()
+        try? save()
         return true
     }
 
@@ -136,7 +144,7 @@ final class AppModel {
             guard await perform({ try await Server.run("forget \(address.email)") }) != nil else { return }
         }
         vault.addresses.removeAll { $0.email == address.email }
-        try? vault.save()
+        try? save()
         await refresh()
     }
 
@@ -146,7 +154,7 @@ final class AppModel {
         guard Server.looksLikeEmail(email) else { return }
         vault.addresses.removeAll { $0.email == email }
         vault.addresses.append(.init(email: email, confirmed: true, requested: .now))
-        try? vault.save()
+        try? save()
     }
 
     // MARK: Aliases
@@ -154,12 +162,13 @@ final class AppModel {
     /// Makes an alias, writes it down and copies it.
     func newAlias(to email: String, label: String) async -> Vault.Alias? {
         let alias: Vault.Alias? = await perform {
-            let text = try await Server.run("new \(email)")
+            let text = demo ? String((0..<26).map { _ in "abcdefghijklmnopqrstuvwxyz234567".randomElement()! }) + "@mailcover.de"
+                : try await Server.run("new \(email)")
             guard let address = Server.parseAlias(text) else { throw Server.Refusal(message: text) }
             let a = Vault.Alias(address: address, label: label.trimmingCharacters(in: .whitespacesAndNewlines),
                                 forwardsTo: email, created: .now)
             vault.aliases.insert(a, at: 0)
-            try vault.save()
+            try save()
             return a
         }
         if let alias {
@@ -179,16 +188,22 @@ final class AppModel {
             return
         }
         vault.aliases.removeAll { $0.address == alias.address }
-        try? vault.save()
+        try? save()
     }
 
     func rename(_ alias: Vault.Alias, to label: String) {
         guard let i = vault.aliases.firstIndex(of: alias) else { return }
         vault.aliases[i].label = label
-        try? vault.save()
+        try? save()
     }
 
     // MARK: Helpers
+
+    /// Writes the list down; the demo account never touches the real one.
+    private func save() throws {
+        guard !demo else { return }
+        try vault.save()
+    }
 
     /// Runs a server call with the busy flag; failures land in `problem` and give nil.
     private func perform<T>(_ body: () async throws -> T) async -> T? {

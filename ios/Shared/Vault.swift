@@ -26,10 +26,21 @@ struct Vault: Codable, Equatable {
 }
 
 extension Vault {
+    /// In the app group, so the widgets can show the list: same protection, same exclusion from backups. Builds
+    /// without the app group keep it in the app's own folder.
     static var file: URL {
-        let dir = URL.applicationSupportDirectory
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appending(path: "vault.json")
+        let own = URL.applicationSupportDirectory.appending(path: "vault.json")
+        guard let group = Identity.appGroup,
+              let shared = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
+            try? FileManager.default.createDirectory(at: own.deletingLastPathComponent(), withIntermediateDirectories: true)
+            return own
+        }
+        let url = shared.appending(path: "vault.json")
+        // Moved over once from where the first builds kept it
+        if !FileManager.default.fileExists(atPath: url.path), FileManager.default.fileExists(atPath: own.path) {
+            try? FileManager.default.moveItem(at: own, to: url)
+        }
+        return url
     }
 
     static func load(from url: URL = file) -> Vault {
