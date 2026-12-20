@@ -1,15 +1,15 @@
-# Sicherheitslücken melden
+# Reporting a vulnerability
 
-Bitte keine öffentlichen Issues oder PRs für Sicherheitslücken.
+Please do not open public issues or pull requests for security vulnerabilities.
 
-Melde sie privat über GitHub: Reiter **Security**, dann **Report a vulnerability**
+Report them privately through GitHub: tab **Security**, then **Report a vulnerability**
 (https://github.com/DGTL-Solutions/mailcover/security/advisories/new).
 
-Ablauf:
+What happens next:
 
-1. Wir bestätigen die Meldung und legen daraus ein Advisory im Entwurf an.
-2. Der Fix entsteht in einem privaten Fork des Advisorys. Wer gemeldet hat, kann dort mitarbeiten.
-3. Nach dem Merge folgt ein signiertes Release, das auf dem Server per `mc-update` eingespielt wird.
-4. Danach wird das Advisory veröffentlicht, bei Bedarf mit CVE. Wer gemeldet hat, wird genannt, wenn gewünscht.
+1. We confirm the report and turn it into a draft advisory.
+2. The fix is developed in the advisory's temporary private fork. The reporter can work on it there.
+3. After the merge, a signed release follows and is installed on the server via `mc-update`.
+4. Then the advisory is published, with a CVE if needed. The reporter is credited if they wish.
 
-Unterstützt wird nur das jeweils neueste Release.
+Only the latest release is supported.

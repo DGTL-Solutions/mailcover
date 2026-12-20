@@ -1,558 +1,557 @@
-# mailcover v2: Selbstbedienung über SSH, bezahlt mit Monero
+# mailcover v2: self-service over SSH, paid with Monero
 
-Stand: 20.12.2026, Fassung 5. Fassung 1 wurde von zwei unabhängigen Prüfern angegriffen (Sicherheit und
-Datenschutz, technische Machbarkeit), Fassung 2 vom Sicherheitsprüfer ein zweites Mal. Alle Befunde sind
-eingearbeitet, Abschnitt 16 listet sie auf.
-Oberste Priorität ist Zero Knowledge.
+As of: 2026-12-20, revision 5. Revision 1 was attacked by two independent reviewers (security and
+privacy, technical feasibility), revision 2 by the security reviewer a second time. All findings are
+incorporated, section 16 lists them.
+The top priority is zero knowledge.
 
-## 1. Ziel
+## 1. Goal
 
-Jeder kann mailcover ohne Konto, Passwort oder Namen nutzen. Wer einen SSH-Schlüssel hat und mit Monero
-bezahlt, legt Tarn-Adressen selbst an, am Mac per Terminal oder am iPhone per Kurzbefehl. Der Server weiß
-nichts, was er nicht für die laufende Mail braucht, und auf der Platte liegt nichts Lesbares.
+Anyone can use mailcover without an account, password or name. Anyone who has an SSH key and pays with
+Monero creates cover addresses themselves, on the Mac via the terminal or on the iPhone via a shortcut. The server knows
+nothing it does not need for the mail currently in transit, and nothing readable lies on the disk.
 
-**Nicht-Ziele:** Weboberfläche, Passwörter, Antworten unter dem Alias, Abos, Wiederherstellung über die
-Mail-Adresse, Statistiken, Logs, Spamfilter mit Inhaltsprüfung.
+**Non-goals:** web interface, passwords, replies under the alias, subscriptions, recovery via the
+mail address, statistics, logs, spam filters with content inspection.
 
-## 2. Entscheidungen
+## 2. Decisions
 
-| Thema | Entscheidung |
+| Topic | Decision |
 |---|---|
-| Identität | Der SSH-Schlüssel ist das Konto. Kein Konto-Schlüssel, kein Passwort. Empfohlen und von `mc` und Kurzbefehl so eingerichtet: ein eigener Schlüssel nur für mailcover |
-| SSH-Server | In mailcover eingebaut, `golang.org/x/crypto/ssh`, Port 22 auf `ssh.mailcover.de` |
-| Website | Statisch bei Cloudflare Pages auf `mailcover.de` und `www`, nicht auf der VM |
-| Admin | OpenSSH auf Port 2222, nur vom Proxmox-Host |
-| Platte | Keine Vollverschlüsselung (zu umständlich im Betrieb). Der Schutz liegt in den Dateien selbst |
-| Bezahlung | Monero über Gutscheine, Einmalzahlung, kein Abo |
-| Preise | 20 Aliasse 5 €, 100 Aliasse 15 €. Fest in XMR, Admin passt gelegentlich an |
-| Guthaben | Ein Punkt pro angelegtem Alias, Löschen gibt nichts zurück |
-| Bestätigung | Der Nutzer schickt eine Mail an mailcover, geprüft per DKIM. mailcover verschickt nie eigene Mails |
-| Ziele | Ein Alias leitet nur an eine bestätigte Adresse seines Kontos, höchstens 3 pro Konto |
-| Monero | Zwei Wallets nur zum Ansehen an zwei unabhängigen fremden Nodes, rootless Podman-Container in der VM. Eine Zahlung zählt nur, wenn beide sie sehen. Kein eigener Node |
-| Pull | Wahlweise: Mails an Pull-Aliasse gehen nicht weiter, sondern werden beim Empfang an den Ed25519-Schlüssel verschlüsselt (age) und 72 h zum Abholen gehalten. 30 € im Jahr, 20 Aliasse inklusive, ohne Zieladresse. Abschnitt 17 |
-| Abhängigkeiten | Go-Standardbibliothek und `golang.org/x/crypto`. Sonst nichts im Go-Code |
+| Identity | The SSH key is the account. No account key, no password. Recommended and set up this way by `mc` and the shortcut: a dedicated key just for mailcover |
+| SSH server | Built into mailcover, `golang.org/x/crypto/ssh`, port 22 on `ssh.mailcover.de` |
+| Website | Static on Cloudflare Pages at `mailcover.de` and `www`, not on the VM |
+| Admin | OpenSSH on port 2222, only from the Proxmox host |
+| Disk | No full disk encryption (too cumbersome to operate). The protection lies in the files themselves |
+| Payment | Monero via vouchers, one-time payment, no subscription |
+| Prices | 20 aliases 5 €, 100 aliases 15 €. Fixed in XMR, admin adjusts occasionally |
+| Credit | One point per alias created, deleting refunds nothing |
+| Confirmation | The user sends a mail to mailcover, checked via DKIM. mailcover never sends mails of its own |
+| Targets | An alias forwards only to a confirmed address of its account, at most 3 per account |
+| Monero | Two view-only wallets on two independent third-party nodes, rootless Podman containers in the VM. A payment counts only if both see it. No own node |
+| Pull | Optional: mails to pull aliases are not forwarded, but encrypted on receipt to the Ed25519 key (age) and held for 72 h for pickup. 30 € per year, 20 aliases included, without a target address. Section 17 |
+| Dependencies | Go standard library and `golang.org/x/crypto`. Nothing else in the Go code |
 
-## 3. Bedrohungsmodell
+## 3. Threat model
 
-Die Platte ist nicht verschlüsselt. Den Schutz tragen die Dateien selbst: Ohne Alias oder öffentlichen
-SSH-Schlüssel verraten sie keine Ziele, Aliasse oder Konten. Änderungen überschreiben die betroffenen Plätze
-an Ort und Stelle, statt neue Kopien der Datei anzulegen.
+The disk is not encrypted. The files themselves carry the protection: without an alias or a public
+SSH key they reveal no targets, aliases or accounts. Changes overwrite the affected slots
+in place, instead of creating new copies of the file.
 
-| Angreifer | erfährt | erfährt nicht |
+| Attacker | learns | does not learn |
 |---|---|---|
-| Dieb der Platte, von Snapshots oder Backups, ohne Alias und ohne öffentlichen SSH-Schlüssel | Anzahl belegter Plätze, offenes Guthaben gesamt, Umsatz und Zahlungszeitpunkte aus der Wallet | Ziele, Aliasse, Konten, wer was bezahlt hat |
-| dazu einen öffentlichen SSH-Schlüssel | ob dieser Schlüssel ein Konto hat, dessen Guthaben und Zahl der Adressen | die Adressen (nur raten gegen Argon2id), die Aliasse |
-| dazu einen Alias | das Ziel dieses Alias | welches Konto, andere Aliasse |
-| Absender, Shop | nur die Tarn-Adresse | Ziel, Konto, andere Aliasse |
-| Jemand im Internet | dass es den Dienst gibt | ob ein fremder Schlüssel ein Konto hat |
-| Übernahme des Wallet-Containers | eingehende Zahlungen mit Betrag | Gutscheine, Konten, Mails |
-| Übernahme der laufenden VM oder des Proxmox-Hosts | alles, was gerade durchläuft und im RAM liegt, dazu alles aus der ersten Zeile | Ziele vergangener Mails, Aliasse, die er nicht kennt |
+| Thief of the disk, of snapshots or backups, without an alias and without a public SSH key | Number of occupied slots, total outstanding credit, revenue and payment times from the wallet | Targets, aliases, accounts, who paid for what |
+| plus a public SSH key | whether this key has an account, its credit and number of addresses | the addresses (only guessing against Argon2id), the aliases |
+| plus an alias | the target of this alias | which account, other aliases |
+| Sender, shop | only the cover address | target, account, other aliases |
+| Someone on the internet | that the service exists | whether someone else's key has an account |
+| Takeover of the wallet container | incoming payments with amount | vouchers, accounts, mails |
+| Takeover of the running VM or the Proxmox host | everything currently passing through and in RAM, plus everything from the first row | targets of past mails, aliases it does not know |
 
-**Bekannte Restrisiken, bewusst akzeptiert:**
-- Der laufende Server sieht bei `verify` die Absenderadresse und bei jeder Mail das Ziel.
-- DKIM beweist die Domain, nicht das Postfach. Wer bei einem Anbieter mit fremdem Absender signiert senden
-  darf (geteiltes Hosting, Kollegen in Firmen), kann eine Adresse dieser Domain bestätigen.
-- DKIM-Schlüssel großer Anbieter (gmail.com, outlook.com) stehen in nicht signierten DNS-Zonen. Ein
-  Angreifer im Netzpfad der VM könnte sie fälschen. Der eigene rekursive Resolver erschwert das, verhindert
-  es aber nicht.
-- Ohne Vollverschlüsselung sieht ein Dieb der Platte, wie viele Plätze belegt sind und wie viel umgesetzt
-  wurde. Wer welche Adresse nutzt und wer gezahlt hat, sieht er nicht.
-- Zwei fremde Nodes, die sich absprechen, könnten Zahlungen vortäuschen. Der Schaden wären verschenkte
-  Aliasse.
-- Wer seinen öffentlichen SSH-Schlüssel auch anderswo nutzt (GitHub), macht sein Konto für jemanden mit
-  der Datei auffindbar. Deshalb der eigene Schlüssel.
-- Wer den Netzverkehr der VM sieht (Hoster, Netzpfad), kann eingehende und ausgehende Mails zeitlich
-  zuordnen und so einen Alias einem Ziel zuordnen, ohne den Server anzufassen. Bei wenig Verkehr ist das
-  leicht.
-- Der Mailanbieter des Nutzers sieht alle seine Aliasse, weil jede Mail mit Alias bei ihm ankommt.
-- Wer die Datei, auch aus einem Backup, und einen Alias hat, liest das Ziel dieses Alias. Behörden kennen
-  Aliasse oft aus einer Beschwerde. Geschützt ist die Gesamtheit, nicht der einzelne bekannte Alias.
-- Wer Datei und öffentlichen Schlüssel hat, kann mit einem Versuch prüfen, ob eine vermutete Adresse zum
-  Konto gehört. Argon2id schützt nur gegen das Auslesen aller Adressen.
-- Wer zwei Backups (oder Snapshots) vergleicht, sieht, welche Plätze sich zusammen geändert haben, etwa
-  zwei Aliasse, die in derselben Minute entstanden. Das Schreiben an Ort und Stelle begrenzt das auf die
-  geänderten Plätze, verhindert es nicht.
-- Wer das Ziel-Postfach mitliest (geteiltes Postfach, Familie, Firma), kann über `stop-…@` Aliasse dorthin
-  löschen. Gewollt: Das Ziel entscheidet, ob es Post will.
-- Der lokale Teil wird klein geschrieben verglichen (`Abc@` = `abc@`), wie bei fast allen Anbietern.
-- Alle Pull-Aliasse eines Kontos zeigen auf dasselbe Postfach. Wer Datei und zwei Pull-Aliasse hat, sieht,
-  dass sie zusammengehören, wie bei zwei Weiterleitungen an dieselbe Adresse.
-- Grenzen je Alias und Ziel werden bei `RCPT` geprüft und nach `DATA` gezählt. Gleichzeitige Verbindungen
-  können sie um wenige Mails überschreiten.
-- Verbrauchte Gutscheine werden nach 5 Monaten vergessen, bezahlbar sind sie 90 Tage nach Blockhöhe. Nur
-  wenn Blöcke über Monate deutlich langsamer kämen, könnte ein Gutschein zweimal zählen.
-- `mc migrate` vor dem Start laufen lassen, nicht während Nutzer schon Aliasse löschen: Ein fortgesetzter Lauf
-  holt einen in der Zwischenzeit gelöschten v1-Alias zurück.
-- Eine zwischengespeicherte MTA-STS-Policy gilt bis `max_age`, auch wenn der Empfänger vorher eine neue
-  veröffentlicht. Folge wäre eine verzögerte Zustellung, nie eine ungeschützte.
-- DKIM-Prüfung nimmt RSA-Schlüssel ab 1024 Bit an, weil manche große Absender noch solche nutzen. Ein
-  1024-Bit-Schlüssel ist für Staaten knackbar; der Schaden wäre eine fremd bestätigte Zieladresse.
+**Known residual risks, deliberately accepted:**
+- The running server sees the sender address during `verify` and the target for every mail.
+- DKIM proves the domain, not the mailbox. Anyone who may send signed mail with someone else's sender at a provider
+  (shared hosting, colleagues in companies) can confirm an address of that domain.
+- DKIM keys of large providers (gmail.com, outlook.com) are in unsigned DNS zones. An
+  attacker on the network path of the VM could forge them. The own recursive resolver makes this harder, but does not
+  prevent it.
+- Without full disk encryption, a thief of the disk sees how many slots are occupied and how much revenue
+  there was. Who uses which address and who paid, they do not see.
+- Two third-party nodes that collude could fake payments. The damage would be aliases given away
+  for free.
+- Anyone who also uses their public SSH key elsewhere (GitHub) makes their account findable for someone with
+  the file. Hence the dedicated key.
+- Anyone who sees the network traffic of the VM (hoster, network path) can correlate incoming and outgoing mails by time
+  and thus match an alias to a target, without touching the server. With little traffic this is
+  easy.
+- The user's mail provider sees all their aliases, because every mail arrives there with its alias.
+- Anyone who has the file, even from a backup, and an alias reads the target of that alias. Authorities often know
+  aliases from a complaint. What is protected is the whole, not the single known alias.
+- Anyone who has the file and the public key can check with one attempt whether a suspected address belongs to the
+  account. Argon2id only protects against reading out all addresses.
+- Anyone who compares two backups (or snapshots) sees which slots changed together, for example
+  two aliases created in the same minute. Writing in place limits this to the
+  changed slots, it does not prevent it.
+- Anyone who reads along in the target mailbox (shared mailbox, family, company) can delete aliases pointing there via `stop-…@`.
+  Intended: the target decides whether it wants mail.
+- The local part is compared in lower case (`Abc@` = `abc@`), as with almost all providers.
+- All pull aliases of an account point to the same mailbox. Anyone who has the file and two pull aliases sees
+  that they belong together, as with two forwards to the same address.
+- Limits per alias and target are checked at `RCPT` and counted after `DATA`. Concurrent connections
+  can exceed them by a few mails.
+- Used vouchers are forgotten after 5 months, they are payable for 90 days after block height. Only
+  if blocks came significantly slower for months could a voucher count twice.
+- Run `mc migrate` before launch, not while users are already deleting aliases: a resumed run
+  brings back a v1 alias deleted in the meantime.
+- A cached MTA-STS policy applies until `max_age`, even if the recipient publishes a new one earlier.
+  The consequence would be delayed delivery, never unprotected delivery.
+- DKIM verification accepts RSA keys from 1024 bits, because some large senders still use them. A
+  1024-bit key can be cracked by states; the damage would be a target address confirmed by someone else.
 
-## 4. Ablauf für Nutzer
+## 4. Flow for users
 
 ```
-ssh ssh.mailcover.de buy 20             # Zahladresse, Betrag, Gutschein g20-…
-                                        # zahlen, nach 3 Bestätigungen (ca. 6 Min.) gültig
-ssh ssh.mailcover.de redeem <gutschein> # Konto entsteht, 20 Guthaben
-ssh ssh.mailcover.de verify             # zeigt v-…@mailcover.de und einen Betreff-Code
-                                        # dorthin eine Mail von der echten Adresse, Betreff genau der Code
-ssh ssh.mailcover.de new du@gmail.com   # Tarn-Adresse
-ssh ssh.mailcover.de off <alias>        # löschen
-ssh ssh.mailcover.de status             # Guthaben, Zahl der Adressen und Geräte
-ssh ssh.mailcover.de forget du@gmail.com # danach lassen sich Aliasse an diese Adresse nicht mehr löschen
-ssh ssh.mailcover.de link               # Code für ein weiteres Gerät
-ssh ssh.mailcover.de link <code>        # auf dem neuen Gerät
-ssh ssh.mailcover.de keys | revoke <n>  # Geräte anzeigen und entfernen
+ssh ssh.mailcover.de buy 20             # payment address, amount, voucher g20-…
+                                        # pay, valid after 3 confirmations (approx. 6 min.)
+ssh ssh.mailcover.de redeem <voucher> # account is created, 20 credit
+ssh ssh.mailcover.de verify             # shows v-…@mailcover.de and a subject code
+                                        # send a mail there from the real address, subject exactly the code
+ssh ssh.mailcover.de new you@gmail.com   # cover address
+ssh ssh.mailcover.de off <alias>        # delete
+ssh ssh.mailcover.de status             # credit, number of addresses and devices
+ssh ssh.mailcover.de forget you@gmail.com # afterwards aliases to this address can no longer be deleted
+ssh ssh.mailcover.de link               # code for another device
+ssh ssh.mailcover.de link <code>        # on the new device
+ssh ssh.mailcover.de keys | revoke <n>  # show and remove devices
 ssh ssh.mailcover.de help
 ```
 
-- Unbekannte Schlüssel dürfen nur `help`, `buy`, `redeem` und `link <code>`. Ihre Antworten sehen für jeden
-  Schlüssel gleich aus.
-- Antworten sind kurze Textzeilen, Exit-Status 0 oder 1.
-- `mc` legt beim ersten Aufruf `~/.ssh/mailcover` an und nutzt nur diesen Schlüssel (`IdentitiesOnly`).
-  Die Website zeigt als ersten Schritt dasselbe für reines `ssh`: eigener Schlüssel und ein `Host`-Eintrag mit
-  `IdentitiesOnly yes`. Sonst bietet SSH dem Server alle Schlüssel an, auch den von GitHub, und GitHub
-  veröffentlicht die Schlüssel jedes Nutzers.
-- iPhone: drei signierte Kurzbefehle von der Website. „mailcover einrichten“ führt durch `buy`, öffnet die
-  Wallet per `monero:`-Link, wartet, löst ein, ruft `verify` auf und öffnet die fertige Mail. Dazu „Neue
-  Tarn-Adresse“ und „Tarn-Adresse löschen“.
+- Unknown keys may only use `help`, `buy`, `redeem` and `link <code>`. Their responses look the same for every
+  key.
+- Responses are short lines of text, exit status 0 or 1.
+- On first use, `mc` creates `~/.ssh/mailcover` and uses only this key (`IdentitiesOnly`).
+  As its first step, the website shows the same for plain `ssh`: a dedicated key and a `Host` entry with
+  `IdentitiesOnly yes`. Otherwise SSH offers the server all keys, including the one for GitHub, and GitHub
+  publishes every user's keys.
+- iPhone: three signed shortcuts from the website. "Set up mailcover" guides through `buy`, opens the
+  wallet via a `monero:` link, waits, redeems, calls `verify` and opens the finished mail. In addition "New
+  cover address" and "Delete cover address".
 
-## 5. Speicher
+## 5. Storage
 
-Eine einzige Datei `mailcover.bin` fester Größe mit drei Bereichen und einem Journal. Änderungen schreiben
-nur die betroffenen Plätze, an Ort und Stelle (`pwrite`), unter `flock`:
+A single file `mailcover.bin` of fixed size with three areas and a journal. Changes write
+only the affected slots, in place (`pwrite`), under `flock`:
 
-1. alle neuen Plätze und der neue Kopf ins Journal (feste Größe, mit Prüfsumme), `fsync`
-2. an ihre Stellen schreiben, `fsync`
-3. Journal mit Zufall überschreiben, `fsync`
+1. all new slots and the new header into the journal (fixed size, with checksum), `fsync`
+2. write them to their positions, `fsync`
+3. overwrite the journal with random data, `fsync`
 
-Nach einem Absturz wird ein gültiges Journal beim Start nachgeholt. So sind `redeem` (Gutschein und Konto) und
-`new` (Alias und Konto) immer ganz oder gar nicht geschrieben, und es entstehen keine alten Kopien der Datei.
+After a crash, a valid journal is replayed at startup. This way `redeem` (voucher and account) and
+`new` (alias and account) are always written completely or not at all, and no old copies of the file are created.
 
-Alle Ableitungen: HKDF-SHA256 mit Salt `mailcover-v2` und Info mit Präfix `mailcover/v2/`. Alle Sätze:
-id(32) ‖ nonce(24) ‖ XChaCha20-Poly1305(k, Klartext, AD = id). Freie Plätze sind Zufall.
+All derivations: HKDF-SHA256 with salt `mailcover-v2` and info with prefix `mailcover/v2/`. All records:
+id(32) ‖ nonce(24) ‖ XChaCha20-Poly1305(k, plaintext, AD = id). Free slots are random data.
 
-### 5.1 Kopf
+### 5.1 Header
 
-- Magic `MCOVER03`, Größen der Bereiche
-- Belegungs-Bitmaps der drei Bereiche und Summe des offenen Guthabens, verschlüsselt mit dem
-  Datenschlüssel `dk`
-- `dk` liegt in einer Datei im Datenordner und zusätzlich in bis zu 8
-  Owner-Plätzen wie heute, damit der Admin per Owner-Key auch ohne die Datei herankommt
+- Magic `MCOVER03`, sizes of the areas
+- Occupancy bitmaps of the three areas and the sum of outstanding credit, encrypted with the
+  data key `dk`
+- `dk` is stored in a file in the data directory and additionally in up to 8
+  owner slots as today, so that the admin can get to it via the owner key even without the file
 
-### 5.2 Aliasse
+### 5.2 Aliases
 
-- 65.536 Plätze zu 328 Byte, wie v1: Klartext = Länge(1) ‖ Ziel(≤ 254) ‖ Füllung bis 256
-- **Keine Konto-Marke.** Ein Alias verrät nicht, zu welchem Konto er gehört.
-- `off` ist erlaubt, wenn Argon2id(Ziel des Alias) zu einer bestätigten Adresse des Kontos passt. Der
-  Server sieht das Ziel ohnehin, sobald er den Satz mit dem Alias öffnet.
-- **Altbestand v1:** Sätze werden unverändert übernommen (gleiches Format, Ableitung mit
-  `mailcover-v1`) und auf zufällige Plätze verteilt. Nachschlagen probiert v2, dann v1. `new` prüft beide
-  ids, damit kein Alias doppelt entsteht.
+- 65,536 slots of 328 bytes, as in v1: plaintext = length(1) ‖ target(≤ 254) ‖ padding up to 256
+- **No account marker.** An alias does not reveal which account it belongs to.
+- `off` is allowed if Argon2id(target of the alias) matches a confirmed address of the account. The
+  server sees the target anyway as soon as it opens the record with the alias.
+- **Existing v1 data:** records are taken over unchanged (same format, derivation with
+  `mailcover-v1`) and spread across random slots. Lookup tries v2, then v1. `new` checks both
+  ids, so that no alias is created twice.
 
-### 5.3 Konten
+### 5.3 Accounts
 
-- 65.536 Plätze zu 192 Byte. Zwei Arten im selben Format:
-- **Schlüssel-Satz:** id aus SHA-256 des SSH-Schlüssels im Wire-Format (`key.Marshal()`). Inhalt: Konto-ID,
-  Geräte-Etikett (4 Byte Zufall). Etiketten verraten nichts über andere Schlüssel des Kontos.
-- **Konto-Satz:** id und Schlüssel aus der Konto-ID (32 Byte Zufall). Inhalt: Guthaben(4) ‖
-  3 × Argon2id(Adresse, Salt = Konto-ID, 16 Byte) ‖ 5 × Geräte-Etikett(4) ‖ Zähler.
-- Argon2id m = 64 MiB, t = 3, p = 1. Höchstens 2 Berechnungen gleichzeitig, nur nach Anmeldung und
-  Ratenprüfung.
+- 65,536 slots of 192 bytes. Two kinds in the same format:
+- **Key record:** id from SHA-256 of the SSH key in wire format (`key.Marshal()`). Content: account ID,
+  device label (4 bytes random). Labels reveal nothing about other keys of the account.
+- **Account record:** id and key from the account ID (32 bytes random). Content: credit(4) ‖
+  3 × Argon2id(address, salt = account ID, 16 bytes) ‖ 5 × device label(4) ‖ counter.
+- Argon2id m = 64 MiB, t = 3, p = 1. At most 2 computations at the same time, only after login and
+  rate check.
 
-### 5.4 Gutscheine
+### 5.4 Vouchers
 
-- 65.536 Plätze zu 64 Byte. id = HKDF(Gutschein, "voucher-id"), verschlüsselt mit HKDF(Gutschein,
+- 65,536 slots of 64 bytes. id = HKDF(voucher, "voucher-id"), encrypted with HKDF(voucher,
   "voucher-key").
-- Inhalt: schon gutgeschriebener Betrag in Piconero.
-- Ein Gutschein ist bis 90 Tage nach der Blockhöhe seiner ersten Zahlung einlösbar, geprüft mit der genauen
-  Höhe aus der Wallet. Admin-Gutscheine tragen ein signiertes Ablaufdatum.
-- Freigabe ohne Öffnen: Im verschlüsselten Kopf steht neben dem Bitmap-Bit der Monat der Belegung. Frei wird
-  ein Platz erst, wenn dieser Monat mindestens 4 Monate zurückliegt, also sicher nach Ablauf der Frist.
+- Content: amount already credited in piconero.
+- A voucher can be redeemed until 90 days after the block height of its first payment, checked with the exact
+  height from the wallet. Admin vouchers carry a signed expiry date.
+- Release without opening: in the encrypted header, the month of occupation is stored next to the bitmap bit. A slot
+  only becomes free when this month is at least 4 months in the past, so safely after the deadline has passed.
 
-### 5.5 Kapazität
+### 5.5 Capacity
 
-- `buy` verkauft nur, solange offenes Guthaben plus belegte Aliasse unter 80 % der Alias-Plätze liegen. Die
-  Reserve deckt verkaufte, noch nicht eingelöste Gutscheine. Ein bezahltes `redeem` wird nie wegen Kapazität
-  abgelehnt.
-- Vergrößern geht ohne Aliasse: Sätze werden anhand ihrer id kopiert, die Bitmap wird erweitert.
+- `buy` only sells as long as outstanding credit plus occupied aliases stay below 80 % of the alias slots. The
+  reserve covers sold vouchers that have not yet been redeemed. A paid `redeem` is never rejected due to capacity.
+- Enlarging works without aliases: records are copied based on their id, the bitmap is extended.
 
-## 6. SSH-Server
+## 6. SSH server
 
-- `golang.org/x/crypto/ssh`, aktuell gehalten, govulncheck bei jedem Build.
-- **Alle Verfahren ausdrücklich gesetzt**, weil die Bibliothek sonst SHA-1 anbietet:
-  - Schlüsseltausch `mlkem768x25519-sha256`, `curve25519-sha256`
-  - Chiffren `aes256-gcm@openssh.com`, `chacha20-poly1305@openssh.com` (nur AEAD, daher keine MACs)
-  - Client-Signaturen `ssh-ed25519`, `rsa-sha2-512`, `rsa-sha2-256`, `ecdsa-sha2-nistp256`
-  - RSA ab 2048 Bit, im Callback geprüft
-- **Host-Schlüssel:** Ed25519 und ECDSA P-256, 0600 im Datenordner. Fingerprints auf der Website, SSHFP im
-  DNS (hilft nur Clients mit validierendem Resolver).
-- **Anmeldung:** nur `VerifiedPublicKeyCallback`, der erst nach geprüfter Signatur läuft. Er nimmt jeden
-  Schlüssel an und legt SHA-256(`key.Marshal()`) in `Permissions.Extensions`. Danach zählt nur dieser Wert
-  aus `ServerConn.Permissions` (CVE-2024-45337). Ein Test spielt den Angriff nach. Kontosuche erst nach
-  der Anmeldung.
-- **Kein Orakel:** Weil jeder Schlüssel angenommen wird, beantwortet der Server auch die Anfrage ohne
-  Signatur für jeden Schlüssel gleich. Ob ein Schlüssel ein Konto hat, erfährt niemand, der nur den
-  öffentlichen Schlüssel kennt. Ein Test prüft das mit einem fremden Schlüssel.
-- **Sitzung:** genau ein Kanal `session`, genau ein `exec`, Befehl höchstens 512 Byte ASCII. Alles andere
-  wird mit `false` beantwortet, nicht mit Abbruch (macOS schickt `env`). Globale Anfragen verworfen,
-  andere Kanäle mit `Prohibited` abgelehnt, `exit-status` vor dem Schließen.
-- **Fristen:** Deadline 10 s bis zum Ende des Handshakes, Sitzung 30 s.
-- **Grenzen:** 3 Anmeldeversuche, 5 Verbindungen pro IP (IPv6 pro /64), 100 gesamt, 20 neue pro IP und
-  Minute in der App, nftables-Grenze passend dazu.
-- Fuzzing für Befehls-Parser.
+- `golang.org/x/crypto/ssh`, kept up to date, govulncheck on every build.
+- **All algorithms set explicitly**, because the library otherwise offers SHA-1:
+  - Key exchange `mlkem768x25519-sha256`, `curve25519-sha256`
+  - Ciphers `aes256-gcm@openssh.com`, `chacha20-poly1305@openssh.com` (AEAD only, hence no MACs)
+  - Client signatures `ssh-ed25519`, `rsa-sha2-512`, `rsa-sha2-256`, `ecdsa-sha2-nistp256`
+  - RSA from 2048 bits, checked in the callback
+- **Host keys:** Ed25519 and ECDSA P-256, 0600 in the data directory. Fingerprints on the website, SSHFP in
+  DNS (only helps clients with a validating resolver).
+- **Login:** only `VerifiedPublicKeyCallback`, which runs only after the signature has been verified. It accepts every
+  key and puts SHA-256(`key.Marshal()`) into `Permissions.Extensions`. After that only this value
+  from `ServerConn.Permissions` counts (CVE-2024-45337). A test replays the attack. Account lookup only after
+  login.
+- **No oracle:** Because every key is accepted, the server also answers the request without a
+  signature the same way for every key. Whether a key has an account cannot be learned by anyone who only knows the
+  public key. A test checks this with a foreign key.
+- **Session:** exactly one `session` channel, exactly one `exec`, command at most 512 bytes ASCII. Everything else
+  is answered with `false`, not with an abort (macOS sends `env`). Global requests are discarded,
+  other channels rejected with `Prohibited`, `exit-status` before closing.
+- **Deadlines:** deadline of 10 s until the end of the handshake, session 30 s.
+- **Limits:** 3 login attempts, 5 connections per IP (IPv6 per /64), 100 in total, 20 new per IP and
+  minute in the app, nftables limit to match.
+- Fuzzing for the command parser.
 
-## 7. Bezahlung
+## 7. Payment
 
-### 7.1 Gutscheine
+### 7.1 Vouchers
 
-- `buy 20|100`: Gutschein = Paket ‖ 16 Byte Zufall, als `g20-…` oder `g100-…`.
-- Zahl-ID = 8 Byte HKDF(Gutschein, "payment-id"). mailcover berechnet die integrierte Adresse selbst
-  (Keccak aus `x/crypto/sha3`, Monero-Base58), ohne Wallet-Aufruf.
-- Antwort: Adresse, Betrag, Gutschein, `monero:<adresse>?tx_amount=…`. Gespeichert wird beim Kauf nichts.
+- `buy 20|100`: voucher = package ‖ 16 bytes random, as `g20-…` or `g100-…`.
+- Payment ID = 8 bytes HKDF(voucher, "payment-id"). mailcover computes the integrated address itself
+  (Keccak from `x/crypto/sha3`, Monero Base58), without a wallet call.
+- Response: address, amount, voucher, `monero:<address>?tx_amount=…`. Nothing is stored at purchase.
 - `redeem`:
-  1. Wallet synchron? Sonst „noch nicht bereit“, nie „nicht bezahlt“.
-  2. Zahlungen zur Zahl-ID mit mindestens 3 Bestätigungen (bis 2026-12-20: 10) und `unlock_time = 0`, je Ausgabeschlüssel
-     (Output Public Key) einmal gezählt, damit der „Burning Bug“ nichts doppelt zählt. Welche RPC-Antwort die
-     Ausgabeschlüssel liefert, wird im Stagenet geklärt.
-  3. Gutgeschrieben wird das Paket, sobald die Summe den Preis erreicht. Maßgeblich ist der niedrigere von
-     aktuellem und vorigem Preis zur Blockhöhe der Zahlung. Der vorige Preis gilt 7 Tage nach einer Änderung.
-  4. Ein zu kleiner Betrag bleibt stehen und kann aufgestockt werden. Überzahlung verfällt, das steht beim
-     Kauf dabei.
-- mailcover fragt die Wallet nach allen Zahlungen seit einer Höhe und filtert selbst. So erfährt die Wallet
-  nicht, wann welcher Gutschein eingelöst wird.
+  1. Wallet synced? Otherwise "not ready yet", never "not paid".
+  2. Payments to the payment ID with at least 3 confirmations (until 2026-12-20: 10) and `unlock_time = 0`, counted once per output key
+     (output public key), so that the "burning bug" counts nothing twice. Which RPC response provides the
+     output keys will be clarified on stagenet.
+  3. The package is credited as soon as the sum reaches the price. The lower of the
+     current and the previous price at the block height of the payment applies. The previous price applies for 7 days after a change.
+  4. An amount that is too small stays and can be topped up. Overpayment is forfeited, this is stated at
+     purchase.
+- mailcover asks the wallet for all payments since a height and filters itself. This way the wallet does not learn
+  when which voucher is redeemed.
 
-### 7.2 Admin-Gutscheine
+### 7.2 Admin vouchers
 
-- Zum Verschenken. Signiert mit einem Ed25519-Schlüssel, der nie auf der VM liegt (Mac). Die VM kennt nur den
-  öffentlichen Schlüssel. Verbrauch wird wie bei bezahlten Gutscheinen vermerkt.
+- For giving away. Signed with an Ed25519 key that never lies on the VM (Mac). The VM only knows the
+  public key. Use is recorded as with paid vouchers.
 
-### 7.3 Node und Wallet
+### 7.3 Node and wallet
 
-- **Kein eigener Node.** Er bräuchte etwa 100 GB und viel RAM, für Beträge von 5 bis 15 €.
-- **Zwei Wallets** (`monero-wallet-rpc`, nur zum Ansehen) in zwei Containern, jede an einem anderen
-  bekannten fremden Node. TLS macht nicht die Wallet, sondern `mailcover nodeproxy` auf 127.0.0.1: Er
-  verbindet nur zur festen IP des Nodes und prüft Zertifikat und Hostnamen gegen die System-CAs. Grund
-  (im Stagenet und Mainnet getestet): Ein fester Fingerprint bricht bei jeder Erneuerung der
-  Let's-Encrypt-Zertifikate, und mit CA-Datei prüft die Wallet den Hostnamen nicht, dann reicht jedes
-  gültige Zertifikat. Die Wallet-Container selbst dürfen gar nicht ins Netz. Eine Zahlung zählt nur, wenn beide Wallets sie mit gleicher
-  Transaktion, gleichem Betrag und gleicher Höhe melden. Ein einzelner böser Node kann so nichts vortäuschen.
-- **Nodes**, festgelegt 2026-12-20 (beide Mainnet, gültiges TLS, verschiedene Betreiber und Länder):
-  `NODE1=node.monerodevs.org:18089:192.99.8.110` (monerodevs, OVH Kanada) und
-  `NODE2=monero.stackwallet.com:18081:15.204.197.8` (Stack Wallet, OVH USA). Ändert ein Betreiber die IP, stockt
-  die Zahlungsprüfung, bis die Firewall angepasst ist (sicherer Fehler, keine falsche Zahlung).
-  Bis 2026-12-20 war NODE2 xmr.cryptostorm.is, der Node fiel am ersten Verkaufstag aus (502).
-  Cake Wallet verworfen: DNS-TTL 10 s, die IP wechselt wohl.
-  Offen: mehrere Nodes je Wallet zum Ausweichen, damit ein Ausfall den Verkauf nicht anhält.
-- Fremde Nodes sehen nur, dass Blöcke abgerufen werden. Welche Zahlung zu wem gehört, sehen sie nicht.
-- Wallet-Cache auf der Platte, damit nach einem Neustart nicht die ganze Kette neu gelesen wird.
-  `--log-file /dev/null`. Vor jeder Antwort „nicht bezahlt“ prüfen, ob beide Wallets synchron sind.
-- Offizielle Binärdateien, `hashes.txt` gegen den GPG-Schlüssel von binaryFate geprüft
+- **No own node.** It would need about 100 GB and a lot of RAM, for amounts of 5 to 15 €.
+- **Two wallets** (`monero-wallet-rpc`, view-only) in two containers, each on a different
+  well-known third-party node. TLS is not done by the wallet, but by `mailcover nodeproxy` on 127.0.0.1: it
+  connects only to the fixed IP of the node and checks the certificate and hostname against the system CAs. Reason
+  (tested on stagenet and mainnet): a pinned fingerprint breaks at every renewal of the
+  Let's Encrypt certificates, and with a CA file the wallet does not check the hostname, so any
+  valid certificate would do. The wallet containers themselves may not reach the network at all. A payment counts only if both wallets report it with the same
+  transaction, same amount and same height. A single malicious node can thus fake nothing.
+- **Nodes**, fixed on 2026-12-20 (both mainnet, valid TLS, different operators and countries):
+  `NODE1=node.monerodevs.org:18089:192.99.8.110` (monerodevs, OVH Canada) and
+  `NODE2=monero.stackwallet.com:18081:15.204.197.8` (Stack Wallet, OVH USA). If an operator changes the IP, the payment check
+  stalls until the firewall is adjusted (safe failure, no false payment).
+  Until 2026-12-20 NODE2 was xmr.cryptostorm.is, the node failed on the first day of sales (502).
+  Cake Wallet rejected: DNS TTL 10 s, the IP probably changes.
+  Open: several nodes per wallet for fallback, so that an outage does not stop sales.
+- Third-party nodes only see that blocks are being fetched. Which payment belongs to whom, they do not see.
+- Wallet cache on disk, so that the whole chain is not read again after a restart.
+  `--log-file /dev/null`. Before every "not paid" response, check whether both wallets are synced.
+- Official binaries, `hashes.txt` checked against binaryFate's GPG key
   (81AC 591F E9C4 B65C 5806 AFC3 F0AF 4D46 2A0B DF92).
-- Container: eigener Benutzer `monero` mit subuid/subgid und Linger, Dateisystem nur lesend außer Daten,
-  keine Capabilities, `no-new-privileges`, Speichergrenzen.
-- Wallet-RPC auf 127.0.0.1 mit `--rpc-login`. nftables im Output-Hook, vor `oif lo accept`: zum RPC-Port
-  nur `meta skuid mailcover`, vom Benutzer `monero` nur die zwei Node-Adressen.
-- mailcover nutzt nur lesende Aufrufe: `get_height`, `get_bulk_payments` und, falls für die Ausgabeschlüssel
-  nötig, `get_transfer_by_txid`.
-- Vor jedem Monero-Hardfork (FCMP++/Carrot) im Stagenet nachtesten. Integrierte Adressen bleiben laut
-  Carrot-Spezifikation erhalten.
+- Containers: dedicated user `monero` with subuid/subgid and linger, file system read-only except for data,
+  no capabilities, `no-new-privileges`, memory limits.
+- Wallet RPC on 127.0.0.1 with `--rpc-login`. nftables in the output hook, before `oif lo accept`: to the RPC port
+  only `meta skuid mailcover`, from the user `monero` only the two node addresses.
+- mailcover uses only read-only calls: `get_height`, `get_bulk_payments` and, if needed for the output keys,
+  `get_transfer_by_txid`.
+- Retest on stagenet before every Monero hard fork (FCMP++/Carrot). According to the
+  Carrot specification, integrated addresses are retained.
 
-## 8. Bestätigung der Zieladresse
+## 8. Confirmation of the target address
 
-1. `verify`: Token T (16 Byte) und Code C (10 Zeichen Base32). Im RAM: T → (Konto-ID, C),
-   30 Minuten, einmal benutzbar, höchstens 2 offen pro Konto.
-2. Der Nutzer schickt eine Mail an `v-<T>@mailcover.de` mit Betreff genau `mailcover C`. SMTP nimmt `RCPT v-…` nur an,
-   wenn T im RAM steht. Mail höchstens 64 KB.
-3. Prüfung, alles muss stimmen:
-   - Umschlag-Absender nicht leer
-   - je genau ein `From`, `To`, `Subject`, `Date`. `To` enthält `v-<T>@mailcover.de`. Steht `To` in `h=`, muss es
-     die signierte Instanz sein (sonst könnte eine signierte Mail an jemand anderen umgeleitet werden). `From` mit `net/mail` gelesen, genau eine Adresse, nur ASCII,
-     keine Gruppen, keine Anführungszeichen im lokalen Teil
-   - `Subject` ist genau `mailcover C`, Groß- und Kleinschreibung egal. Damit scheitern Abwesenheitsnotizen, Helpdesk-Bestätigungen und „Re:“-Antworten,
-     mit denen ein Angreifer sonst fremde Adressen bestätigen könnte
-   - keiner dieser Header: `Auto-Submitted` außer `no`, `Precedence: bulk|junk|list`, `List-Id`,
+1. `verify`: token T (16 bytes) and code C (10 characters Base32). In RAM: T → (account ID, C),
+   30 minutes, single use, at most 2 open per account.
+2. The user sends a mail to `v-<T>@mailcover.de` with the subject exactly `mailcover C`. SMTP only accepts `RCPT v-…`
+   if T is in RAM. Mail at most 64 KB.
+3. Check, everything must match:
+   - envelope sender not empty
+   - exactly one each of `From`, `To`, `Subject`, `Date`. `To` contains `v-<T>@mailcover.de`. If `To` is in `h=`, it must be
+     the signed instance (otherwise a signed mail could be redirected to someone else). `From` parsed with `net/mail`, exactly one address, ASCII only,
+     no groups, no quotes in the local part
+   - `Subject` is exactly `mailcover C`, case-insensitive. This makes out-of-office replies, helpdesk confirmations and "Re:" replies fail,
+     which an attacker could otherwise use to confirm other people's addresses
+   - none of these headers: `Auto-Submitted` other than `no`, `Precedence: bulk|junk|list`, `List-Id`,
      `In-Reply-To`, `References`
-   - höchstens 5 DKIM-Signaturen. Gezählt wird nur eine gültige Signatur, deren `d=` gleich der From-Domain
-     oder einer Elterndomain ist. Sie muss `From` und `Subject` in `h=` haben, darf kein `l=` haben, `x=`
-     wird beachtet
-   - Frische: `t=` höchstens 1 Stunde alt, oder ohne `t=` ein signierter `Date` innerhalb von 1 Stunde
-   - Verfahren `rsa-sha256` (RSA ab 1024 Bit) oder `ed25519-sha256`, Kanonisierung relaxed oder simple
-4. Bestanden: Argon2id(From-Adresse) ins Konto, T löschen, `250`. Sonst `550`.
+   - at most 5 DKIM signatures. Only a valid signature counts whose `d=` equals the From domain
+     or a parent domain. It must have `From` and `Subject` in `h=`, must not have `l=`, `x=`
+     is respected
+   - freshness: `t=` at most 1 hour old, or without `t=` a signed `Date` within 1 hour
+   - algorithm `rsa-sha256` (RSA from 1024 bits) or `ed25519-sha256`, canonicalization relaxed or simple
+4. Passed: Argon2id(From address) into the account, delete T, `250`. Otherwise `550`.
 
-Microsoft signiert `To` nicht. Für solche Absender bleibt ein Restrisiko: Wer das Opfer dazu bringt, eine Mail
-mit Betreff `mailcover C` an den Angreifer zu schicken, kann sie weiterreichen. Das Wort mailcover im Betreff
-macht den Trick für das Opfer sichtbar. Frische und Einmaligkeit kommen aus T und C.
+Microsoft does not sign `To`. For such senders a residual risk remains: anyone who gets the victim to send a mail
+with the subject `mailcover C` to the attacker can pass it on. The word mailcover in the subject
+makes the trick visible to the victim. Freshness and single use come from T and C.
 
-**Eine Schreibweise für Adressen** bei `verify`, `new`, `off`, `forget`: alles klein, nur ASCII, genau ein
-`@`, keine Anführungszeichen. Plus-Adressen und Punkte bleiben, wie sie sind: `du+shop@gmail.com` muss
-selbst bestätigt werden.
+**One spelling for addresses** for `verify`, `new`, `off`, `forget`: all lower case, ASCII only, exactly one
+`@`, no quotes. Plus addresses and dots stay as they are: `du+shop@gmail.com` must
+be confirmed on its own.
 
-**Elterndomain ohne Public-Suffix-Liste:** Wer mit `d=X` signiert, kontrolliert das DNS von X und damit
-auch alle Unterdomains.
+**Parent domain without the Public Suffix List:** Anyone who signs with `d=X` controls the DNS of X and thus
+also all subdomains.
 
-**DNS:** Eigener rekursiver Resolver (Unbound, ohne Weiterleitung, Container im Host-Netz). mailcover fragt
-nur ihn über 127.0.0.1:53. Kein zentraler Resolver sieht so, welche Domains mailcover nachschlägt.
+**DNS:** Own recursive resolver (Unbound, without forwarding, container in the host network). mailcover queries
+only it via 127.0.0.1:53. This way no central resolver sees which domains mailcover looks up.
 
-## 9. Mailfluss und Missbrauch
+## 9. Mail flow and abuse
 
-- Ein Alias leitet nur an eine bestätigte Adresse seines Kontos weiter.
-- **Keine eigene DMARC-, SPF- oder Blocklisten-Prüfung.** Das Ziel prüft DMARC selbst, und weil mailcover
-  während der Verbindung weiterleitet, geht seine Ablehnung direkt an den Absender zurück. Blocklisten
-  würden Absender-IPs an Dritte melden und sind für bezahlte Dienste lizenzpflichtig. ARC folgt später.
-- **Opfer-Notbremse:**
-  - `abuse@` und `postmaster@` gehen an die Adresse des Admins.
-  - `stop-<alias>@mailcover.de`: Eine Mail vom Ziel dieses Alias, mit denselben Regeln wie in Abschnitt 8
-    (`To` enthält die stop-Adresse, Betreff `mailcover stop <alias>`), löscht den Alias. Der Alias im Betreff
-    bindet die Signatur an diesen Alias, auch wenn der Anbieter `To` nicht signiert. Weitergeleitete Mails
-    tragen dafür `X-Mailcover-Stop` mit fertigem mailto-Link. `X-Mailcover-Alias` zeigt jedem Empfänger den Alias.
-  - Admin kann jeden Alias löschen, den er kennt.
-- **Grenzen, nur im RAM:**
+- An alias forwards only to a confirmed address of its account.
+- **No own DMARC, SPF or blocklist checks.** The target checks DMARC itself, and because mailcover
+  forwards during the connection, its rejection goes straight back to the sender. Blocklists
+  would report sender IPs to third parties and require a license for paid services. ARC follows later.
+- **Victim emergency brake:**
+  - `abuse@` and `postmaster@` go to the admin's address.
+  - `stop-<alias>@mailcover.de`: A mail from the target of this alias, with the same rules as in section 8
+    (`To` contains the stop address, subject `mailcover stop <alias>`), deletes the alias. The alias in the subject
+    binds the signature to this alias, even if the provider does not sign `To`. Forwarded mails
+    carry `X-Mailcover-Stop` for this with a ready-made mailto link. `X-Mailcover-Alias` shows every recipient the alias.
+  - The admin can delete any alias they know.
+- **Limits, in RAM only:**
 
-| Grenze | Wert |
+| Limit | Value |
 |---|---|
-| zugestellte Mails pro Alias | 50 pro Stunde |
-| zugestellte Mails pro Zieladresse | 300 pro Stunde |
-| gleichzeitige Zustellungen pro Zieladresse, pro MX-IP, gesamt | 1, 1, 16 |
-| Speicher für Mails in Zustellung | 256 MB, Plätze nach Größe vergeben |
-| Zustellfrist pro MX, gesamt | 2 Min., 5 Min. |
-| Abbruch bei zu langsamem Ziel | unter 1 KB/s nach 30 s |
-| neue Aliasse pro Konto | 20 pro Tag |
-| `buy`, `redeem`, `link <code>` pro IP | je 10 pro Stunde |
-| `verify` pro Konto | 5 pro Tag |
-| Geräte pro Konto | 5 |
+| delivered mails per alias | 50 per hour |
+| delivered mails per target address | 300 per hour |
+| concurrent deliveries per target address, per MX IP, in total | 1, 1, 16 |
+| memory for mails being delivered | 256 MB, slots allocated by size |
+| delivery deadline per MX, in total | 2 min., 5 min. |
+| abort if the target is too slow | below 1 KB/s after 30 s |
+| new aliases per account | 20 per day |
+| `buy`, `redeem`, `link <code>` per IP | 10 per hour each |
+| `verify` per account | 5 per day |
+| devices per account | 5 |
 
-Die Konto-Grenzen bei Zustellungen brauchen keine Verbindung vom Alias zum Konto auf der Platte: Der Server
-kennt das Konto nicht, er begrenzt pro Zieladresse. Da ein Konto nur an seine bestätigten Adressen
-weiterleiten darf, wirkt das wie eine Konto-Grenze.
+The account limits for deliveries need no link from the alias to the account on disk: the server
+does not know the account, it limits per target address. Since an account may only forward to its confirmed addresses,
+this acts like an account limit.
 
-## 10. Geräte
+## 10. Devices
 
-- `link` auf einem Gerät mit Konto: Code mit 64 Bit (13 Zeichen Base32), im RAM 10 Minuten.
-- `link <code>` auf einem neuen Gerät: legt einen Schlüssel-Satz mit derselben Konto-ID an. Abgelehnt, wenn
-  der Schlüssel schon ein Konto hat. Grenzen pro IP und gesamt.
-- `keys` zeigt die Etiketten der Geräte, das eigene markiert. `revoke <n>` sperrt ein Etikett im Konto-Satz;
-  der zugehörige Schlüssel-Satz wird bei seiner nächsten Anmeldung abgewiesen und gelöscht. Das letzte bleibt.
+- `link` on a device with an account: code with 64 bits (13 characters Base32), in RAM for 10 minutes.
+- `link <code>` on a new device: creates a key record with the same account ID. Rejected if
+  the key already has an account. Limits per IP and in total.
+- `keys` shows the labels of the devices, the own one marked. `revoke <n>` blocks a label in the account record;
+  the associated key record is rejected and deleted at its next login. The last one stays.
 
 ## 11. Admin
 
-- OpenSSH auf Port 2222, nur vom Proxmox-Host. SELinux kennt 2222 auf FCOS nicht: Ein CIL-Modul in der Butane-Datei
-  ordnet den Port `ssh_port_t` zu. Proxmox-Konsole bleibt als Notzugang.
-- Admin-Befehle mit Owner-Key: Alias an beliebiges Ziel, Alias löschen, Konto direkt anlegen
-  (`mc account <öffentlicher-schlüssel> <adresse> <guthaben>`), Gutscheine signieren (auf dem Mac).
-- CLI und Server schreiben nach demselben Muster: Sperre, laden, ändern, atomar ersetzen. Der Server lädt
-  nach jeder fremden Änderung neu.
+- OpenSSH on port 2222, only from the Proxmox host. SELinux does not know 2222 on FCOS: a CIL module in the Butane file
+  assigns the port to `ssh_port_t`. The Proxmox console remains as emergency access.
+- Admin commands with the owner key: alias to any target, delete alias, create account directly
+  (`mc account <public-key> <address> <credits>`), sign vouchers (on the Mac).
+- CLI and server write following the same pattern: lock, load, modify, replace atomically. The server reloads
+  after every change made by another process.
 
-## 12. Betrieb
+## 12. Operations
 
-- **Keine Geheimnisse in der Butane- oder Ignition-Datei.** Sie liegt auf dem Proxmox-Host. Ansehen-Schlüssel, `dk`,
-  Owner-Plätze, RPC-Zugang und Host-Schlüssel entstehen oder kommen erst nach dem ersten Start auf die VM.
-- **Keine ZFS-Snapshots** des Volumes auf dem Proxmox-Host.
-- **VM:** 3 GB RAM, 2 vCPU, Platte wie heute plus etwa 5 GB. mailcover `MemoryMax=512M`,
-  `GOMEMLIMIT=400MiB`, je Wallet 768 MB.
-- **Firewall rein:** 25 und 22 offen, 2222 nur vom Proxmox-Host.
-- **Firewall raus:** wie heute, dazu die zwei Node-Adressen nur für `monero`, DNS nur für Unbound.
-  Der Benutzer `tor` darf TCP nach außen zu beliebigen Ports (Tor-Relays), sonst nichts.
-- **Backup:** die ganze VM einmal am Tag in den vorhandenen Backup-Server, dort clientseitig verschlüsselt,
-  7 Tage aufbewahrt. Der Schlüssel liegt auf dem Host, der die VM ohnehin sieht; der Backup-Server sieht nur
-  verschlüsselte Blöcke. Ab v2 enthält die Kopie auch Host-, Onion- und Ansehen-Schlüssel, deshalb bleibt die
-  kurze Aufbewahrung Pflicht. Die Snapshots sind absturzsicher, nicht anwendungskonsistent: Das Journal aus
-  Abschnitt 5 macht einen halb geschriebenen Stand beim Start wieder ganz. Folge für `off`: Ein gelöschter
-  Alias steht etwa eine Woche in alten Backups. Das steht auf der Website.
-- Updates: Zincati wie heute, mailcover per `scp`, Container-Images versioniert.
+- **No secrets in the Butane or Ignition file.** It lies on the Proxmox host. View keys, `dk`,
+  owner slots, RPC access and host keys are created on or only arrive on the VM after the first boot.
+- **No ZFS snapshots** of the volume on the Proxmox host.
+- **VM:** 3 GB RAM, 2 vCPU, disk as today plus about 5 GB. mailcover `MemoryMax=512M`,
+  `GOMEMLIMIT=400MiB`, 768 MB per wallet.
+- **Firewall inbound:** 25 and 22 open, 2222 only from the Proxmox host.
+- **Firewall outbound:** as today, plus the two node addresses only for `monero`, DNS only for Unbound.
+  The user `tor` may make outbound TCP connections to any port (Tor relays), nothing else.
+- **Backup:** the whole VM once a day into the existing backup server, encrypted there on the client side,
+  kept for 7 days. The key lies on the host, which sees the VM anyway; the backup server only sees
+  encrypted blocks. From v2 on, the copy also contains host, onion and view keys, so the
+  short retention remains mandatory. The snapshots are crash-consistent, not application-consistent: the journal from
+  section 5 makes a half-written state whole again at startup. Consequence for `off`: a deleted
+  alias remains in old backups for about a week. This is stated on the website.
+- Updates: Zincati as today, mailcover via `scp`, container images versioned.
 
-## 13. Vertrauen
+## 13. Trust
 
-Niemand kann von außen sehen, was auf einem Server läuft. Ganz beweisen lässt sich das nur mit Remote
-Attestation in einer vertraulichen VM, die der Hetzner-Server nicht kann. Der Plan macht deshalb alles andere
-überprüfbar und begrenzt, was wir selbst wissen können.
+Nobody can see from the outside what runs on a server. Full proof is only possible with remote
+attestation in a confidential VM, which the Hetzner server cannot do. The plan therefore makes everything else
+verifiable and limits what we ourselves can know.
 
-### 13.1 Offener, reproduzierbarer Code
+### 13.1 Open, reproducible code
 
-- **Repo öffentlich** unter AGPL, spätestens zum Start. Vorher die ganze Git-Historie auf Geheimnisse prüfen
-  (gitleaks und von Hand).
-- **Reproduzierbarer Build:** feste Go-Version (`toolchain` in go.mod), Module über go.sum festgelegt,
-  `CGO_ENABLED=0 -trimpath -buildvcs=false -ldflags="-s -w -buildid="`. Ein Skript `deploy/release.sh`
-  baut und gibt den SHA-256 aus. Jeder kann es nachbauen und muss denselben Hash bekommen.
-- **Zwei unabhängige Builds pro Version:** GitHub Actions und lokal auf dem Mac. Nur wenn beide Hashes
-  gleich sind, gibt es ein Release. Ein manipulierter Build-Rechner fällt so auf.
-- **Öffentliches Log:** GitHub Actions signiert das Release ohne eigenen Schlüssel über Sigstore (Zertifikat
-  mit Workflow und Commit) und trägt es in das öffentliche Log Rekor ein. Dort steht für immer, welcher Hash
-  aus welchem Commit gebaut wurde.
-- **Ausrollen nur mit Logeintrag:** Das Installationsskript auf der VM prüft vor dem Einspielen mit
-  `cosign verify-blob` Signatur, Workflow, Commit und Rekor-Eintrag. Ohne gültigen Eintrag wird nichts
-  installiert, auch nicht vom Admin.
-- **`ssh ssh.mailcover.de version`** zeigt Commit und SHA-256 des laufenden Programms. Das ist eine Angabe
-  des Servers selbst, kein Beweis. Zusammen mit dem Log fällt aber jede Abweichung auf, die wir zugeben
-  müssten.
-- Die Actions-Workflows sind festgelegt (Actions über Commit-Hash eingebunden, minimale Rechte,
-  `id-token: write` nur für das Signieren).
+- **Repo public** under AGPL, at the latest at launch. Before that, check the whole Git history for secrets
+  (gitleaks and by hand).
+- **Reproducible build:** fixed Go version (`toolchain` in go.mod), modules pinned via go.sum,
+  `CGO_ENABLED=0 -trimpath -buildvcs=false -ldflags="-s -w -buildid="`. A script `deploy/release.sh`
+  builds and prints the SHA-256. Anyone can rebuild it and must get the same hash.
+- **Two independent builds per version:** GitHub Actions and locally on the Mac. Only if both hashes
+  are equal is there a release. A tampered build machine is caught this way.
+- **Public log:** GitHub Actions signs the release without its own key via Sigstore (certificate
+  with workflow and commit) and records it in the public log Rekor. There it is recorded forever which hash
+  was built from which commit.
+- **Deploy only with a log entry:** Before installing, the installation script on the VM checks with
+  `cosign verify-blob` the signature, workflow, commit and Rekor entry. Without a valid entry nothing is
+  installed, not even by the admin.
+- **`ssh ssh.mailcover.de version`** shows the commit and SHA-256 of the running program. This is a claim
+  by the server itself, not proof. Together with the log, however, any deviation would be noticed, and we would have to
+  admit it.
+- The Actions workflows are pinned (actions referenced by commit hash, minimal permissions,
+  `id-token: write` only for signing).
 
-### 13.2 Weniger wissen
+### 13.2 Knowing less
 
-- **Tor:** ein Onion-Dienst (v3) für SSH. Tor läuft als rootless Container und leitet auf einen eigenen
-  Port von mailcover (127.0.0.1). Über Tor sehen wir keine IP-Adresse. Weil dort alle Verbindungen von
-  127.0.0.1 kommen, gelten für diesen Port eigene Grenzen pro Schlüssel und gesamt, dazu Tors
-  Proof-of-Work-Schutz gegen Überlastung (`HiddenServicePoWDefensesEnabled`). Der Onion-Schlüssel liegt nur
-  auf der VM.
-- **Selbst betreiben:** Die Website verweist deutlich darauf. Die Anleitung im Repo bleibt aktuell.
+- **Tor:** an onion service (v3) for SSH. Tor runs as a rootless container and forwards to a dedicated
+  port of mailcover (127.0.0.1). Over Tor we see no IP address. Because all connections there come from
+  127.0.0.1, this port has its own limits per key and in total, plus Tor's
+  proof-of-work protection against overload (`HiddenServicePoWDefensesEnabled`). The onion key lies only
+  on the VM.
+- **Self-hosting:** The website points to it clearly. The guide in the repo stays up to date.
 
-### 13.3 Was wir offen sagen
+### 13.3 What we say openly
 
-Auf der Website steht ausdrücklich: Um eine Mail weiterzuleiten, muss der Server ihr Ziel lesen. Das gilt für
-jeden Weiterleitungsdienst. Die Mail liegt nur im Arbeitsspeicher, während sie weitergeleitet wird,
-meistens wenige Sekunden, und wird nie auf die Platte geschrieben. Dazu: Wer einen Alias kennt und unsere
-Datei bekommt, liest das Ziel dieses einen Alias. Ein übernommener Server sieht ab dann, was er weiterleitet.
-Gelöschte Aliasse stehen bis zu 7 Tage in verschlüsselten Backups.
+The website states explicitly: to forward a mail, the server must read its target. This applies to
+every forwarding service. The mail is only in memory while it is being forwarded,
+usually a few seconds, and is never written to disk. In addition: anyone who knows an alias and gets our
+file reads the target of that one alias. A compromised server sees what it forwards from then on.
+Deleted aliases remain in encrypted backups for up to 7 days.
 
-### 13.4 Später
+### 13.4 Later
 
-- Externer Audit mit veröffentlichtem Bericht
-- Transparenzbericht und Warrant Canary
-- Remote Attestation, sobald sie bezahlbar ist
+- External audit with a published report
+- Transparency report and warrant canary
+- Remote attestation, as soon as it is affordable
 
-## 14. Bauabschnitte
+## 14. Build phases
 
-1. **Vorab-Tests (je ein Tag):**
-   - Mini-SSH-Server in Go gegen iPhone-Kurzbefehle: Schlüsseltausch, Host-Schlüssel, Verhalten bei Exit 1
-   - echte DKIM-Header von Gmail, iCloud, Outlook, GMX, web.de, Proton und Yahoo sammeln und die Regeln aus
-     Abschnitt 8 dagegen prüfen
-2. **VM vergrößern** auf 3 GB RAM und 2 vCPU.
-3. **Speicher MCOVER03:** eine Datei, drei Bereiche, Migration aus v1, Admin-Befehle, Admin-Gutscheine.
-4. **SSH-Server** auf Port 22, OpenSSH auf 2222. Bestehende Nutzer (etwa iPhone-Kurzbefehle) werden per `mc account` als Konten
-   angelegt, ihre bisherigen Befehle `new` und `off` funktionieren weiter. mcuser entfällt erst danach.
-5. **DKIM-Prüfung**, `verify`, `forget`, `stop-…@`, Unbound.
-6. **Rechtliches klären**, bevor Geld angenommen wird: Gewerbe, Steuern, TKG, Impressum, Bedingungen.
-7. **Monero:** zwei Wallets an zwei Nodes, `buy` und `redeem`, alles erst im Stagenet.
-8. **Vertrauen:** reproduzierbarer Build, zwei Builds, Sigstore und Rekor, geprüftes Ausrollen,
-   `version`, Tor-Onion-Dienst.
-9. **Website und Kurzbefehle.** Pull (Abschnitt 17) ist gebaut, kommt mit derselben Freigabe.
-10. **Historie prüfen, Repo öffentlich,** Fuzzing.
-11. **Unabhängige Prüfung als Tor zum Start:** mindestens ein Prüfer, der den Plan nicht geschrieben hat,
-    liest den ganzen v2-Code (SSH-Server, Speicher, DKIM, Zahlung) und versucht, ihn zu brechen. Start erst,
-    wenn alle Befunde behoben oder begründet abgelehnt und im Repo dokumentiert sind.
+1. **Preliminary tests (one day each):**
+   - Mini SSH server in Go against iPhone shortcuts: key exchange, host keys, behavior on exit 1
+   - collect real DKIM headers from Gmail, iCloud, Outlook, GMX, web.de, Proton and Yahoo and check the rules from
+     section 8 against them
+2. **Enlarge the VM** to 3 GB RAM and 2 vCPU.
+3. **Storage MCOVER03:** one file, three areas, migration from v1, admin commands, admin vouchers.
+4. **SSH server** on port 22, OpenSSH on 2222. Existing users (such as iPhone shortcuts) are created as accounts via `mc account`,
+   their existing commands `new` and `off` keep working. mcuser is only dropped afterwards.
+5. **DKIM verification**, `verify`, `forget`, `stop-…@`, Unbound.
+6. **Clarify legal matters** before accepting money: business registration, taxes, TKG (German Telecommunications Act), Impressum (German legal notice), terms.
+7. **Monero:** two wallets on two nodes, `buy` and `redeem`, everything on stagenet first.
+8. **Trust:** reproducible build, two builds, Sigstore and Rekor, verified deployment,
+   `version`, Tor onion service.
+9. **Website and shortcuts.** Pull (section 17) is built, ships with the same release.
+10. **Check history, make repo public,** fuzzing.
+11. **Independent review as the gate to launch:** at least one reviewer who did not write the plan
+    reads the whole v2 code (SSH server, storage, DKIM, payment) and tries to break it. Launch only
+    when all findings are fixed or rejected with reasons and documented in the repo.
 
-Jeder Abschnitt: Tests, `go vet`, staticcheck, govulncheck, Race-Detector.
+Each phase: tests, `go vet`, staticcheck, govulncheck, race detector.
 
-## 15. Offen
+## 15. Open
 
-- Ob iPhone-Kurzbefehle mit Exit-Status 1 die Ausgabe noch zeigen
-- Ob Cake Wallet auf dem iPhone `monero:`-Links öffnet
+- Whether iPhone shortcuts still show the output with exit status 1
+- Whether Cake Wallet on the iPhone opens `monero:` links
 
-## 16. Was die Prüfung geändert hat
+## 16. What the review changed
 
-| Befund | Änderung |
+| Finding | Change |
 |---|---|
-| Abwesenheitsnotizen und Helpdesks hätten fremde Adressen bestätigt (kritisch) | Betreff-Code muss exakt stimmen, automatische Mails abgelehnt |
-| Alte signierte Mail plus angehängter `To` hätte gereicht (kritisch) | genau ein Header je Art, nur ausgerichtete Signatur zählt, `l=` verboten |
-| Microsoft signiert `To` nicht, Outlook-Nutzer wären ausgesperrt (blockierend) | Prüfung über Betreff statt `To` |
-| Fremder Monero-Node kann Zahlungen vortäuschen (blockierend) | zwei unabhängige Nodes müssen übereinstimmen (eigener Node verworfen: zu groß) |
-| Bauabfolge hätte bestehende iPhones lahmgelegt (blockierend) | Konten per Admin anlegen, alte Befehle bleiben |
-| Konto-Marke im Alias verband Aliasse eines Kontos | Marke gestrichen, `off` über bestätigte Adresse |
-| Alte Dateiversionen auf der Platte zeigen, was sich zusammen geändert hat | Plätze an Ort und Stelle schreiben |
-| Belegung und Umsatz für Plattendiebe lesbar | bewusst akzeptiert, Vollverschlüsselung verworfen (zu umständlich) |
-| Gutschein und Konto in zwei Dateien, Absturz dazwischen | eine Datei, ein Umbenennen |
-| Teilzahlungen und Preiswechsel hätten Geld verschluckt | Paket im Gutschein, Betrag aufstockbar, niedrigerer Preis gilt |
-| Zahlungen mit Sperrfrist, doppelte Zählung | nur `unlock_time = 0`, je Transaktion einmal |
-| Wallet erfuhr, wann welcher Gutschein eingelöst wird | Abfrage aller Zahlungen, Filter in mailcover |
-| Ein Kunde mit langsamem Ziel-MX hätte alle blockiert | Grenzen pro Zieladresse, pro Domain und kürzere Fristen |
-| Argon2id hätte unter Last den Speicher gesprengt | höchstens 2 gleichzeitig, mehr RAM |
-| Opfer konnten nichts tun | `abuse@` an Admin, `stop-…@`, Admin-Löschung |
-| Link-Codes zu kurz, keine Geräteverwaltung | 64 Bit, `keys` und `revoke` |
-| Gutschein-Plätze wären für immer voll | Einlösefrist 90 Tage, danach frei |
-| Mehr Guthaben verkauft als Plätze da | Summe des offenen Guthabens im Kopf, `buy` lehnt ab |
-| SHA-1 in den Standardeinstellungen der SSH-Bibliothek | alle Verfahren ausdrücklich gesetzt |
-| Spamhaus für bezahlte Dienste nicht frei | keine Blocklisten |
-| Eigene DMARC-Prüfung zu groß und fehleranfällig | entfällt, das Ziel prüft und lehnt direkt ab |
-| Umbenennen ganzer Dateien hinterließ alte Kopien (2. Runde) | Plätze an Ort und Stelle schreiben, mit Journal |
-| Ohne `To`-Prüfung ließ sich eine signierte Mail umleiten (2. Runde) | `To` muss den Token enthalten, signiert wenn in `h=` |
-| Zustellgrenzen pro Domain mit wenigen Domains zu umgehen (2. Runde) | pro MX-IP, 16 gesamt, Mindesttempo |
-| 90-Tage-Frist mit grobem Monat erlaubte doppeltes Einlösen (2. Runde) | Frist nach Blockhöhe, Platz erst nach 4 Monaten frei, Admin-Gutscheine mit Ablauf |
-| Je Transaktion zählen verhindert den Burning Bug nicht (2. Runde) | je Ausgabeschlüssel zählen |
-| Hashes der Geräteschlüssel verbanden Geräte (2. Runde) | zufällige Etiketten |
-| Geheimnisse hätten in der Ignition landen können (2. Runde) | erst nach dem Start auf die verschlüsselte Platte |
-| Kapazitätsgrenze hätte bezahlte Gutscheine abgelehnt (2. Runde) | Verkauf bis 80 %, Einlösen immer |
-| `ssh mailcover.de` kollidiert mit der Website | SSH auf `ssh.mailcover.de` |
-| Wallet auf tmpfs hätte nach jedem Neustart stundenlang gelesen | Cache auf der verschlüsselten Platte |
-| Port 2222 von SELinux blockiert | CIL-Modul |
-| RSA ab 3072 hätte gängige Schlüssel ausgesperrt | RSA ab 2048, ECDSA P-256 erlaubt |
-| Ab 54 Gutscheinen im Monat wäre Einlösen am Journal gescheitert (3. Runde) | höchstens 16 Plätze je Vorgang freigeben, Migration in Schritten |
-| Zwei Gutscheine mit gleicher Zahl-ID hätten eine Zahlung doppelt gezählt (3. Runde) | auch die Zahl-ID wird als verbraucht vermerkt |
-| Paket ohne Preis ließ sich ohne Zahlung einlösen (3. Runde) | Preis 0 heißt: nicht im Verkauf |
-| Admin-Gutscheine hatten vier Schreibweisen (3. Runde) | nur die kanonische Base32-Form, höchstens 90 Tage |
-| Gesperrtes Gerät behielt den Pull-Schlüssel (3. Runde) | `revoke` nimmt ihn weg, Post wartet beim Absender bis `pullkey` |
-| `pull` lud ein Postfach ganz in den Speicher (3. Runde) | eine Mail nach der anderen, je Postfach ein Abruf, 4 gesamt |
-| DKIM-Falten quadratisch, Journal eines anderen Prozesses nicht eingespielt (3. Runde) | linear, Journal vor jedem Vorgang prüfen |
-| Groß- und Kleinschreibung umging Grenzen, stop-Mail für fremden Alias wiederverwendbar (3. Runde) | Adresse kanonisch, Alias im stop-Betreff |
-| MX und MTA-STS konnten auf interne Adressen zeigen (3. Runde) | nur öffentliche Adressen, Policy streng nach RFC 8461 |
-| `sync` löschte vor fsync, Schleife ohne Fortschritt (3. Runde) | erst fsync, dann ack; Schluss ohne Fortschritt |
-| Dienste liefen auch ohne Firewall (3. Runde) | `Requires=nftables.service` |
-| Pull konnte über 512 MiB kommen (4. Runde) | Speicher für Pull doppelt gezählt, Budget 160 MiB, 2 Abrufe gleichzeitig |
-| revoke und pullkey gleichzeitig: alter Schlüssel konnte bleiben (4. Runde) | Postfach immer aus frischem Konto, unter Sperre; Gerät im Vorgang geprüft |
-| 250 vor fsync des Ordners, sync-Client mit festem Zwischennamen (4. Runde) | Fehler beim Ordner-fsync heißt 4xx, eindeutige Namen, neue Ordner gesynct |
-| Sweep konnte ein Postfach dauerhaft sperren (4. Runde) | Zustände bleiben, nur neu gezählt, reservierte Mails zählen mit |
-| Fehler beim Neuladen ließ RAM mit verworfenen Änderungen (4. Runde) | Datei gilt dann als veraltet, nächster Vorgang lädt zuerst; halbe Journale werden gelöscht |
-| Adressfilter und MTA-STS zu lax (4. Runde) | alle IANA-Sonderbereiche, leeres `mx` und zu lange Policy abgelehnt |
-| Updater: Tag-Name nur im Ref, Abbruch zwischen Tausch und Prüfung (4. Runde) | Name aus dem signierten Objekt, Sperre, `pending` mit Rückweg auch für Container |
+| Out-of-office replies and helpdesks would have confirmed other people's addresses (critical) | Subject code must match exactly, automatic mails rejected |
+| An old signed mail plus an appended `To` would have been enough (critical) | exactly one header of each kind, only an aligned signature counts, `l=` forbidden |
+| Microsoft does not sign `To`, Outlook users would have been locked out (blocking) | Check via subject instead of `To` |
+| A third-party Monero node can fake payments (blocking) | two independent nodes must agree (own node rejected: too large) |
+| The build order would have broken existing iPhones (blocking) | Create accounts via admin, old commands stay |
+| The account marker in the alias linked aliases of an account | Marker removed, `off` via confirmed address |
+| Old file versions on disk show what changed together | Write slots in place |
+| Occupancy and revenue readable for disk thieves | deliberately accepted, full disk encryption rejected (too cumbersome) |
+| Voucher and account in two files, crash in between | one file, one rename |
+| Partial payments and price changes would have swallowed money | Package in the voucher, amount can be topped up, lower price applies |
+| Payments with a lock time, double counting | only `unlock_time = 0`, once per transaction |
+| The wallet learned when which voucher was redeemed | Query of all payments, filter in mailcover |
+| One customer with a slow target MX would have blocked everyone | Limits per target address, per domain and shorter deadlines |
+| Argon2id would have blown up memory under load | at most 2 at the same time, more RAM |
+| Victims could do nothing | `abuse@` to admin, `stop-…@`, admin deletion |
+| Link codes too short, no device management | 64 bits, `keys` and `revoke` |
+| Voucher slots would have been full forever | Redemption period 90 days, free afterwards |
+| More credit sold than slots available | Sum of outstanding credit in the header, `buy` refuses |
+| SHA-1 in the default settings of the SSH library | all algorithms set explicitly |
+| Spamhaus not free for paid services | no blocklists |
+| Own DMARC check too large and error-prone | dropped, the target checks and rejects directly |
+| Renaming whole files left old copies behind (round 2) | Write slots in place, with journal |
+| Without a `To` check a signed mail could be redirected (round 2) | `To` must contain the token, signed if in `h=` |
+| Delivery limits per domain could be bypassed with a few domains (round 2) | per MX IP, 16 in total, minimum speed |
+| 90-day period with a coarse month allowed double redemption (round 2) | Period by block height, slot free only after 4 months, admin vouchers with expiry |
+| Counting per transaction does not prevent the burning bug (round 2) | count per output key |
+| Hashes of device keys linked devices (round 2) | random labels |
+| Secrets could have ended up in the Ignition file (round 2) | only after boot onto the encrypted disk |
+| The capacity limit would have rejected paid vouchers (round 2) | Sales up to 80 %, redemption always |
+| `ssh mailcover.de` collides with the website | SSH on `ssh.mailcover.de` |
+| A wallet on tmpfs would have read for hours after every restart | Cache on the encrypted disk |
+| Port 2222 blocked by SELinux | CIL module |
+| RSA from 3072 would have locked out common keys | RSA from 2048, ECDSA P-256 allowed |
+| From 54 vouchers per month, redemption would have failed at the journal (round 3) | release at most 16 slots per operation, migration in steps |
+| Two vouchers with the same payment ID would have counted a payment twice (round 3) | the payment ID is also recorded as used |
+| A package without a price could be redeemed without payment (round 3) | Price 0 means: not for sale |
+| Admin vouchers had four spellings (round 3) | only the canonical Base32 form, at most 90 days |
+| A revoked device kept the pull key (round 3) | `revoke` removes it, mail waits at the sender until `pullkey` |
+| `pull` loaded a whole mailbox into memory (round 3) | one mail after another, one fetch per mailbox, 4 in total |
+| DKIM folding quadratic, journal of another process not replayed (round 3) | linear, check journal before every operation |
+| Upper and lower case bypassed limits, stop mail reusable for someone else's alias (round 3) | Address canonical, alias in the stop subject |
+| MX and MTA-STS could point to internal addresses (round 3) | only public addresses, policy strictly per RFC 8461 |
+| `sync` deleted before fsync, loop without progress (round 3) | fsync first, then ack; stop without progress |
+| Services also ran without a firewall (round 3) | `Requires=nftables.service` |
+| Pull could go over 512 MiB (round 4) | Memory for pull counted twice, budget 160 MiB, 2 fetches at the same time |
+| revoke and pullkey at the same time: the old key could remain (round 4) | Mailbox always from a fresh account, under lock; device checked within the operation |
+| 250 before fsync of the directory, sync client with a fixed temporary name (round 4) | An error on directory fsync means 4xx, unique names, new directories synced |
+| Sweep could lock a mailbox permanently (round 4) | States stay, only recounted, reserved mails count too |
+| An error on reload left RAM with discarded changes (round 4) | The file is then considered stale, the next operation loads first; half journals are deleted |
+| Address filter and MTA-STS too lax (round 4) | all IANA special-purpose ranges, empty `mx` and overly long policy rejected |
+| Updater: tag name only in the ref, abort between swap and check (round 4) | Name from the signed object, lock, `pending` with a rollback path, also for containers |
 
 ## 17. Pull
 
-Für alle, denen schon die Weiterleitung zu viel ist: kein Ziel, keine Adresse beim Anbieter, kein
-Klartext auf der Platte. Der Server sieht die Mail nur im Speicher, während er sie verschlüsselt.
+For everyone to whom even forwarding is too much: no target, no address at the provider, no
+plaintext on disk. The server sees the mail only in memory while it encrypts it.
 
-**Ablauf**
+**Flow**
 
 ```
-ssh ssh.mailcover.de buy pull          Gutschein p-…, 0.09 XMR (30 €), ein Jahr, 20 Aliasse
-ssh ssh.mailcover.de redeem p-…        Konto entsteht, der Schlüssel dieser Sitzung wird Pull-Schlüssel
-ssh ssh.mailcover.de new --pull        Pull-Alias, kostet einen Punkt
-mailcover sync ~/Mail                  holen, lokal entschlüsseln, in den Maildir, auf dem Server löschen
+ssh ssh.mailcover.de buy pull          voucher p-…, 0.09 XMR (30 €), one year, 20 aliases
+ssh ssh.mailcover.de redeem p-…        account is created, the key of this session becomes the pull key
+ssh ssh.mailcover.de new --pull        pull alias, costs one point
+mailcover sync ~/Mail                  fetch, decrypt locally, into the Maildir, delete on the server
 ```
 
-Roh geht es auch ohne unser Programm: `ssh … pull` gibt ein tar mit `<id>.age`, entschlüsseln mit
-`age -d -i ~/.ssh/mailcover`, löschen mit `ssh … ack <id> …`.
+It also works raw without our program: `ssh … pull` returns a tar with `<id>.age`, decrypt with
+`age -d -i ~/.ssh/mailcover`, delete with `ssh … ack <id> …`.
 
-**Technik**
+**Technology**
 
-- Pull-Alias: derselbe Alias-Satz, Ziel `pull:<Postfach>`. Das Postfach ist eine zufällig wirkende ID, aus
-  der Konto-ID abgeleitet. Mit bekanntem Alias und der Datei erfährt man nur sie, weder Schlüssel noch Konto.
-- Verschlüsselung: age v1 mit `ssh-ed25519`-Empfänger (X25519 aus dem Ed25519-Schlüssel, ChaCha20-Poly1305,
-  64-KiB-Blöcke). Eigene Umsetzung in `age.go`, nur `x/crypto`; gegen filippo.io/age in beide Richtungen
-  geprüft. Die `X-Mailcover-Alias`-Kopfzeile ist mitverschlüsselt.
-- Postfach: Ordner `HMAC(dk, Postfach)`, darin `until` (bezahlt bis), `key` (öffentlicher Pull-Schlüssel)
-  und `<zufällige id>.age`. `until` und `key` folgen dem Konto bei jedem Einlösen und jedem Befehl. Geschrieben
-  über Zwischendatei und rename, nie halb.
-- **Gegen Vollspammen der Pull-Platte** (alle Ablehnungen vorübergehend, 4xx, der Absender versucht später):
-  - Je Postfach höchstens 200 MB.
-  - Jedes bezahlte Postfach hat 30 MB garantiert, genug für eine Mail in voller Größe (25 MB). Darüber wächst
-    es nur aus dem gemeinsamen Rest, und nur solange allen anderen bezahlten Postfächern ihre 30 MB frei
-    bleiben. Wer viele Postfächer flutet, füllt höchstens den Rest, kein anderes fällt unter seinen Boden.
-  - Kapazität: Plattengröße minus 2 GB, die immer frei bleiben. Bei 20 GB also rund 18 GB.
-  - Verkauft wird Pull nur, solange alle garantierten Böden zusammen höchstens die halbe Kapazität belegen
-    (bei 20 GB rund 300 Postfächer). Die andere Hälfte ist der gemeinsame Puffer. Mehr Kunden: Platte vergrößern.
-  - Je Absender-IP (IPv6 je /64) höchstens 100 MB Pull-Mail pro Stunde, je Postfach wie bei Weiterleitungen
-    höchstens 300 Mails pro Stunde und je Alias 50.
-  - Der Stand wird im Speicher mitgezählt und beim Start und alle 10 Minuten von der Platte neu gelesen.
-- Abgelaufen oder nie bezahlt: 550 wie unbekannt. Nach 72 h löscht der Server jede Mail, abgeholt oder nicht.
-  Postfächer 30 Tage nach Ablauf ganz.
-- Pull-Platte: eigene virtuelle Platte (scsi1, `backup=0`), sonst läge Chiffretext 7 Tage im PBS-Backup.
-- Konto-Satz: `PullUntil` (Tag), `PullKey` (32 B) und das Etikett des Geräts, dem er gehört, im bisher
-  freien Rest, alte Sätze lesen sich weiter.
-- Jedes Gerät des Kontos kann abholen und löschen, entschlüsseln nur der Pull-Schlüssel. Wer auf mehreren
-  Rechnern lesen will, kopiert diesen Schlüssel. `pullkey` macht das aktuelle Gerät zum Pull-Schlüssel
-  (gilt für neue Post). `revoke` des Geräts mit dem Pull-Schlüssel nimmt ihn weg: Neue Post bekommt dann
-  450 und wartet beim Absender, bis ein Gerät `pullkey` ausführt.
-- `pull` liefert alles Wartende als tar, eine Mail nach der anderen von der Platte. Je Postfach läuft ein
-  Abruf, insgesamt zwei (Speicher). Wer eine Minute lang nichts abnimmt, verliert die Verbindung und damit
-  seinen Platz; nach 10 Minuten endet jeder Abruf. `mailcover sync` bestätigt erst nach fsync von Datei und Ordner.
-- Pull braucht einen Ed25519-Schlüssel. RSA und ECDSA bekommen beim Einlösen eine klare Meldung, bevor die
-  Zahlung geprüft wird, der Gutschein bleibt gültig.
+- Pull alias: the same alias record, target `pull:<mailbox>`. The mailbox is a random-looking ID derived from
+  the account ID. With a known alias and the file, one learns only this ID, neither key nor account.
+- Encryption: age v1 with an `ssh-ed25519` recipient (X25519 from the Ed25519 key, ChaCha20-Poly1305,
+  64 KiB chunks). Own implementation in `age.go`, only `x/crypto`; tested against filippo.io/age in both directions.
+  The `X-Mailcover-Alias` header is encrypted along with it.
+- Mailbox: directory `HMAC(dk, mailbox)`, containing `until` (paid until), `key` (public pull key)
+  and `<random id>.age`. `until` and `key` follow the account on every redemption and every command. Written
+  via a temporary file and rename, never half.
+- **Against spamming the pull disk full** (all rejections temporary, 4xx, the sender tries again later):
+  - At most 200 MB per mailbox.
+  - Every paid mailbox has 30 MB guaranteed, enough for one full-size mail (25 MB). Beyond that it grows
+    only from the shared remainder, and only as long as all other paid mailboxes keep their 30 MB
+    free. Anyone who floods many mailboxes fills at most the remainder, no other mailbox drops below its floor.
+  - Capacity: disk size minus 2 GB that always stay free. With 20 GB, about 18 GB.
+  - Pull is only sold as long as all guaranteed floors together take up at most half of the capacity
+    (with 20 GB, about 300 mailboxes). The other half is the shared buffer. More customers: enlarge the disk.
+  - Per sender IP (IPv6 per /64) at most 100 MB of pull mail per hour, per mailbox, as with forwarding,
+    at most 300 mails per hour and 50 per alias.
+  - The state is tracked in memory and re-read from disk at startup and every 10 minutes.
+- Expired or never paid: 550, as for unknown. After 72 h the server deletes every mail, fetched or not.
+  Mailboxes are deleted completely 30 days after expiry.
+- Pull disk: a separate virtual disk (scsi1, `backup=0`), otherwise ciphertext would sit in the PBS backup for 7 days.
+- Account record: `PullUntil` (day), `PullKey` (32 B) and the label of the device it belongs to, in the previously
+  free remainder; old records can still be read.
+- Every device of the account can fetch and delete, only the pull key can decrypt. Anyone who wants to read on several
+  computers copies this key. `pullkey` makes the current device the pull key
+  (applies to new mail). `revoke` of the device with the pull key removes it: new mail then gets
+  450 and waits at the sender until a device runs `pullkey`.
+- `pull` delivers everything waiting as a tar, one mail after another from disk. One fetch runs per mailbox,
+  two in total (memory). Anyone who accepts nothing for one minute loses the connection and thus
+  their slot; after 10 minutes every fetch ends. `mailcover sync` only acknowledges after fsync of the file and the directory.
+- Pull needs an Ed25519 key. RSA and ECDSA get a clear message on redemption, before the
+  payment is checked; the voucher stays valid.
 
-**Was bleibt sichtbar:** Zahl der Pull-Postfächer, ihre Laufzeit, Zahl und Größe der wartenden Mails und
-ihre Ankunftszeit, und dass ein Konto zu einer bestimmten Zeit abholt. Wer die Platte hat, sieht im Ordner
-den öffentlichen Pull-Schlüssel; mit dem öffentlichen SSH-Schlüssel eines Verdächtigen kann er so prüfen,
-ob dessen Postfach dabei ist. Inhalt, Absender und Betreff nicht.
+**What remains visible:** the number of pull mailboxes, their duration, the number and size of waiting mails and
+their arrival time, and that an account fetches at a certain time. Anyone who has the disk sees in the directory
+the public pull key; with the public SSH key of a suspect they can thus check
+whether that person's mailbox is among them. Content, sender and subject they do not see.
 
-**Später:** IMAP-Server im Client (`mailcover sync --imap`), damit Mail-Programme direkt lesen. Bis dahin:
-Maildir, das mutt, aerc, neomutt und Dovecot lokal lesen.
+**Later:** IMAP server in the client (`mailcover sync --imap`), so that mail programs read directly. Until then:
+Maildir, which mutt, aerc, neomutt and Dovecot read locally.
 
