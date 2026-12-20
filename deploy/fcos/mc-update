@@ -105,7 +105,8 @@ in_go "
 built=$(sha256sum "$ST/w/out-$tag/mailcover-linux-amd64" | cut -d' ' -f1)
 
 # 2: Sigstore, nur der Release-Workflow dieses Tags in diesem Repo
-podman run --rm --network host --pull=missing -v "$rel:/r:Z,ro" "$COSIGN" verify-blob \
+# Als root im Container: Die Firewall lässt HTTPS nur für root und mailcover durch
+podman run --rm --network host --user 0:0 --pull=missing -v "$rel:/r:Z,ro" "$COSIGN" verify-blob \
   --bundle /r/SHA256SUMS.sigstore.json \
   --certificate-identity "https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$tag" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
