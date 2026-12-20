@@ -221,12 +221,7 @@ func (p *Pay) Check(ctx context.Context, voucher string, now time.Time) (uint32,
 	if err != nil {
 		return 0, 0, err
 	}
-	lo, hi := min(hs[0], hs[1]), max(hs[0], hs[1])
-	// Hängt eine Wallet hinterher (ihr Node ist ausgefallen), fehlen ihr neue Zahlungen und die Frist
-	// stünde still. Dann „nicht bereit“, nie „nicht bezahlt“.
-	if hi-lo > maxLag {
-		return 0, 0, errNotReady
-	}
+	lo := min(hs[0], hs[1])
 	sum, first := paidFor(agreed(ps[0], ps[1], hs[0], hs[1], minConf), paymentID(voucher))
 	if sum == 0 {
 		return 0, 0, errNotPaid
@@ -251,6 +246,11 @@ func (p *Pay) scan(ctx context.Context) (hs [2]uint64, ps [2][]Payment, err erro
 	}
 	v, err := p.wallets(ctx)
 	if err != nil {
+		return hs, ps, errNotReady
+	}
+	// Hängt eine Wallet hinterher (ihr Node ist ausgefallen), fehlen ihr neue Zahlungen und die Frist
+	// stünde still. Dann „nicht bereit“, nie „nicht bezahlt“.
+	if max(v.hs[0], v.hs[1])-min(v.hs[0], v.hs[1]) > maxLag {
 		return hs, ps, errNotReady
 	}
 	return v.hs, v.ps, nil

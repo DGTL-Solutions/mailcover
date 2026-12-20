@@ -665,3 +665,17 @@ func TestCheckSharesWalletRound(t *testing.T) {
 		f.mu.Unlock()
 	}
 }
+
+// Auch die Anzeige im Assistenten sagt bei hängender Wallet „nicht bereit“ statt „noch keine Zahlung“.
+func TestProgressWalletBehind(t *testing.T) {
+	fa, wa := newFakeWallet(t)
+	fb, wb := newFakeWallet(t)
+	v := "g20-" + randB32(16)
+	pid := paymentID(v)
+	fa.height, fb.height = 1000, 1000-maxLag-1
+	fa.payments = "[" + bulkJSON(hex.EncodeToString(pid[:]), txA, 15_000_000_000, 990, 0, 0) + "]"
+	p := &Pay{Wallets: [2]*Wallet{wa, wb}}
+	if _, err := p.Progress(ctx5(t), v); err != errNotReady {
+		t.Fatalf("%v, erwartet errNotReady", err)
+	}
+}
