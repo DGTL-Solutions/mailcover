@@ -378,8 +378,8 @@ systemd:
         After=network-online.target nftables.service mc-unbound.service
         Wants=network-online.target
         [Service]
-        User=2013
-        Group=2013
+        User=mc-nodeproxy
+        Group=mc-nodeproxy
         ExecStart=/usr/local/bin/mailcover nodeproxy 127.0.0.1:18085 @NODE1_HOST@:@NODE1_PORT@ @NODE1_IP@
         Restart=always
         RestartSec=10
@@ -401,8 +401,8 @@ systemd:
         After=network-online.target nftables.service mc-unbound.service
         Wants=network-online.target
         [Service]
-        User=2013
-        Group=2013
+        User=mc-nodeproxy
+        Group=mc-nodeproxy
         ExecStart=/usr/local/bin/mailcover nodeproxy 127.0.0.1:18086 @NODE2_HOST@:@NODE2_PORT@ @NODE2_IP@
         Restart=always
         RestartSec=10
