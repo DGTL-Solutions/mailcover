@@ -405,3 +405,43 @@ func TestSSHRejectsWeakAndOldAlgorithms(t *testing.T) {
 		t.Fatal("Passwort angenommen")
 	}
 }
+
+// Geräte kommen und gehen: kein Satz bleibt zurück, ein gesperrter Schlüssel kann gleich neu anfangen,
+// Codes und Sperren sind je Konto und Tag begrenzt.
+func TestFlowDevicesChurn(t *testing.T) {
+	f := newFlow(t)
+	me := newDevice()
+	a, err := f.db.Redeem(me.signer.PublicKey().Marshal(), "g20-churn", 20, 1, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reCode := regexp.MustCompile(`link ([a-z2-7]{13})`)
+	before := usedAccts(f.db)
+	for range 2 {
+		phone := newDevice()
+		f.must(phone, "link "+reCode.FindStringSubmatch(f.must(me, "link"))[1])
+		f.must(me, "revoke 2")
+	}
+	if n := usedAccts(f.db); n != before {
+		t.Fatalf("belegte Konto-Plätze %d, vorher %d", n, before)
+	}
+
+	// Altes Gerät (Etikett nur Zufall): nach revoke direkt redeem, ohne vorher einen anderen Befehl
+	old := newDevice()
+	putOldDevice(t, f.db, a.ID, old.signer.PublicKey().Marshal())
+	f.must(me, "revoke 2")
+	v := regexp.MustCompile(`g20-[a-z2-7]{26}`).FindString(f.must(old, "buy 20"))
+	f.pay(v, 15_000_000_000, 980)
+	if out := f.must(old, "redeem "+v); !strings.Contains(out, "credits: 20") {
+		t.Fatal(out)
+	}
+
+	for range 8 {
+		f.must(me, "link")
+	}
+	f.fails(me, "link", "too many link codes today")
+	for range 7 {
+		f.fails(me, "revoke 5", "no device")
+	}
+	f.fails(me, "revoke 5", "too many revokes today")
+}

@@ -154,7 +154,8 @@ id(32) ‖ nonce(24) ‖ XChaCha20-Poly1305(k, Klartext, AD = id). Freie Plätze
 
 - 65.536 Plätze zu 192 Byte. Zwei Arten im selben Format:
 - **Schlüssel-Satz:** id aus SHA-256 des SSH-Schlüssels im Wire-Format (`key.Marshal()`). Inhalt: Konto-ID,
-  Geräte-Etikett (4 Byte Zufall). Etiketten verraten nichts über andere Schlüssel des Kontos.
+  Geräte-Etikett (4 Byte: Platz dieses Schlüssel-Satzes(2) ‖ seine id[:2], ältere Etiketten 4 Byte Zufall).
+  Etiketten verraten nichts über andere Schlüssel des Kontos.
 - **Konto-Satz:** id und Schlüssel aus der Konto-ID (32 Byte Zufall). Inhalt: Guthaben(4) ‖
   3 × Argon2id(Adresse, Salt = Konto-ID, 16 Byte) ‖ 5 × Geräte-Etikett(4) ‖ Zähler.
 - Argon2id m = 64 MiB, t = 3, p = 1. Höchstens 2 Berechnungen gleichzeitig, nur nach Anmeldung und
@@ -332,7 +333,9 @@ weiterleiten darf, wirkt das wie eine Konto-Grenze.
 - `link <code>` auf einem neuen Gerät: legt einen Schlüssel-Satz mit derselben Konto-ID an. Abgelehnt, wenn
   der Schlüssel schon ein Konto hat. Grenzen pro IP und gesamt.
 - `keys` zeigt die Etiketten der Geräte, das eigene markiert. `revoke <n>` sperrt ein Etikett im Konto-Satz;
-  der zugehörige Schlüssel-Satz wird bei seiner nächsten Anmeldung abgewiesen und gelöscht. Das letzte bleibt.
+  der zugehörige Schlüssel-Satz wird gleich mit gelöscht (sein Platz steht im Etikett). Ältere Etiketten ohne
+  Platz: der Satz wird bei der nächsten Anmeldung, bei `redeem` oder `link <code>` abgewiesen und gelöscht.
+  Das letzte bleibt. `link` gibt je Konto 10 Codes am Tag aus, `revoke` geht 10-mal am Tag.
 
 ## 11. Admin
 
@@ -537,7 +540,8 @@ Roh geht es auch ohne unser Programm: `ssh … pull` gibt ein tar mit `<id>.age`
   Postfächer 30 Tage nach Ablauf ganz.
 - Pull-Platte: eigene virtuelle Platte (scsi1, `backup=0`), sonst läge Chiffretext 7 Tage im PBS-Backup.
 - Konto-Satz: `PullUntil` (Tag), `PullKey` (32 B) und das Etikett des Geräts, dem er gehört, im bisher
-  freien Rest, alte Sätze lesen sich weiter.
+  freien Rest, alte Sätze lesen sich weiter. Danach 1 Byte: welche Etiketten den Platz ihres Schlüssel-Satzes
+  tragen (Abschnitt 10).
 - Jedes Gerät des Kontos kann abholen und löschen, entschlüsseln nur der Pull-Schlüssel. Wer auf mehreren
   Rechnern lesen will, kopiert diesen Schlüssel. `pullkey` macht das aktuelle Gerät zum Pull-Schlüssel
   (gilt für neue Post). `revoke` des Geräts mit dem Pull-Schlüssel nimmt ihn weg: Neue Post bekommt dann
