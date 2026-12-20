@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -382,35 +383,6 @@ func labelIndex(t *testing.T, db *DB, acct [32]byte, pub []byte) int {
 	return 0
 }
 
-// putOldDevice attaches a device in the old format: label just random, account record without the trailing byte.
-func putOldDevice(t *testing.T, db *DB, acct [32]byte, pub []byte) {
-	t.Helper()
-	err := db.tx(func(tx *txn) error {
-		a, _ := db.account(acct)
-		var l [4]byte
-		rand.Read(l[:])
-		for i := range a.Labels {
-			if a.Labels[i] == ([4]byte{}) {
-				a.Labels[i] = l
-				break
-			}
-		}
-		id, k := deriveAcct(acct)
-		i, _ := db.find(areaAcct, id)
-		tx.put(areaAcct, i, seal(acctLen, id, k, a.marshal()[:1+4+maxAddr*16+maxDev*4+4+32+4]))
-		kid, kk := deriveKey(pub)
-		j, err := db.randomFreeSlot(areaAcct)
-		if err != nil {
-			return err
-		}
-		tx.put(areaAcct, j, seal(acctLen, kid, kk, append(append([]byte{recKey}, acct[:]...), l[:]...)))
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestDBRevokeFreesKeyRecord(t *testing.T) {
 	db, _ := newTestDB(t)
 	p1, p2 := testPub(), testPub()
@@ -484,5 +456,29 @@ func TestDBRevokedOldKeyCanLink(t *testing.T) {
 	}
 	if s, _ := db.Whoami(old); !s.Has || s.Acct != b.ID {
 		t.Fatal("new account not linked")
+	}
+}
+
+// Paid vouchers are additionally marked used under their payment ID.
+func TestVoucherKeysPaymentID(t *testing.T) {
+	if k := voucherKeys("a-xyz"); len(k) != 1 {
+		t.Fatal(k)
+	}
+	k := voucherKeys("s-abc")
+	if len(k) != 2 || !strings.HasPrefix(k[1], "pid:") || k[1] != voucherKeys("s-abc")[1] {
+		t.Fatal(k)
+	}
+	db, _ := newTestDB(t)
+	db.Redeem(testPub(), "s-abc", 1, 1, time.Now())
+	if !db.VoucherUsed("s-abc") {
+		t.Fatal("not recorded")
+	}
+}
+
+// putOldDevice attaches a device in the old format, see DB.PutOldDevice.
+func putOldDevice(t *testing.T, db *DB, acct [32]byte, pub []byte) {
+	t.Helper()
+	if err := db.PutOldDevice(acct, pub); err != nil {
+		t.Fatal(err)
 	}
 }

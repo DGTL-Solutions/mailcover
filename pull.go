@@ -17,9 +17,7 @@ package main
 
 import (
 	"crypto/ed25519"
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -37,7 +35,6 @@ import (
 )
 
 const (
-	pullPrefix  = "pull:"
 	PullTTL     = 72 * time.Hour
 	pullQuota   = 200 << 20 // per mailbox
 	pullGrace   = 30        // days after expiry, then the directory is deleted
@@ -59,61 +56,16 @@ func init() {
 }
 
 var (
-	errNeedEd25519 = errors.New("pull needs an ed25519 key: ssh-keygen -t ed25519 -f ~/.ssh/mailcover")
-	errBoxFull     = errors.New("mailbox full, pull first")
-	errBoxExpired  = errors.New("mailbox expired")
-	errBoxNoKey    = errors.New("mailbox has no key")
-	errDiskFull    = errors.New("pull disk full")
-	errPullBusy    = errors.New("a pull is already running, try again in a minute")
+	errBoxFull    = errors.New("mailbox full, pull first")
+	errBoxExpired = errors.New("mailbox expired")
+	errBoxNoKey   = errors.New("mailbox has no key")
+	errDiskFull   = errors.New("pull disk full")
+	errPullBusy   = errors.New("a pull is already running, try again in a minute")
 )
-
-func isPull(target string) bool { return strings.HasPrefix(target, pullPrefix) }
-
-// pullBox is the fixed mailbox ID of an account.
-func pullBox(acct [32]byte) string { return hex.EncodeToString(kdf(acct[:], "pullbox", 16)) }
-
-func pullTarget(acct [32]byte) string { return pullPrefix + pullBox(acct) }
-
-func boxFromTarget(target string) (string, bool) {
-	box := strings.TrimPrefix(target, pullPrefix)
-	if b, err := hex.DecodeString(box); !isPull(target) || err != nil || len(b) != 16 {
-		return "", false
-	}
-	return box, true
-}
-
-// pullKeyOf extracts the raw Ed25519 key from an SSH key in wire format.
-func pullKeyOf(pub []byte) ([32]byte, error) {
-	var k [32]byte
-	pk, err := ssh.ParsePublicKey(pub)
-	if err != nil {
-		return k, errNeedEd25519
-	}
-	ck, ok := pk.(ssh.CryptoPublicKey)
-	if !ok {
-		return k, errNeedEd25519
-	}
-	ed, ok := ck.CryptoPublicKey().(ed25519.PublicKey)
-	if !ok {
-		return k, errNeedEd25519
-	}
-	copy(k[:], ed)
-	return k, nil
-}
 
 func sshWire(k [32]byte) []byte {
 	pk, _ := ssh.NewPublicKey(ed25519.PublicKey(k[:]))
 	return pk.Marshal()
-}
-
-// boxDir is the directory name of a mailbox.
-func (db *DB) boxDir(box string) string {
-	db.mu.RLock()
-	m := hmac.New(sha256.New, db.dk)
-	db.mu.RUnlock()
-	m.Write([]byte("mailcover/v2/box"))
-	m.Write([]byte(box))
-	return hex.EncodeToString(m.Sum(nil)[:16])
 }
 
 // alloc estimates the disk space a file uses: rounded up to 4 KiB plus one block of overhead.
@@ -570,4 +522,11 @@ func writeFileAtomic(path string, data []byte) error {
 	}
 	defer dir.Close()
 	return dir.Sync()
+}
+
+// running returns the number of pulls in progress (used by tests).
+func (b *Boxes) running() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.pulls
 }

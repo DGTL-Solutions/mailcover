@@ -125,6 +125,14 @@ type walletView struct {
 	err       error
 }
 
+// DropView discards the shared wallet query, so the next check asks both wallets again.
+// Only tests use it: in production minutes pass between payment and redemption.
+func (p *Pay) DropView() {
+	p.mu.Lock()
+	p.view = nil
+	p.mu.Unlock()
+}
+
 // wallets returns a query at most viewFor old. A failed one is not kept.
 func (p *Pay) wallets(ctx context.Context) (*walletView, error) {
 	p.mu.Lock()

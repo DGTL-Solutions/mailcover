@@ -88,7 +88,7 @@ func newFlow(t *testing.T) *flow {
 			if f.dnsDown.Load() {
 				return nil, &net.DNSError{Err: "i/o timeout", Name: name, IsTimeout: true}
 			}
-			return testDNS().lookup(ctx, name)
+			return dkimLookup(ctx, name)
 		}, Boxes: f.boxes,
 	}
 	l, _ := net.Listen("tcp", "127.0.0.1:0")
@@ -96,17 +96,6 @@ func newFlow(t *testing.T) *flow {
 	go srv.Serve(l)
 	f.smtpAddr = l.Addr().String()
 	return f
-}
-
-type device struct {
-	signer ssh.Signer
-	priv   ed25519.PrivateKey
-}
-
-func newDevice() device {
-	_, k, _ := ed25519.GenerateKey(rand.Reader)
-	s, _ := ssh.NewSignerFromKey(k)
-	return device{s, k}
 }
 
 // raw runs a command and returns stdout and stderr separately, as bytes.
@@ -199,9 +188,7 @@ func (f *flow) pay(voucher string, amount, height uint64) {
 		w.mu.Unlock()
 	}
 	// In production minutes pass between payment and redemption, not here: drop the shared query
-	f.payer.mu.Lock()
-	f.payer.view = nil
-	f.payer.mu.Unlock()
+	f.payer.DropView()
 }
 
 // mail sends a mail via SMTP and returns the reply code to DATA.
@@ -224,12 +211,6 @@ func (f *flow) mail(from, rcpt, msg string) int {
 		return code(err)
 	}
 	return 250
-}
-
-func signedMail(t *testing.T, from, to, subject string) string {
-	msg := "From: <" + from + ">\nTo: <" + to + ">\nSubject: " + subject + "\nDate: " +
-		time.Now().Format(time.RFC1123Z) + "\nMessage-ID: <x@example.com>\n\nhello\n"
-	return signMail(t, msg, tsig{key: testRSAKey(), s: "rsa", t: time.Now().Unix()})
 }
 
 var reVerify = regexp.MustCompile(`to:\s+(v-[a-z2-7]+@mailcover\.test)\s+subject:\s+(mailcover [a-z2-7]+)`)

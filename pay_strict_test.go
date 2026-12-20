@@ -29,19 +29,3 @@ func TestAdminVoucherCanonical(t *testing.T) {
 		t.Fatal("valid for too long")
 	}
 }
-
-// Paid vouchers are additionally marked used under their payment ID.
-func TestVoucherKeysPaymentID(t *testing.T) {
-	if k := voucherKeys("a-xyz"); len(k) != 1 {
-		t.Fatal(k)
-	}
-	k := voucherKeys("s-abc")
-	if len(k) != 2 || !strings.HasPrefix(k[1], "pid:") || k[1] != voucherKeys("s-abc")[1] {
-		t.Fatal(k)
-	}
-	db, _ := newTestDB(t)
-	db.Redeem(testPub(), "s-abc", 1, 1, time.Now())
-	if !db.VoucherUsed("s-abc") {
-		t.Fatal("not recorded")
-	}
-}
