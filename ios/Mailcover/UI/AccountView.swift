@@ -56,6 +56,14 @@ struct AccountView: View {
                 }
 
                 Section {
+                    NavigationLink("Bitwarden and other password managers") { PasswordManagerView() }
+                } header: {
+                    Text("Password manager")
+                } footer: {
+                    Text("Let Bitwarden make the alias while you sign up somewhere.")
+                }
+
+                Section {
                     ShareLink("Export my list", item: model.vault.export)
                 } footer: {
                     Text("Your aliases are kept only on this phone, not in iCloud or backups. Export them to keep a copy.")
@@ -228,7 +236,7 @@ struct DevicesView: View {
             LabeledContent {
                 if d.current { Text("This phone") }
             } label: {
-                Text("Device \(d.number)")
+                Text(d.token ? "API token \(d.number)" : "Device \(d.number)")
                 Text(d.label).font(.caption.monospaced())
             }
             .swipeActions {
@@ -238,7 +246,7 @@ struct DevicesView: View {
         .navigationTitle("Devices")
         .task { devices = await model.devices() }
         .refreshable { devices = await model.devices() }
-        .confirmationDialog("Remove device \(removing?.number ?? 0)?",
+        .confirmationDialog(removing?.token == true ? "Remove API token \(removing?.number ?? 0)?" : "Remove device \(removing?.number ?? 0)?",
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible) {
             Button("Remove", role: .destructive) {
@@ -249,7 +257,8 @@ struct DevicesView: View {
                 }
             }
         } message: {
-            Text("Its key stops working at once. Aliases keep forwarding.")
+            Text(removing?.token == true ? "Your password manager can no longer make aliases with it. Aliases keep forwarding."
+                 : "Its key stops working at once. Aliases keep forwarding.")
         }
     }
 }

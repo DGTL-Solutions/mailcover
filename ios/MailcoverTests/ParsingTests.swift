@@ -16,10 +16,19 @@ struct ParsingTests {
     }
 
     @Test func devicesAndCodes() {
-        let d = Server.parseDevices("1  0a1b2c3d  (this device)\n3  ffee0011\n")
-        #expect(d.map(\.number) == [1, 3])
-        #expect(d[0].current && !d[1].current)
+        let d = Server.parseDevices("1  0a1b2c3d  (this device)\n3  ffee0011\n4  4e5f6a7b  (API token)\n")
+        #expect(d.map(\.number) == [1, 3, 4])
+        #expect(d[0].current && !d[1].current && !d[2].current)
+        #expect(!d[0].token && !d[1].token && d[2].token)
         #expect(Server.parseLinkCode("On the new device, within 10 minutes:\n  ssh ssh.mailcover.de link abcd-efgh") == "abcd-efgh")
+    }
+
+    @Test func token() {
+        let t = "mct1_" + String(repeating: "aZ09-_", count: 20)
+        #expect(Server.parseToken(t + "\n") == t)
+        #expect(Server.parseToken("this address is not confirmed yet, run: verify") == nil)
+        #expect(Server.parseToken("mct1_short") == nil)
+        #expect(Server.parseToken(t + " extra") == nil)
     }
 
     @Test func alias() {

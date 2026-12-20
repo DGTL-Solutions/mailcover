@@ -65,7 +65,7 @@ func TestDBAccountFlow(t *testing.T) {
 	if err != nil || !s.Has || s.Acct != a.ID {
 		t.Fatalf("whoami: %v %+v", err, s)
 	}
-	if _, err := db.NewForAccount(s.Acct, "a@example.org"); !errors.Is(err, errNotVerified) {
+	if _, err := db.NewForAccount(s.Acct, "a@example.org"); !errors.Is(err, ErrNotVerified) {
 		t.Fatalf("unconfirmed: %v", err)
 	}
 	if err := db.AddAddress(s.Acct, "a@example.org"); err != nil {
@@ -103,7 +103,7 @@ func TestDBAccountFlow(t *testing.T) {
 	if err := db.Forget(s.Acct, "a@example.org"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.NewForAccount(s.Acct, "a@example.org"); !errors.Is(err, errNotVerified) {
+	if _, err := db.NewForAccount(s.Acct, "a@example.org"); !errors.Is(err, ErrNotVerified) {
 		t.Fatalf("after forget: %v", err)
 	}
 

@@ -32,6 +32,10 @@ printf '%s\n%s\n%s\n' <address> <viewkey> <height> | ssh mailcover sudo mc-walle
 Requirements: a public IPv4 address with port 25 open in both directions (Hetzner: unlocked via support),
 PTR record pointing to the MX name, DNSSEC for the domain.
 
+API for password managers (optional, `MAILCOVER_API_LISTEN=:443` in `/etc/mailcover.env`): an A record for
+`api.<domain>` (not proxied, `mc dns` prints it) and port 443 open. The certificate comes from Let's Encrypt over
+TLS-ALPN-01 on that port and is renewed by mailcover itself; nothing else listens on 80 or 443.
+
 ## Admin
 
 Copy [deploy/mc](../deploy/mc) to `~/.local/bin/mc` and add a host `mailcover` to `~/.ssh/config` (port 2222,

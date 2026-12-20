@@ -775,6 +775,8 @@ type Account struct {
 	// Bit i: Labels[i] = slot of its key record(2) ‖ id[:2] of that record, revoke deletes it along with the label.
 	// Older labels are just random, their record goes only when the key logs in again.
 	KeySlot uint8
+	// Bit i: Labels[i] is an API token, not an SSH key (token.go). Older records: zero.
+	TokenSlot uint8
 }
 
 const (
@@ -794,7 +796,7 @@ func (a *Account) marshal() []byte {
 	p = binary.BigEndian.AppendUint32(p, a.PullUntil)
 	p = append(p, a.PullKey[:]...)
 	p = append(p, a.PullLabel[:]...)
-	return append(p, a.KeySlot)
+	return append(p, a.KeySlot, a.TokenSlot)
 }
 
 func unmarshalAcct(id [32]byte, p []byte) (*Account, bool) {
@@ -819,6 +821,9 @@ func unmarshalAcct(id [32]byte, p []byte) (*Account, bool) {
 	}
 	if len(p) >= o+4+32+4+1 {
 		a.KeySlot = p[o+40]
+	}
+	if len(p) >= o+4+32+4+2 {
+		a.TokenSlot = p[o+41]
 	}
 	return a, true
 }
@@ -855,6 +860,16 @@ func (db *DB) Whoami(pub []byte) (Session, error) {
 	}
 	s.Acct, s.Label, s.Has = acct, label, true
 	return s, nil
+}
+
+// isTokenLabel reports whether the label belongs to an API token.
+func (a *Account) isTokenLabel(l [4]byte) bool {
+	for i, x := range a.Labels {
+		if x == l && l != ([4]byte{}) {
+			return a.IsToken(i + 1)
+		}
+	}
+	return false
 }
 
 func (a *Account) hasLabel(l [4]byte) bool {
@@ -932,37 +947,39 @@ func (t *txn) dropStaleKey(pub []byte) error {
 
 // addDevice creates the key record and adds its label to the account (call putAccount afterwards).
 // Label = slot of the record(2) ‖ id[:2]: this way revoke finds the record without knowing the key.
-func (t *txn) addDevice(a *Account, pub []byte) error {
+// Returns the index of the label.
+func (t *txn) addDevice(a *Account, pub []byte) (int, error) {
 	if err := t.dropStaleKey(pub); err != nil {
-		return err
+		return 0, err
 	}
 	n := slices.Index(a.Labels[:], [4]byte{})
 	if n < 0 {
-		return errors.New("5 devices already, remove one first: revoke <n>")
+		return 0, errors.New("5 devices and tokens already, remove one first: revoke <n>")
 	}
 	id, k := deriveKey(pub)
 	i, err := t.db.randomFreeSlot(areaAcct)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var l [4]byte
 	binary.BigEndian.PutUint16(l[:], uint16(i))
 	copy(l[2:], id)
 	if l == ([4]byte{}) {
-		return ErrNoSpace // zero means empty; slot 0 and id[:2] = 0, so 1 in 2^32: try again
+		return 0, ErrNoSpace // zero means empty; slot 0 and id[:2] = 0, so 1 in 2^32: try again
 	}
 	a.Labels[n] = l
 	a.KeySlot |= 1 << n
+	a.TokenSlot &^= 1 << n
 	p := append([]byte{recKey}, a.ID[:]...)
 	t.put(areaAcct, i, seal(acctLen, id, k, append(p, l[:]...)))
-	return nil
+	return n, nil
 }
 
 // createAccount creates the account and key record. The key must not have an account yet.
 func (t *txn) createAccount(pub []byte, credits uint32) (*Account, error) {
 	a := &Account{Credits: credits}
 	rand.Read(a.ID[:])
-	if err := t.addDevice(a, pub); err != nil {
+	if _, err := t.addDevice(a, pub); err != nil {
 		return nil, err
 	}
 	if err := t.putAccount(a); err != nil {
@@ -992,7 +1009,7 @@ func (db *DB) NewForAccount(acct [32]byte, target string) (string, error) {
 			return ErrNoAccount
 		}
 		if a.hashIndex(h) < 0 {
-			return errNotVerified
+			return ErrNotVerified
 		}
 		if a.Credits == 0 {
 			return ErrNoCredit
@@ -1090,7 +1107,7 @@ func (db *DB) Forget(acct [32]byte, addr string) error {
 		}
 		i := a.hashIndex(h)
 		if i < 0 {
-			return errNotVerified
+			return ErrNotVerified
 		}
 		a.Addr[i] = [16]byte{}
 		return t.putAccount(a)
@@ -1102,17 +1119,17 @@ func (db *DB) Forget(acct [32]byte, addr string) error {
 func (db *DB) LinkKey(acct [32]byte, issuer [4]byte, pub []byte) error {
 	return db.tx(func(t *txn) error {
 		a, ok := db.account(acct)
-		if !ok || !a.hasLabel(issuer) {
+		if !ok || !a.hasLabel(issuer) || a.isTokenLabel(issuer) {
 			return ErrNoAccount
 		}
-		if err := t.addDevice(a, pub); err != nil {
+		if _, err := t.addDevice(a, pub); err != nil {
 			return err
 		}
 		return t.putAccount(a)
 	})
 }
 
-// Revoke revokes the n-th device (starting at 1). The last one stays.
+// Revoke revokes the n-th device (starting at 1). The last SSH key stays; API tokens can always go.
 func (db *DB) Revoke(acct [32]byte, n int) error {
 	return db.tx(func(t *txn) error {
 		a, ok := db.account(acct)
@@ -1120,15 +1137,15 @@ func (db *DB) Revoke(acct [32]byte, n int) error {
 			return ErrNoAccount
 		}
 		left := 0
-		for _, l := range a.Labels {
-			if l != ([4]byte{}) {
+		for i, l := range a.Labels {
+			if l != ([4]byte{}) && !a.IsToken(i+1) {
 				left++
 			}
 		}
 		if n < 1 || n > MaxDev || a.Labels[n-1] == ([4]byte{}) {
 			return errors.New("no device with this number, see: keys")
 		}
-		if left == 1 {
+		if left == 1 && !a.IsToken(n) {
 			return errors.New("this is the last device, it stays")
 		}
 		if a.PullLabel == a.Labels[n-1] {
@@ -1143,6 +1160,7 @@ func (db *DB) Revoke(acct [32]byte, n int) error {
 			a.KeySlot &^= 1 << (n - 1)
 		}
 		a.Labels[n-1] = [4]byte{}
+		a.TokenSlot &^= 1 << (n - 1)
 		return t.putAccount(a)
 	})
 }
@@ -1330,7 +1348,7 @@ func (db *DB) Stats() (aliases, accts, vouchers int, credits uint64) {
 var (
 	errHasAccount  = errors.New("this key already has an account")
 	ErrNoAccount   = errors.New("no account yet, redeem a voucher first")
-	errNotVerified = errors.New("this address is not confirmed yet, run: verify")
+	ErrNotVerified = errors.New("this address is not confirmed yet, run: verify")
 )
 
 // ---------- Migration from v1 ----------

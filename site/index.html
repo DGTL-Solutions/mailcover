@@ -42,6 +42,10 @@
   .term code::before { content: "$ "; color: #7a7a80; }
   .term button { font: 13px system-ui, sans-serif; color: #e8e8ea; background: #2a2a30; border: 0; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
   .term button:hover { background: #3a3a42; }
+  .store { display: inline-block; margin: 4px 0 8px; line-height: 0; }
+  .store img { height: 44px; width: auto; }
+  .kv { margin: 6px 0 0; padding: 0; list-style: none; }
+  .kv li { margin: 2px 0; }
   @media (max-width: 480px) { .steps { padding-left: 16px; } .term { padding-left: 10px; gap: 8px; } .term code { font-size: 12.5px; white-space: normal; } }
 </style>
 </head>
@@ -68,6 +72,7 @@
   <h2>What we can't hide</h2>
   <p>To forward a mail, the server has to read where it goes. That is true for every forwarding service. The mail sits in memory only while it is being forwarded, usually a few seconds, and is never written to disk. Then it is gone.</p>
   <p>Mail is processed entirely in memory. Message contents are never written to disk. Our infrastructure is built on an immutable operating system with no persistent application logs.</p>
+  <p>Paying in the iPhone app goes through Apple. Apple knows that you bought credits. We only get Apple's signed receipt, never your Apple ID.</p>
   <p>Still not convinced? <a href="#pull">Try mailcover pull.</a></p>
 
   <h2>Don't trust us</h2>
@@ -79,15 +84,34 @@
   </ul>
 
   <h2>Pricing</h2>
-  <p><b>€5</b> for 20 aliases. <b>€15</b> for 100 aliases. Once, no subscription. Paid in Monero.</p>
+  <p><b>€5</b> for 20 aliases. <b>€15</b> for 100 aliases. Once, no subscription. Paid in Monero, or in the iPhone app through Apple (€4.99 and €14.99).</p>
 
   <h2>Get started</h2>
+  <p><b>On iPhone.</b> The app does it all in a few taps: pay, confirm your address, new alias. Make one from the home screen widget, from Control Center or with a long press on the icon.</p>
+  <a class="store" href="https://apps.apple.com/app/id6849959336"><img src="/app-store.svg" alt="Download on the App Store" width="132" height="44"></a>
+  <p><b>On a computer.</b> All you need is SSH.</p>
   <ol class="steps">
     <li>Make a key just for mailcover<div class="term"><code>ssh-keygen -t ed25519 -f ~/.ssh/mailcover</code><button type="button">Copy</button></div></li>
     <li>Use only that key here. Otherwise SSH logs in with your usual key, and if that key is also on GitHub or your servers, it says who you are.<div class="term"><code>printf 'Host ssh.mailcover.de\n  IdentityFile ~/.ssh/mailcover\n  IdentitiesOnly yes\n' &gt;&gt; ~/.ssh/config</code><button type="button">Copy</button></div></li>
     <li>Start, and follow the steps. It shows a QR code for your wallet, waits for the payment, then walks you through confirming your address and your first alias.<div class="term"><code>ssh ssh.mailcover.de</code><button type="button">Copy</button></div></li>
   </ol>
   <p>Prefer single commands, for scripts or shortcuts? <code>buy 20</code>, <code>redeem &lt;voucher&gt;</code>, <code>verify</code>, <code>new you@example.com</code>, <code>off &lt;alias&gt;</code>. All of them: <code>ssh ssh.mailcover.de help</code></p>
+
+  <h2 id="password-managers">In your password manager</h2>
+  <p>Let your password manager make the alias while you sign up. An API token belongs to one confirmed address: it can create aliases to that address and nothing else. It cannot read the address, list or delete aliases.</p>
+  <ol class="steps">
+    <li>Get a token. It is shown once, so paste it into your password manager right away.<div class="term"><code>ssh ssh.mailcover.de token you@example.com</code><button type="button">Copy</button></div></li>
+    <li><b>Bitwarden</b>, and Vaultwarden, which uses the same apps: Generator, Username, Forwarded email alias. Pick the service <b>addy.io</b> and fill in:
+      <ul class="kv">
+        <li>API key: <code>your token</code></li>
+        <li>Email domain: <code>mailcover.de</code></li>
+        <li>Server URL (self-hosted): <code>https://api.mailcover.de</code></li>
+      </ul>
+      The service SimpleLogin works too, with the same token and server URL.</li>
+    <li>Click generate. A new alias lands in the username field, forwarding to your address.</li>
+  </ol>
+  <p><b>Other password managers.</b> 1Password, Proton Pass, Apple Passwords, KeePassXC and most others only work with their own alias service, or none. There, make the alias in the iPhone app, from the widget or with <code>ssh ssh.mailcover.de new you@example.com</code>, and paste it as the username.</p>
+  <p>Bitwarden tells us which website the alias is for. We throw that away unread. A token counts as one of your 5 devices: <code>keys</code> lists it, <code>revoke &lt;n&gt;</code> removes it, <code>forget</code> on the address stops it.</p>
 
   <h2>How it works</h2>
   <ul>

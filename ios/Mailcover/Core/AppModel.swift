@@ -110,6 +110,18 @@ final class AppModel {
         await perform { Server.parseDevices(try await Server.run("keys")) } ?? []
     }
 
+    /// A token for a password manager, to one confirmed address. Shown once, never stored on the phone either.
+    func newToken(for email: String) async -> String? {
+        let token: String? = await perform {
+            let text = demo ? "mct1_" + String((0..<120).map { _ in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".randomElement()! })
+                : try await Server.run("token \(email)")
+            guard let t = Server.parseToken(text) else { throw Server.Refusal(message: text) }
+            return t
+        }
+        if token != nil { await refresh() }
+        return token
+    }
+
     func revoke(_ device: Server.Device) async {
         _ = await perform { try await Server.run("revoke \(device.number)") }
         await refresh()

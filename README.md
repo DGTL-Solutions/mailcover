@@ -37,6 +37,11 @@ ssh ssh.mailcover.de help              # everything else
 
 Every alias is shown once. **Save it**: we keep no list, so we cannot show it again.
 
+On iPhone, the [app](https://apps.apple.com/app/id6849959336) does the same in a few taps, with a widget and a
+Control Center button. In **Bitwarden**, `ssh ssh.mailcover.de token you@x.com` gives an API token: pick the
+service addy.io, server URL `https://api.mailcover.de`, and the generator makes aliases
+([how](https://mailcover.de/#password-managers), [design](docs/design.md#18-api-for-password-managers)).
+
 ## Why you can trust it
 
 - **Nothing to leak.** Aliases are stored nowhere. Each alias is the key to one encrypted slot; without it the

@@ -47,7 +47,11 @@ type SSHD struct {
 	Tor     bool               // behind Tor: everyone comes from 127.0.0.1, so limits are per key
 	Boxes   *pull.Boxes        // pull mailboxes, nil = pull off
 	Apple   *appstore.Verifier // in-app purchases from the iOS app, nil = not accepted
-	syncMu  sync.Mutex
+	API     string             // base URL of the HTTPS API for password managers, empty = no tokens
+	// PerDay counts the daily limits. Shared with the other SSH listener and the API, so that the
+	// 20 new aliases a day hold for the account, whichever way it comes. nil = own counter.
+	PerDay *limits.Window
+	syncMu sync.Mutex
 
 	MaxConns, MaxPerIP int
 	NewPerMin          int // new connections per IP and minute
@@ -74,7 +78,10 @@ func (d *SSHD) init() {
 	}
 	d.conns = make(chan struct{}, d.MaxConns)
 	d.perIP = map[string]int{}
-	d.perMin, d.perHour, d.perDay = limits.NewWindow(time.Minute), limits.NewWindow(time.Hour), limits.NewWindow(24*time.Hour)
+	d.perMin, d.perHour, d.perDay = limits.NewWindow(time.Minute), limits.NewWindow(time.Hour), d.PerDay
+	if d.perDay == nil {
+		d.perDay = limits.NewWindow(24 * time.Hour)
+	}
 	c := &ssh.ServerConfig{
 		Config: ssh.Config{
 			// Set explicitly, otherwise the library also offers SHA-1 algorithms
@@ -257,6 +264,8 @@ func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, lim
 			// The note goes to stderr: stdout stays exactly the alias, so shortcuts can copy it as is
 			if f := strings.Fields(cmd); len(f) > 0 && strings.EqualFold(f[0], "new") {
 				ch.Stderr().Write([]byte(aliasNote))
+			} else if len(f) > 0 && strings.EqualFold(f[0], "token") {
+				ch.Stderr().Write([]byte(d.tokenNote()))
 			}
 		} else {
 			ch.Stderr().Write([]byte(out))
@@ -271,6 +280,15 @@ func (d *SSHD) session(ch ssh.Channel, reqs <-chan *ssh.Request, pub []byte, lim
 const aliasNote = `Save this alias somewhere safe now. We keep no list of your aliases,
 so we cannot show it to you again or find it for you.
 `
+
+// tokenNote goes to stderr below a new API token, stdout stays exactly the token.
+func (d *SSHD) tokenNote() string {
+	return `This token is shown once. It creates aliases to this one address and can do nothing else.
+Bitwarden: Generator, Username, Forwarded email alias, service addy.io,
+  API key: the token, Email domain: ` + d.Domain + `, Server URL: ` + d.API + `
+Remove it with: ssh ` + d.Host + ` keys, then revoke <n>
+`
+}
 
 func printable(s string) bool {
 	for i := 0; i < len(s); i++ {
@@ -293,7 +311,8 @@ func (d *SSHD) help() string {
   ` + h + ` status              credits, addresses, devices
   ` + h + ` forget <address>    remove a confirmed address
   ` + h + ` link [code]         add another device
-  ` + h + ` keys | revoke <n>   list or remove devices
+  ` + h + ` keys | revoke <n>   list or remove devices and tokens
+  ` + h + ` token <address>     API token for password managers (Bitwarden), see mailcover.de
   ` + h + ` version             running build
 
 Every alias and voucher is shown once. Save it: we keep no list and cannot look it up.
@@ -468,6 +487,22 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 			return "too many link codes today, try again tomorrow", 1
 		}
 		return fmt.Sprintf("On the new device, within 10 minutes:\n  ssh %s link %s", d.Host, d.Codes.NewLink(s.Acct, s.Label)), 0
+	case cmd == "token" && len(args) == 1:
+		if d.API == "" {
+			return "API tokens are not available here", 1
+		}
+		addr, ok := dkim.NormAddr(args[0])
+		if !ok || strings.HasSuffix(addr, "@"+d.Domain) {
+			return "not a valid address", 1
+		}
+		if !d.perDay.Take("token:"+string(s.Acct[:]), 5) {
+			return "5 new tokens per day, try again tomorrow", 1
+		}
+		tok, err := d.DB.NewToken(s.Acct, addr)
+		if err != nil {
+			return fail(err)
+		}
+		return tok, 0
 	case cmd == "keys" && len(args) == 0:
 		a, ok := d.DB.Account(s.Acct)
 		if !ok {
@@ -481,6 +516,8 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 			mark := ""
 			if l == s.Label {
 				mark = "  (this device)"
+			} else if a.IsToken(i + 1) {
+				mark = "  (API token)"
 			}
 			fmt.Fprintf(&b, "%d  %s%s\n", i+1, hex.EncodeToString(l[:]), mark)
 		}
