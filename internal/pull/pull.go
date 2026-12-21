@@ -82,6 +82,9 @@ type Boxes struct {
 	Quota int64 // per mailbox, 0 = pullQuota
 	Floor int64 // guaranteed per mailbox, 0 = pullFloor
 	Cap   int64 // usable for pull, 0 = disk size minus pullReserve
+	// OnStore is called with the mailbox's directory name after a mail was saved (push notifications). It must not
+	// block.
+	OnStore func(dir string)
 
 	mu    sync.Mutex
 	idx   map[string]*boxState // directory name -> state, read from disk on first access
@@ -174,6 +177,12 @@ func (b *Boxes) Sync(box string, key [32]byte, until uint32) error {
 	}
 	if err := os.MkdirAll(d, 0o700); err != nil {
 		return err
+	}
+	if st.key != key {
+		// The push registration belongs to the old key's device, which can no longer read new mail
+		if err := os.Remove(filepath.Join(d, pushFile)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	if err := writeFileAtomic(filepath.Join(d, "until"), []byte(strconv.FormatUint(uint64(until), 10))); err != nil {
 		return err
@@ -292,14 +301,108 @@ func (b *Boxes) Store(box string, msg []byte, now time.Time) error {
 	path := filepath.Join(d, hex.EncodeToString(id)+".age")
 	err = writeFileAtomic(path, ct)
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	st.inflight -= n
 	if err != nil {
 		os.Remove(path) // not safely on disk: 4xx, the sender tries again
 		st.used -= n
 		b.total -= n
 	}
+	b.mu.Unlock()
+	if err == nil && b.OnStore != nil {
+		b.OnStore(name)
+	}
 	return err
+}
+
+// pushFile holds a mailbox's push registration, sealed by the database (store.SealPush).
+const pushFile = "push"
+
+// Push is the device that is told when mail arrives: an APNs device token. Nothing about the mail goes along.
+type Push struct {
+	Token   []byte
+	Sandbox bool // development build of the app: Apple's sandbox servers
+}
+
+// MaxPushToken bounds the device token. Apple's are 32 bytes today and documented as variable length.
+const MaxPushToken = 100
+
+// SetPush registers a device for the mailbox, tied to the pull key it can read with: a new pull key silences it.
+func (b *Boxes) SetPush(box string, key [32]byte, p Push) error {
+	if len(p.Token) == 0 || len(p.Token) > MaxPushToken || key == ([32]byte{}) {
+		return errors.New("invalid push registration")
+	}
+	name := b.DB.BoxDir(box)
+	d := filepath.Join(b.Dir, name)
+	plain := make([]byte, 0, 2+32+len(p.Token))
+	flags := byte(0)
+	if p.Sandbox {
+		flags = 1
+	}
+	plain = append(append(append(plain, 1, flags), key[:]...), p.Token...)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.state(name).key != key {
+		return ErrBoxNoKey // the key changed in the meantime
+	}
+	return writeFileAtomic(filepath.Join(d, pushFile), b.DB.SealPush(name, plain))
+}
+
+// ClearPush removes the mailbox's push registration.
+func (b *Boxes) ClearPush(box string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	err := os.Remove(filepath.Join(b.Dir, b.DB.BoxDir(box), pushFile))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
+// PushFor returns the registration of a mailbox directory, if there is one for its current key and the mailbox is
+// paid.
+func (b *Boxes) PushFor(dir string, now time.Time) (Push, bool) {
+	if !validDir(dir) {
+		return Push{}, false
+	}
+	b.mu.Lock()
+	st := b.state(dir)
+	key, until := st.key, st.until
+	b.mu.Unlock()
+	if key == ([32]byte{}) || until < uint32(now.Unix()/86400) {
+		return Push{}, false
+	}
+	sealed, err := os.ReadFile(filepath.Join(b.Dir, dir, pushFile))
+	if err != nil {
+		return Push{}, false
+	}
+	plain, ok := b.DB.OpenPush(dir, sealed)
+	if !ok || len(plain) < 2+32+1 || plain[0] != 1 || [32]byte(plain[2:34]) != key {
+		return Push{}, false
+	}
+	return Push{Token: plain[34:], Sandbox: plain[1]&1 == 1}, true
+}
+
+// DropPush removes a registration Apple called unknown, unless it was replaced in the meantime.
+func (b *Boxes) DropPush(dir string, token []byte) {
+	if !validDir(dir) {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	path := filepath.Join(b.Dir, dir, pushFile)
+	sealed, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	if plain, ok := b.DB.OpenPush(dir, sealed); ok && len(plain) > 34 && string(plain[34:]) == string(token) {
+		os.Remove(path)
+	}
+}
+
+// validDir: a directory name as BoxDir makes it, so no path can leave Dir.
+func validDir(dir string) bool {
+	_, err := hex.DecodeString(dir)
+	return len(dir) == 32 && err == nil
 }
 
 // ProgressWriter writes in pieces and reports each finished piece, so the pull deadline depends on
@@ -444,7 +547,7 @@ func (b *Boxes) Sweep(now time.Time) {
 		}
 		ents, _ := os.ReadDir(d)
 		for _, e := range ents {
-			if e.Name() == "until" || e.Name() == "key" {
+			if e.Name() == "until" || e.Name() == "key" || e.Name() == pushFile {
 				continue
 			}
 			if i, err := e.Info(); err == nil && now.Sub(i.ModTime()) > PullTTL {

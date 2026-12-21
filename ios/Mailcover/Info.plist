@@ -31,6 +31,8 @@
 	<string>1</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>MailcoverAppBundle</key>
+	<string>$(MAILCOVER_BUNDLE_ID)</string>
 	<key>MailcoverAppGroup</key>
 	<string>group.$(MAILCOVER_BUNDLE_ID)</string>
 	<key>UIApplicationShortcutItems</key>

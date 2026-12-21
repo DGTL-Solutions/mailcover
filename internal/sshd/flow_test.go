@@ -84,7 +84,8 @@ func newFlow(t *testing.T) *flow {
 		"de.mailcover.app.aliases100": 100,
 		"de.mailcover.app.aliases500": 500,
 	}, false).WithRoots(f.apple.Roots)
-	d := &SSHD{DB: db, Pay: pay, Codes: codes, Domain: "mailcover.test", Host: "ssh.mailcover.test", Version: "test", Keys: keys, NewPerMin: 1000, Boxes: f.boxes, Apple: apple, API: "https://api.mailcover.test"}
+	apple.Pull = map[string]bool{"de.mailcover.app.pull1y": true}
+	d := &SSHD{Push: true, DB: db, Pay: pay, Codes: codes, Domain: "mailcover.test", Host: "ssh.mailcover.test", Version: "test", Keys: keys, NewPerMin: 1000, Boxes: f.boxes, Apple: apple, API: "https://api.mailcover.test"}
 	sl, _ := net.Listen("tcp", "127.0.0.1:0")
 	t.Cleanup(func() { sl.Close() })
 	go d.Serve(sl)

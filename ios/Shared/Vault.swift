@@ -7,11 +7,15 @@ struct Vault: Codable, Equatable {
     var aliases: [Alias] = []
     var addresses: [Address] = []
 
+    /// `forwardsTo` of a pull alias: its mail is not forwarded but kept encrypted for this phone to fetch.
+    static let pull = "Pull"
+
     struct Alias: Codable, Equatable, Identifiable, Hashable {
         var id: String { address }
         var address: String
         var label: String
         var forwardsTo: String
+        var isPull: Bool { forwardsTo == Vault.pull }
         var created: Date
     }
 

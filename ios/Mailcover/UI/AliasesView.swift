@@ -130,6 +130,8 @@ struct NewAliasView: View {
     @Environment(\.dismiss) private var dismiss
     /// From the Control Center, a widget or a quick action: make it at once, the label can follow.
     var quick = false
+    /// From the Pull tab: a pull alias.
+    var pull = false
     @State private var label = ""
     @State private var target = ""
     @State private var made: Vault.Alias?
@@ -161,7 +163,7 @@ struct NewAliasView: View {
                             Text("Only on this phone. The server never sees it.")
                         }
                     }
-                } else if model.confirmedAddresses.isEmpty {
+                } else if targets.isEmpty {
                     Section {
                         Text("Aliases forward to an address you have confirmed. Confirm yours first: it takes one email.")
                         Button("Confirm an address") { confirming = true }
@@ -172,19 +174,35 @@ struct NewAliasView: View {
                     } footer: {
                         Text("Only on this phone. The server never sees it.")
                     }
-                    Section("Forwards to") {
-                        Picker("Forwards to", selection: $target) {
-                            ForEach(model.confirmedAddresses, id: \.self) { Text($0).tag($0) }
+                    if !pull {
+                        Section {
+                            Picker("Forwards to", selection: $target) {
+                                ForEach(targets, id: \.self) { t in
+                                    if t == Vault.pull {
+                                        Label("Pull: encrypted to this iPhone", systemImage: "arrow.down.circle").tag(t)
+                                    } else {
+                                        Text(t).tag(t)
+                                    }
+                                }
+                            }
+                            .pickerStyle(.inline)
+                            .labelsHidden()
+                        } header: {
+                            Text("Forwards to")
                         }
-                        .pickerStyle(.inline)
-                        .labelsHidden()
+                    }
+                    if target == Vault.pull {
+                        Section {
+                            Text("Mail to it is not forwarded. It is encrypted on arrival and waits in the Pull tab.")
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Section {
                         LabeledContent("Credits left", value: "\(model.status.credits)")
                     }
                 }
             }
-            .navigationTitle("New alias")
+            .navigationTitle(pull ? "New pull alias" : "New alias")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -193,7 +211,7 @@ struct NewAliasView: View {
                         dismiss()
                     }
                 }
-                if made == nil && !model.confirmedAddresses.isEmpty {
+                if made == nil && !targets.isEmpty {
                     ToolbarItem(placement: .confirmationAction) {
                         if model.busy {
                             ProgressView()
@@ -206,12 +224,18 @@ struct NewAliasView: View {
                     }
                 }
             }
-            .onAppear { if target.isEmpty { target = model.confirmedAddresses.first ?? "" } }
+            .onAppear { if target.isEmpty { target = pull ? Vault.pull : targets.first ?? "" } }
             .task {
                 guard quick, made == nil, !target.isEmpty, !model.busy else { return }
                 made = await model.newAlias(to: target, label: "")
             }
             .sheet(isPresented: $confirming) { NavigationStack { ConfirmAddressView() } }
         }
+    }
+
+    /// Confirmed addresses, and pull while it is paid for.
+    private var targets: [String] {
+        if pull { return model.pullActive ? [Vault.pull] : [] }
+        return model.confirmedAddresses + (model.pullActive ? [Vault.pull] : [])
     }
 }

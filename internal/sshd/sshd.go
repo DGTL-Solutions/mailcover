@@ -48,6 +48,7 @@ type SSHD struct {
 	Boxes   *pull.Boxes        // pull mailboxes, nil = pull off
 	Apple   *appstore.Verifier // in-app purchases from the iOS app, nil = not accepted
 	API     string             // base URL of the HTTPS API for password managers, empty = no tokens
+	Push    bool               // push notifications for pull mail can be sent (APNs is set up)
 	// PerDay counts the daily limits. Shared with the other SSH listener and the API, so that the
 	// 20 new aliases a day hold for the account, whichever way it comes. nil = own counter.
 	PerDay *limits.Window
@@ -327,6 +328,7 @@ Pull, for mail that never leaves us in plain text (€30 a year, 20 aliases incl
   ` + h + ` new --pull          new alias, mail is encrypted to your key on arrival
   ` + h + ` pull | ack <id>..   fetch encrypted mail (tar of .age files), then delete it
   ` + h + ` pullkey             encrypt new pull mail to this device's key
+  ` + h + ` push <token>|off    notify the iPhone app of new pull mail (the app does this)
   mailcover sync ~/Mail     does both and decrypts into a Maildir
   Kept 72 hours at most. Needs an ed25519 key.
 `
@@ -444,6 +446,8 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 			return fail(store.ErrNoPull)
 		}
 		return fmt.Sprintf("deleted %d", d.Boxes.Ack(store.PullBox(a.ID), args)), 0
+	case cmd == "push" && (len(args) == 1 || len(args) == 2 && args[1] == "sandbox") && d.Boxes != nil:
+		return d.push(s, args)
 	case cmd == "pullkey" && len(args) == 0 && d.Boxes != nil:
 		a, err := d.DB.SetPullKey(s.Acct, s.Label, pub)
 		if err != nil {
@@ -680,6 +684,9 @@ func (d *SSHD) redeemApple(pub []byte, jws string) (string, int) {
 	if d.DB.VoucherUsed(voucher) {
 		return "this purchase was already redeemed", 1
 	}
+	if p.Pull {
+		return d.redeemApplePull(pub, voucher, now)
+	}
 	if !d.DB.CanSell(int(p.Credits)) {
 		return "sold out for now, please try again later", 1
 	}
@@ -691,6 +698,72 @@ func (d *SSHD) redeemApple(pub []byte, jws string) (string, int) {
 		return err.Error(), 1
 	}
 	return fmt.Sprintf("credits: %d", a.Credits), 0
+}
+
+// redeemApplePull adds a pull year bought through Apple, the same as a pull voucher. Refusals here are temporary
+// (full, wrong key type): the app keeps the purchase open and sends it again.
+func (d *SSHD) redeemApplePull(pub []byte, voucher string, now time.Time) (string, int) {
+	if d.Boxes == nil {
+		return "pull is not available", 1
+	}
+	if _, err := store.PullKeyOf(pub); err != nil {
+		return err.Error(), 1
+	}
+	if s, err := d.DB.Whoami(pub); err == nil {
+		a, ok := d.DB.Account(s.Acct)
+		if (!s.Has || !ok || a.PullUntil == 0) && !d.Boxes.CanSell(now) {
+			return "pull is full right now, please try again later", 1
+		}
+	}
+	if !d.DB.CanSell(pull.Credits) {
+		return "sold out for now, please try again later", 1
+	}
+	a, err := d.DB.RedeemPull(pub, voucher, pull.Credits, pull.Days, 0, now)
+	if errors.Is(err, store.ErrUsed) {
+		return "this purchase was already redeemed", 1
+	}
+	if err != nil {
+		return err.Error(), 1
+	}
+	d.syncBox(a) // if this fails, the next pull command catches up
+	return fmt.Sprintf("credits: %d\npull until %s", a.Credits, day(a.PullUntil)), 0
+}
+
+// push registers this device for notifications about new pull mail, or removes the registration. Only the device
+// that holds the pull key can read the mail, so only it can be told about it. The token is stored sealed in the
+// mailbox (pull.Boxes.SetPush) and goes when the pull key changes.
+func (d *SSHD) push(s store.Session, args []string) (string, int) {
+	if !d.Push {
+		return "push notifications are not available", 1
+	}
+	if !d.perHour.Take("push:"+string(s.Acct[:]), 20) {
+		return "too many attempts, try again in an hour", 1
+	}
+	a, ok := d.DB.Account(s.Acct)
+	if !ok || a.PullUntil == 0 {
+		return store.ErrNoPull.Error(), 1
+	}
+	box := store.PullBox(a.ID)
+	if args[0] == "off" && len(args) == 1 {
+		if err := d.Boxes.ClearPush(box); err != nil {
+			return "try again in a minute", 1
+		}
+		return "push off", 0
+	}
+	token, err := hex.DecodeString(args[0])
+	if err != nil || len(token) == 0 || len(token) > pull.MaxPushToken {
+		return "not a valid device token", 1
+	}
+	if a.PullKey == ([32]byte{}) || a.PullLabel != s.Label {
+		return "only the device that holds the pull key gets notifications. Make this one it first: ssh " + d.Host + " pullkey", 1
+	}
+	if err := d.syncBox(a); err != nil {
+		return "try again in a minute", 1
+	}
+	if err := d.Boxes.SetPush(box, a.PullKey, pull.Push{Token: token, Sandbox: len(args) == 2}); err != nil {
+		return "try again in a minute", 1
+	}
+	return "push on", 0
 }
 
 // startVerify opens a confirmation. Empty token with a text if that is not possible right now.

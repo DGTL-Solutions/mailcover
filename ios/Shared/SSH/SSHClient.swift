@@ -62,6 +62,8 @@ final class SSHClient: @unchecked Sendable {
     private var sendIV = Data()
     private var recvIV = Data()
     private var sessionID = Data()
+    /// Where stdout goes when it is streamed (pull); nil collects it in the result.
+    private var sink: FileHandle?
 
     init(endpoint: Endpoint, identity: Curve25519.Signing.PrivateKey) {
         self.endpoint = endpoint
@@ -73,10 +75,12 @@ final class SSHClient: @unchecked Sendable {
                                   using: NWParameters(tls: nil, tcp: tcp))
     }
 
-    /// Runs one command and returns its output. Gives up after `timeout` seconds.
+    /// Runs one command and returns its output. Gives up after `timeout` seconds. With `stdout`, the command's output
+    /// goes there as it arrives (any size, binary) and `SSHResult.stdout` stays empty.
     static func run(_ command: String, on endpoint: Endpoint, as identity: Curve25519.Signing.PrivateKey,
-                    timeout: TimeInterval = 30) async throws -> SSHResult {
+                    timeout: TimeInterval = 30, stdout: FileHandle? = nil) async throws -> SSHResult {
         let client = SSHClient(endpoint: endpoint, identity: identity)
+        client.sink = stdout
         defer { client.connection.cancel() }
         return try await withThrowingTaskGroup(of: SSHResult.self) { group in
             group.addTask { try await client.exec(command) }
@@ -419,7 +423,9 @@ final class SSHClient: @unchecked Sendable {
                 _ = try r.uint32()
                 if type == 95 { _ = try r.uint32() }
                 let data = try r.string()
-                if type == 94 { out += data } else { err += data }
+                if type == 94, let sink {
+                    do { try sink.write(contentsOf: data) } catch { throw SSHError.unreachable(error.localizedDescription) }
+                } else if type == 94 { out += data } else { err += data }
                 guard out.count + err.count <= 8 << 20 else { throw SSHError.protocolError("too much output") }
                 unacked += UInt32(data.count)
                 if unacked > window / 2 {

@@ -33,6 +33,7 @@ import (
 	"github.com/DGTL-Solutions/mailcover/internal/limits"
 	"github.com/DGTL-Solutions/mailcover/internal/pay"
 	"github.com/DGTL-Solutions/mailcover/internal/pull"
+	"github.com/DGTL-Solutions/mailcover/internal/push"
 	"github.com/DGTL-Solutions/mailcover/internal/relay"
 	"github.com/DGTL-Solutions/mailcover/internal/smtpd"
 	"github.com/DGTL-Solutions/mailcover/internal/sshd"
@@ -236,6 +237,10 @@ func serve(cfg config) error {
 			return err
 		}
 		boxes = &pull.Boxes{Dir: d, DB: db}
+		if c := loadPush(cfg.Data); c != nil {
+			n := &push.Notifier{Client: c, Boxes: boxes, Log: func(s string) { fmt.Fprintln(os.Stderr, "push:", s) }}
+			boxes.OnStore = n.Stored
+		}
 	}
 	srv := &smtpd.Server{
 		Boxes:    boxes,
@@ -322,7 +327,8 @@ func serve(cfg config) error {
 			if err != nil {
 				return err
 			}
-			d := &sshd.SSHD{DB: db, Pay: payments, Codes: codes, Domain: cfg.Domain, Host: cfg.SSHHost, Version: version(), Keys: keys, Tor: a.tor, Boxes: boxes, Apple: loadApple(), API: apiURL, PerDay: perDay}
+			d := &sshd.SSHD{DB: db, Pay: payments, Codes: codes, Domain: cfg.Domain, Host: cfg.SSHHost, Version: version(), Keys: keys, Tor: a.tor, Boxes: boxes, Apple: loadApple(), API: apiURL, PerDay: perDay,
+				Push: boxes != nil && boxes.OnStore != nil}
 			go func() { errc <- d.Serve(sl) }()
 		}
 	}
@@ -343,11 +349,33 @@ func loadApple() *appstore.Verifier {
 	if b == "" {
 		return nil
 	}
-	return appstore.New(b, map[string]uint32{
+	v := appstore.New(b, map[string]uint32{
 		// Unfinished purchases from older builds keep their original entitlement.
 		b + ".credits20": 20, b + ".credits100": 100,
 		b + ".aliases100": 100, b + ".aliases500": 500,
 	}, os.Getenv("MAILCOVER_APPLE_SANDBOX") == "1")
+	v.Pull = map[string]bool{b + ".pull1y": true}
+	return v
+}
+
+// loadPush: notifications for new pull mail to the iOS app, when MAILCOVER_APNS=<key ID>:<team ID> is set and the
+// APNs key from the developer account lies in apns.p8 in the data directory. A broken setting only turns push off:
+// mail keeps flowing.
+func loadPush(data string) *push.Client {
+	v, topic := os.Getenv("MAILCOVER_APNS"), os.Getenv("MAILCOVER_APPLE_BUNDLE")
+	if v == "" {
+		return nil
+	}
+	keyID, teamID, _ := strings.Cut(v, ":")
+	p8, err := os.ReadFile(filepath.Join(data, "apns.p8"))
+	if err == nil {
+		var c *push.Client
+		if c, err = push.New(p8, keyID, teamID, topic); err == nil {
+			return c
+		}
+	}
+	fmt.Fprintln(os.Stderr, "push off:", err)
+	return nil
 }
 
 // loadPay reads the payment settings from the environment. Without address and prices nothing is sold.

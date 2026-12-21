@@ -21,6 +21,17 @@ found = [b for b in call("GET", query("/bundleIds", identifier=BUNDLE_ID))["data
 bundle = found[0] if found else call("POST", "/bundleIds", {"data": {"type": "bundleIds", "attributes": {
     "identifier": BUNDLE_ID, "name": PROFILE_NAME.replace(" Development", "").replace(" App Store", ""), "platform": "IOS"}}})["data"]
 
+# Capabilities the App ID needs, e.g. CAPABILITIES=PUSH_NOTIFICATIONS. Turning one on makes Apple mark the existing
+# profiles invalid, so the profile below is made anew with it.
+wanted = [c for c in os.environ.get("CAPABILITIES", "").split(",") if c]
+if wanted:
+    have = {c["attributes"]["capabilityType"] for c in call("GET", f"/bundleIds/{bundle['id']}/bundleIdCapabilities")["data"]}
+    for capability in wanted:
+        if capability not in have:
+            call("POST", "/bundleIdCapabilities", {"data": {"type": "bundleIdCapabilities",
+                 "attributes": {"capabilityType": capability},
+                 "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bundle["id"]}}}}})
+
 # The certificate whose private key we hold, matched by serial number.
 serial = subprocess.run(["openssl", "x509", "-in", CERT_PEM, "-noout", "-serial"], capture_output=True, text=True,
                         check=True).stdout.strip().split("=")[1].lstrip("0").upper()

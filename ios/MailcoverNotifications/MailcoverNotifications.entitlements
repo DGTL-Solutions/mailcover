@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Same app group as the app: the account key (Identity), the pull mail (Inbox) and the list of aliases live there. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$(MAILCOVER_BUNDLE_ID)</string>
+	</array>
+</dict>
+</plist>

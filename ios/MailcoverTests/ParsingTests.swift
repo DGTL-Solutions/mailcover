@@ -7,7 +7,7 @@ import Testing
 struct ParsingTests {
     @Test func status() {
         let s = Server.parseStatus("credits:   19\naddresses: 1 of 3 confirmed\ndevices:   2 of 8\npull:      until 2027-12-01, 3 waiting (12 KB)")
-        #expect(s == Server.Status(credits: 19, addresses: 1, maxAddresses: 3, devices: 2, maxDevices: 8, pullUntil: "2027-12-01"))
+        #expect(s == Server.Status(credits: 19, addresses: 1, maxAddresses: 3, devices: 2, maxDevices: 8, pullUntil: "2027-12-01", pullWaiting: 3, pullKey: .otherDevice))
     }
 
     @Test func confirmation() throws {

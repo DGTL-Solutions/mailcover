@@ -146,3 +146,74 @@ func TestPullFloorAndPool(t *testing.T) {
 		t.Fatal("C's space not freed")
 	}
 }
+
+func TestPushRegistration(t *testing.T) {
+	db, _ := testutil.NewTestDB(t)
+	b := &Boxes{Dir: t.TempDir(), DB: db}
+	k, box := testutil.PullKey(), "box1"
+	now := time.Now()
+	day := uint32(now.Unix() / 86400)
+	dir := db.BoxDir(box)
+	tok := []byte("0123456789abcdef0123456789abcdef")
+	b.Sync(box, k, day)
+	if err := b.SetPush(box, testutil.PullKey(), Push{Token: tok}); err != ErrBoxNoKey {
+		t.Fatalf("other key: %v", err)
+	}
+	for _, bad := range [][]byte{nil, make([]byte, MaxPushToken+1)} {
+		if b.SetPush(box, k, Push{Token: bad}) == nil {
+			t.Fatalf("token of %d bytes accepted", len(bad))
+		}
+	}
+	if err := b.SetPush(box, k, Push{Token: tok, Sandbox: true}); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := b.PushFor(dir, now); !ok || string(p.Token) != string(tok) || !p.Sandbox {
+		t.Fatalf("%+v %v", p, ok)
+	}
+	var got []string
+	b.OnStore = func(d string) { got = append(got, d) }
+	if err := b.Store(box, []byte("hello"), now); err != nil || len(got) != 1 || got[0] != dir {
+		t.Fatalf("OnStore %v %v", got, err)
+	}
+	// The cleanup after 72 h leaves the registration alone
+	b.Sync(box, k, day+10)
+	b.Sweep(now.Add(PullTTL + time.Hour))
+	if _, ok := b.PushFor(dir, now.Add(PullTTL+time.Hour)); !ok {
+		t.Fatal("swept")
+	}
+	// Copied into another mailbox it does not open
+	other := db.BoxDir("box2")
+	b.Sync("box2", k, day)
+	data, _ := os.ReadFile(filepath.Join(b.Dir, dir, pushFile))
+	os.WriteFile(filepath.Join(b.Dir, other, pushFile), data, 0o600)
+	if _, ok := b.PushFor(other, now); ok {
+		t.Fatal("registration opened in another mailbox")
+	}
+	// Expired: silent
+	if _, ok := b.PushFor(dir, now.AddDate(0, 0, 12)); ok {
+		t.Fatal("push for an expired mailbox")
+	}
+	// Apple says gone: dropped, unless it was replaced
+	b.DropPush(dir, []byte("other"))
+	if _, ok := b.PushFor(dir, now); !ok {
+		t.Fatal("dropped a replaced token")
+	}
+	b.DropPush(dir, tok)
+	if _, ok := b.PushFor(dir, now); ok {
+		t.Fatal("not dropped")
+	}
+	// A new key removes it
+	b.SetPush(box, k, Push{Token: tok})
+	b.Sync(box, testutil.PullKey(), day)
+	if _, err := os.Stat(filepath.Join(b.Dir, dir, pushFile)); !os.IsNotExist(err) {
+		t.Fatal("push file kept after a key change")
+	}
+	for _, bad := range []string{"../x", "", dir + "/..", "zz" + dir[2:]} {
+		if _, ok := b.PushFor(bad, now); ok {
+			t.Fatalf("dir %q", bad)
+		}
+	}
+	if err := b.ClearPush(box); err != nil {
+		t.Fatal(err)
+	}
+}

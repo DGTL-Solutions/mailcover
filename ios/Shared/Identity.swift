@@ -10,7 +10,9 @@ import Security
 /// the app group moves along when the app is transferred to another developer account, and the account stays.
 enum Identity {
     private static let account = "ssh-ed25519"
-    private static let service = Bundle.main.bundleIdentifier ?? "de.mailcover.app"
+    /// The app's bundle ID, also in its extensions (MailcoverAppBundle in their Info.plist), so they find the same key.
+    private static let service = Bundle.main.object(forInfoDictionaryKey: "MailcoverAppBundle") as? String
+        ?? Bundle.main.bundleIdentifier ?? "de.mailcover.app"
     static let appGroup = Bundle.main.object(forInfoDictionaryKey: "MailcoverAppGroup") as? String
 
     /// The key, made if there is none yet.
@@ -19,6 +21,12 @@ enum Identity {
         let key = Curve25519.Signing.PrivateKey()
         try store(key.rawRepresentation)
         return key
+    }
+
+    /// The key if there is one, never a new one: for the extensions, which must not start an account of their own.
+    static func existingKey() throws -> Curve25519.Signing.PrivateKey {
+        guard let raw = read() else { throw IdentityError.missing }
+        return try Curve25519.Signing.PrivateKey(rawRepresentation: raw)
     }
 
     static var exists: Bool { read() != nil }
@@ -73,10 +81,12 @@ enum Identity {
 
 enum IdentityError: LocalizedError {
     case keychain(OSStatus)
+    case missing
 
     var errorDescription: String? {
         switch self {
         case .keychain(let status): "The key could not be saved in the keychain (\(status))."
+        case .missing: "This device has no key yet."
         }
     }
 }
