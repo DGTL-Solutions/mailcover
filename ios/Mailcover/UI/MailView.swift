@@ -69,6 +69,7 @@ struct MailView: View {
         } message: {
             Text("It is already gone from the server. This can't be undone.")
         }
+        .onDisappear { AttachmentFile.clear() }
         .task {
             mail = PullModel.shared.open(item)
             loaded = true
@@ -132,9 +133,13 @@ private struct MailHeaderStyle: LabeledContentStyle {
 struct AttachmentFile: Transferable {
     var attachment: Mail.Attachment
 
+    /// Decrypted copies for the share sheet; emptied when the mail is closed and at launch.
+    static let folder = URL.temporaryDirectory.appending(path: "attachments", directoryHint: .isDirectory)
+    static func clear() { try? FileManager.default.removeItem(at: folder) }
+
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(exportedContentType: .data) { file in
-            let dir = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            let dir = AttachmentFile.folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let name = file.attachment.name.replacingOccurrences(of: "/", with: "_")
             let url = dir.appending(path: name.isEmpty ? "attachment" : name)
@@ -159,6 +164,7 @@ private struct HTMLView: UIViewRepresentable {
         view.isOpaque = false
         view.backgroundColor = .clear
         view.scrollView.isScrollEnabled = true
+        view.allowsLinkPreview = false // a preview would load the page
         context.coordinator.view = view
         // Blocks every request a mail could make, in addition to the policy in the page
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "mailcover.block-all",
@@ -177,6 +183,7 @@ private struct HTMLView: UIViewRepresentable {
     static func page(_ html: String) -> String {
         """
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:">
+        <meta http-equiv="x-dns-prefetch-control" content="off">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="color-scheme" content="light only">
         <style>body{margin:0;font:-apple-system-body;-webkit-text-size-adjust:100%;word-wrap:break-word;background:#fff}img{max-width:100%;height:auto}</style>

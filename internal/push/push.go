@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"sync"
 	"time"
@@ -144,7 +145,12 @@ func (c *Client) Send(ctx context.Context, p pull.Push) error {
 	req.Header.Set("content-type", "application/json")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return err
+		// A *url.Error names the URL, and with it the device token: keep only the cause
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return fmt.Errorf("apns: %w", err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))

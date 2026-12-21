@@ -237,3 +237,13 @@ func TestNotifier(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// A failed connection must not put the device token into the log.
+func TestSendErrorHidesToken(t *testing.T) {
+	c, _ := newFake(t)
+	c.Production = "https://127.0.0.1:1"
+	err := c.Send(context.Background(), pull.Push{Token: []byte{0xde, 0xad, 0xbe, 0xef}})
+	if err == nil || strings.Contains(err.Error(), "deadbeef") {
+		t.Fatalf("%v", err)
+	}
+}

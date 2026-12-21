@@ -38,8 +38,14 @@ final class PullModel {
         guard !model.demo, model.pullActive, model.status.pullKey == .thisDevice, !fetching else { return }
         fetching = true
         defer { fetching = false }
+        // iOS ends an app that sits in the background holding a lock in the shared folder: ask for time, and stop the
+        // fetch cleanly (saved mail stays, the rest comes next time) when it runs out.
+        let work = Task { try await Inbox.shared.sync(key: Identity.existingKey(), timeout: 600) }
+        let background = UIApplication.shared.beginBackgroundTask(withName: "pull") { work.cancel() }
+        defer { UIApplication.shared.endBackgroundTask(background) }
         do {
-            _ = try await Inbox.shared.sync(key: Identity.key(), timeout: 600)
+            _ = try await work.value
+        } catch is CancellationError {
         } catch Inbox.SyncError.busy {
             // The notification extension is at it: its result shows up with the reload
         } catch {

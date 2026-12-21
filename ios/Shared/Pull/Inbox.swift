@@ -41,9 +41,13 @@ struct Inbox {
 
     /// Newest first.
     func items() -> [Item] {
-        guard let data = try? Data(contentsOf: indexFile),
-              let list = try? JSONDecoder.vault.decode([Item].self, from: data) else { return [] }
-        return list.sorted { $0.received > $1.received }
+        ((try? storedItems()) ?? []).sorted { $0.received > $1.received }
+    }
+
+    /// The index as written. Throws if it exists but can't be read, so a write never replaces it with less.
+    private func storedItems() throws -> [Item] {
+        guard FileManager.default.fileExists(atPath: indexFile.path) else { return [] }
+        return try JSONDecoder.vault.decode([Item].self, from: Data(contentsOf: indexFile))
     }
 
     private func save(_ items: [Item]) throws {
@@ -54,7 +58,7 @@ struct Inbox {
 
     func markRead(_ id: String) {
         try? locked {
-            var list = items()
+            var list = try storedItems()
             guard let i = list.firstIndex(where: { $0.id == id }), !list[i].read else { return }
             list[i].read = true
             try save(list)
@@ -64,7 +68,7 @@ struct Inbox {
     func delete(_ ids: Set<String>) {
         try? locked {
             for id in ids { try? FileManager.default.removeItem(at: file(id)) }
-            try save(items().filter { !ids.contains($0.id) })
+            try save(try storedItems().filter { !ids.contains($0.id) })
         }
     }
 
@@ -112,6 +116,9 @@ struct Inbox {
         var tar = TarReader(reader)
         do {
             try tar.forEach { entry, read in
+                // Out of time (the extension's 30 seconds, the app going to the background): stop cleanly, what is
+                // saved so far is acknowledged below
+                if Task.isCancelled { throw CancellationError() }
                 guard entry.name.hasSuffix(".age") else { return }
                 let id = String(entry.name.dropLast(4))
                 guard id.count == 32, id.allSatisfy(\.isHexDigit) else { return }
@@ -131,25 +138,31 @@ struct Inbox {
                     return
                 }
                 try? FileManager.default.removeItem(at: sealed)
+                // A file left by a fetch that was stopped before it got into the index: this copy replaces it
+                try? FileManager.default.removeItem(at: file(id))
                 try FileManager.default.moveItem(at: tmp, to: file(id))
                 try (file(id) as NSURL).setResourceValue(URLFileProtection.completeUntilFirstUserAuthentication, forKey: .fileProtectionKey)
                 let head = try Self.head(of: file(id))
                 let mail = Mail.parseHeaders(head)
                 let size = (try? FileManager.default.attributesOfItem(atPath: file(id).path)[.size] as? Int) ?? 0
-                fresh.append(Item(id: id, received: entry.modified, from: mail.from, subject: mail.subject,
-                                  alias: mail.alias ?? "", size: size))
+                let item = Item(id: id, received: entry.modified, from: mail.from, subject: mail.subject,
+                                alias: mail.alias ?? "", size: size)
+                // Into the index at once: whatever stops this fetch, nothing decrypted is lost or hidden
+                try locked {
+                    let list = try storedItems()
+                    if !list.contains(where: { $0.id == id }) { try save(list + [item]) }
+                }
+                fresh.append(item)
                 known.insert(id)
                 done.append(id)
             }
         } catch TarError.truncated {
             // Cut off by the timeout: keep what is complete
-        }
-        if !fresh.isEmpty {
-            try locked { try save(items() + fresh) }
+        } catch is CancellationError {
         }
         // Only now, with everything on disk, delete on the server. A failure here only means it comes again.
         for batch in stride(from: 0, to: done.count, by: 64).map({ Array(done[$0..<min($0 + 64, done.count)]) }) {
-            _ = try? await SSHClient.run("ack " + batch.joined(separator: " "), on: Server.endpoint, as: key, timeout: 20)
+            _ = try? await SSHClient.run("ack " + batch.joined(separator: " "), on: Server.endpoint, as: key, timeout: 8)
         }
         return fresh.sorted { $0.received > $1.received }
     }

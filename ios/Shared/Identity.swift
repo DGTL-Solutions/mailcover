@@ -23,6 +23,12 @@ enum Identity {
         return key
     }
 
+    /// The key if there is one, never a new one: for the extensions, which must not start an account of their own.
+    static func existingKey() throws -> Curve25519.Signing.PrivateKey {
+        guard let raw = read() else { throw IdentityError.missing }
+        return try Curve25519.Signing.PrivateKey(rawRepresentation: raw)
+    }
+
     static var exists: Bool { read() != nil }
 
     /// Forgets the key. The account stays on the server for the other devices, if any.
@@ -75,10 +81,12 @@ enum Identity {
 
 enum IdentityError: LocalizedError {
     case keychain(OSStatus)
+    case missing
 
     var errorDescription: String? {
         switch self {
         case .keychain(let status): "The key could not be saved in the keychain (\(status))."
+        case .missing: "This device has no key yet."
         }
     }
 }
