@@ -44,8 +44,19 @@
   .term button:hover { background: #3a3a42; }
   .store { display: inline-block; margin: 4px 0 8px; line-height: 0; }
   .store img { height: 44px; width: auto; }
-  .kv { margin: 6px 0 0; padding: 0; list-style: none; }
-  .kv li { margin: 2px 0; }
+  .kv { margin: 6px 0 8px; padding: 0; list-style: none; }
+  .kv li { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid color-mix(in srgb, CanvasText 10%, Canvas); padding: 4px 0; }
+  .price { display: grid; grid-template-columns: max-content max-content 1fr; gap: 4px 24px; align-items: baseline; margin-bottom: 8px; color: var(--dim); }
+  .price b { font-size: 20px; }
+  .dim { color: var(--dim); }
+  details { border-top: 1px solid color-mix(in srgb, CanvasText 12%, Canvas); padding: 14px 0; }
+  details:last-of-type { border-bottom: 1px solid color-mix(in srgb, CanvasText 12%, Canvas); }
+  h2 + details, .steps + details { margin-top: 40px; }
+  summary { cursor: pointer; font-weight: 600; list-style: none; display: flex; justify-content: space-between; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; color: var(--dim); font-weight: 400; }
+  details[open] summary::after { content: "–"; }
+  details > :not(summary) { margin-top: 10px; }
   @media (max-width: 480px) { .steps { padding-left: 16px; } .term { padding-left: 10px; gap: 8px; } .term code { font-size: 12.5px; white-space: normal; } }
 </style>
 </head>
@@ -63,92 +74,68 @@
 
   <h2>We don't know</h2>
   <ul>
-    <li><b>Who you are.</b> No account, no password, no name. Your SSH key is your login. Over Tor, not even your IP.</li>
-    <li><b>Where your mail goes.</b> No address is stored in plain text.</li>
-    <li><b>What you receive.</b> No logs, no database, no copies.</li>
+    <li><b>Who you are.</b> No name, no password. Your SSH key is your account.</li>
+    <li><b>Where your mail goes.</b> Your address is stored only encrypted, with a key we don't have.</li>
+    <li><b>What you receive.</b> No logs, no copies. Mail passes through memory in seconds.</li>
     <li><b>Who paid.</b> Monero vouchers, never linked to your account.</li>
   </ul>
-
-  <h2>What we can't hide</h2>
-  <p>To forward a mail, the server has to read where it goes. That is true for every forwarding service. The mail sits in memory only while it is being forwarded, usually a few seconds, and is never written to disk. Then it is gone.</p>
-  <p>Mail is processed entirely in memory. Message contents are never written to disk. Our infrastructure is built on an immutable operating system with no persistent application logs.</p>
-  <p>Paying in the iPhone app goes through Apple. Apple knows that you bought credits. We only get Apple's signed receipt, never your Apple ID.</p>
-  <p>Still not convinced? <a href="#pull">Try mailcover pull.</a></p>
-
-  <h2>Don't trust us</h2>
-  <ul>
-    <li><b>Read the code.</b> Public under AGPL on <a href="https://github.com/DGTL-Solutions/mailcover">GitHub</a>.</li>
-    <li><b>Check what runs.</b> Every release builds byte for byte the same, and its hash goes into a public log.</li>
-    <li><b>Hide your IP.</b> Reachable over <a href="#tor">Tor</a>.</li>
-    <li><b>Run it yourself.</b> One Go program, one data file.</li>
-  </ul>
+  <p>What we can't hide: while a mail is forwarded, the server sees where it goes. Every forwarding service does. Want even that gone? <a href="#pull">Pull</a>.</p>
 
   <h2>Pricing</h2>
-  <p><b>iPhone app</b> · 100 aliases for €7.49 or 500 for €14.99 in Germany. Apple shows your local price before you buy.</p>
-  <p><b>Monero</b> · 100 aliases for €6.49 or 500 for €12.99. Save €1 or €2 compared with the German App Store. Network fees are extra.</p>
-  <p>Pay once. Credits never expire. You can create up to 20 aliases per day across all your devices.</p>
+  <div class="price">
+    <span>100 aliases</span><b>€6.49</b><span class="dim">€7.49 in the app</span>
+    <span>500 aliases</span><b>€12.99</b><span class="dim">€14.99 in the app</span>
+  </div>
+  <p>Paid once in Monero, or through Apple in the iPhone app. Credits never expire.</p>
 
   <h2>Get started</h2>
-  <p><b>On iPhone.</b> The app does it all in a few taps: pay, confirm your address, new alias. Make one from the home screen widget, from Control Center or with a long press on the icon.</p>
   <a class="store" href="https://apps.apple.com/app/id6849959336"><img src="/app-store.svg" alt="Download on the App Store" width="132" height="44"></a>
-  <p><b>On a computer.</b> All you need is SSH.</p>
+  <p>Or on any computer, with SSH:</p>
   <ol class="steps">
-    <li>Make a key just for mailcover<div class="term"><code>ssh-keygen -t ed25519 -f ~/.ssh/mailcover</code><button type="button">Copy</button></div></li>
-    <li>Use only that key here. Otherwise SSH logs in with your usual key, and if that key is also on GitHub or your servers, it says who you are.<div class="term"><code>printf 'Host ssh.mailcover.de\n  IdentityFile ~/.ssh/mailcover\n  IdentitiesOnly yes\n' &gt;&gt; ~/.ssh/config</code><button type="button">Copy</button></div></li>
-    <li>Start, and follow the steps. It shows a QR code for your wallet, waits for the payment, then walks you through confirming your address and your first alias.<div class="term"><code>ssh ssh.mailcover.de</code><button type="button">Copy</button></div></li>
-  </ol>
-  <p>Prefer single commands, for scripts or shortcuts? <code>buy 100</code>, <code>redeem &lt;voucher&gt;</code>, <code>verify</code>, <code>new you@example.com</code>, <code>off &lt;alias&gt;</code>. All of them: <code>ssh ssh.mailcover.de help</code></p>
-
-  <h2 id="password-managers">In your password manager</h2>
-  <p>Let your password manager make the alias while you sign up. An API token belongs to one confirmed address: it can create aliases to that address and nothing else. It cannot read the address, list or delete aliases.</p>
-  <ol class="steps">
-    <li>Get a token. It is shown once, so paste it into your password manager right away.<div class="term"><code>ssh ssh.mailcover.de token you@example.com</code><button type="button">Copy</button></div></li>
-    <li><b>Bitwarden</b> browser extension, desktop or mobile app, also with Vaultwarden: Generator, Username, Forwarded email alias. Pick the service <b>addy.io</b> and fill in:
-      <ul class="kv">
-        <li>API key: <code>your token</code></li>
-        <li>Email domain: <code>mailcover.de</code></li>
-        <li>Server URL (self-hosted): <code>https://api.mailcover.de</code></li>
-      </ul>
-      The service SimpleLogin works too, with the same token and server URL. Not in the web vault at vault.bitwarden.com: it only lets your browser talk to addy.io itself.</li>
-    <li>Click generate. A new alias lands in the username field, forwarding to your address.</li>
-  </ol>
-  <p><b>Other password managers.</b> 1Password, Proton Pass, Apple Passwords, KeePassXC and most others only work with their own alias service, or none. There, make the alias in the iPhone app, from the widget or with <code>ssh ssh.mailcover.de new you@example.com</code>, and paste it as the username.</p>
-  <p>Bitwarden tells us which website the alias is for. We throw that away unread. A token counts as one of your 5 devices: <code>keys</code> lists it, <code>revoke &lt;n&gt;</code> removes it. In the iPhone app: Account, Password manager.</p>
-
-  <h2>How it works</h2>
-  <ul>
-    <li><b>The alias is the key.</b> Each alias is 26 random characters. Its hash picks a slot in one file, and the slot holds your address, encrypted with a key that comes from the alias itself. There is no list of aliases. Without the alias, a slot is random noise, to us too.</li>
-    <li><b>Mail opens one slot.</b> When mail arrives, the address on it opens exactly that slot. The server decrypts your address, hands the mail to your provider over TLS and forgets both.</li>
-    <li><b>Nothing waits on disk.</b> We accept a mail only once your provider has taken it. There is no queue. If your provider is down, the sender retries.</li>
-    <li><b>Your key, not your name.</b> Your account is your SSH public key. Your own address is stored only as a slow, salted hash: enough to check it is yours, not enough to read it.</li>
-    <li><b>Payment stays apart.</b> A voucher is paid in Monero and then redeemed. We see that a voucher was paid, not by whom, and the voucher keeps no link to your account.</li>
-    <li><b>Off means off.</b> Deleting an alias overwrites its slot. From then on, mail to it bounces.</li>
-    <li><b>Backups forget too.</b> Once a day the server is backed up, encrypted, and kept for a week. After that, a deleted alias is gone from backups as well.</li>
-  </ul>
-
-  <h2 id="pull">Still not convinced? Try mailcover pull</h2>
-  <p>Forwarding means we read where your mail goes, for a few seconds. With pull there is nowhere to go: you give us no address at all.</p>
-  <ul>
-    <li><b>Locked on arrival.</b> Mail to a pull alias is encrypted to your SSH key the moment it arrives, in memory. Only then does it touch disk, as ciphertext we cannot open.</li>
-    <li><b>You fetch it.</b> Your computer pulls the encrypted mail over SSH, decrypts it locally and drops it into a Maildir. Then it is deleted on our side.</li>
-    <li><b>Gone after 72 hours.</b> Fetched or not. Pull mail is kept out of backups.</li>
-    <li><b>Plain age.</b> Every mail is a standard age file. You don't need our program to read it: <code>age -d -i ~/.ssh/mailcover</code> does.</li>
-  </ul>
-  <p><b>€30</b> a year, 20 aliases included. Needs an ed25519 key.</p>
-  <ol class="steps">
-    <li>Buy a year of pull<div class="term"><code>ssh ssh.mailcover.de buy pull</code><button type="button">Copy</button></div></li>
-    <li>Redeem it<div class="term"><code>ssh ssh.mailcover.de redeem &lt;voucher&gt;</code><button type="button">Copy</button></div></li>
-    <li>Create a pull alias<div class="term"><code>ssh ssh.mailcover.de new --pull</code><button type="button">Copy</button></div></li>
-    <li>Fetch and decrypt<div class="term"><code>mailcover sync ~/Mail</code><button type="button">Copy</button></div></li>
+    <li>A key just for mailcover<div class="term"><code>ssh-keygen -t ed25519 -f ~/.ssh/mailcover</code><button type="button">Copy</button></div></li>
+    <li>Use only that key here<div class="term"><code>printf 'Host ssh.mailcover.de\n  IdentityFile ~/.ssh/mailcover\n  IdentitiesOnly yes\n' &gt;&gt; ~/.ssh/config</code><button type="button">Copy</button></div></li>
+    <li>Start and follow the steps<div class="term"><code>ssh ssh.mailcover.de</code><button type="button">Copy</button></div></li>
   </ol>
 
-  <h2 id="tor">Over Tor</h2>
-  <p>The same service, without your IP. Start Tor (or the Tor Browser, then use port 9150) and add this host:</p>
-  <ol class="steps">
-    <li>Add the onion host<div class="term"><code>printf 'Host mailcover-tor\n  HostName lzo3eibi7kj3y7ik3jdwr3i7amgvfxc3rxpbwngmwnevqoiq4grrflid.onion\n  ProxyCommand nc -X 5 -x 127.0.0.1:9050 %%h %%p\n  IdentityFile ~/.ssh/mailcover\n  IdentitiesOnly yes\n' &gt;&gt; ~/.ssh/config</code><button type="button">Copy</button></div></li>
-    <li>Use it like the normal host<div class="term"><code>ssh mailcover-tor status</code><button type="button">Copy</button></div></li>
-  </ol>
-  <p>Onion address: <code style="word-break:break-all">lzo3eibi7kj3y7ik3jdwr3i7amgvfxc3rxpbwngmwnevqoiq4grrflid.onion</code></p>
+  <details id="password-managers">
+    <summary>In Bitwarden</summary>
+    <p>Bitwarden makes the alias while you sign up. In the app: Account › Password manager. Or:</p>
+    <div class="term"><code>ssh ssh.mailcover.de token you@example.com</code><button type="button">Copy</button></div>
+    <p>Generator › Username › Forwarded email alias, service <b>addy.io</b>:</p>
+    <ul class="kv">
+      <li>API key <code>your token</code></li>
+      <li>Email domain <code>mailcover.de</code></li>
+      <li>Server URL <code>https://api.mailcover.de</code></li>
+    </ul>
+    <p>The token only makes aliases to its one address. Shown once, removed like a device. Works in the extension, desktop and mobile apps, not in the web vault. Other password managers: make the alias in the app and paste it.</p>
+  </details>
+
+  <details id="pull">
+    <summary>Pull: no address at all</summary>
+    <p>Mail to a pull alias is encrypted to your SSH key on arrival. You fetch it, we delete it, at the latest after 72 hours. Plain <code>age</code> files. €30 a year, 20 aliases included.</p>
+    <div class="term"><code>ssh ssh.mailcover.de buy pull</code><button type="button">Copy</button></div>
+    <div class="term"><code>ssh ssh.mailcover.de new --pull</code><button type="button">Copy</button></div>
+    <div class="term"><code>mailcover sync ~/Mail</code><button type="button">Copy</button></div>
+  </details>
+
+  <details id="tor">
+    <summary>Over Tor</summary>
+    <p>The same service, without your IP. With Tor running:</p>
+    <div class="term"><code>printf 'Host mailcover-tor\n  HostName lzo3eibi7kj3y7ik3jdwr3i7amgvfxc3rxpbwngmwnevqoiq4grrflid.onion\n  ProxyCommand nc -X 5 -x 127.0.0.1:9050 %%h %%p\n  IdentityFile ~/.ssh/mailcover\n  IdentitiesOnly yes\n' &gt;&gt; ~/.ssh/config</code><button type="button">Copy</button></div>
+    <p>Then use <code>mailcover-tor</code> instead of <code>ssh.mailcover.de</code>.</p>
+  </details>
+
+  <details>
+    <summary>How it works</summary>
+    <ul>
+      <li><b>The alias is the key.</b> Your address sits in one slot of one file, encrypted with a key derived from the alias. No list of aliases exists.</li>
+      <li><b>Nothing waits on disk.</b> A mail is accepted only once your provider has taken it. No queue.</li>
+      <li><b>Off means off.</b> Deleting overwrites the slot. Encrypted backups forget it within a week.</li>
+    </ul>
+  </details>
+
+  <h2>Don't trust us</h2>
+  <p><a href="https://github.com/DGTL-Solutions/mailcover">Read the code</a>, rebuild any release byte for byte, or run it yourself. One Go program, one data file.</p>
 
   <footer><a href="/impressum">Impressum</a> · <a href="/datenschutz">Datenschutz</a> · <a href="/agb">AGB</a></footer>
 </main>
@@ -198,6 +185,14 @@ function roll() {
   }, 45);
 }
 if (!matchMedia("(prefers-reduced-motion: reduce)").matches) roll();
+
+// A link to #pull, #tor or #password-managers opens that section
+function openHash() {
+  const d = location.hash && document.getElementById(location.hash.slice(1));
+  if (d && d.tagName === "DETAILS") d.open = true;
+}
+addEventListener("hashchange", openHash);
+openHash();
 
 for (const b of document.querySelectorAll(".term button")) {
   b.addEventListener("click", async () => {
