@@ -26,6 +26,12 @@ final class AppModel {
     }
     /// The last thing that went wrong, shown as an alert.
     var problem: String?
+
+    /// Shows an error. A cancelled task is no error: SwiftUI cancels a view's work when the view changes or goes away.
+    func report(_ error: Error) {
+        if error is CancellationError { return }
+        problem = error.localizedDescription
+    }
     var busy = false
 
     init(vault: Vault = .load()) {
@@ -77,7 +83,7 @@ final class AppModel {
             setPhase(.welcome)
         } catch {
             if phase == .starting { setPhase(.welcome) }
-            problem = error.localizedDescription
+            report(error)
         }
     }
 
@@ -210,7 +216,7 @@ final class AppModel {
         } catch let r as Server.Refusal where r.unknownAlias {
             // Gone already: drop it here too.
         } catch {
-            problem = error.localizedDescription
+            report(error)
             return
         }
         vault.aliases.removeAll { $0.address == alias.address }
@@ -238,7 +244,7 @@ final class AppModel {
         do {
             return try await body()
         } catch {
-            problem = error.localizedDescription
+            report(error)
             return nil
         }
     }

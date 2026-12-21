@@ -49,7 +49,7 @@ final class PullModel {
         } catch Inbox.SyncError.busy {
             // The notification extension is at it: its result shows up with the reload
         } catch {
-            model.problem = error.localizedDescription
+            model.report(error)
         }
         reload(model)
         await model.refresh()
@@ -78,7 +78,7 @@ final class PullModel {
         do {
             _ = try await Server.run("pullkey")
         } catch {
-            model.problem = error.localizedDescription
+            model.report(error)
             return
         }
         await model.refresh()
@@ -106,7 +106,7 @@ final class PullModel {
             PullSettings.notify = false
             sent = nil
             guard !model.demo else { return }
-            do { _ = try await Server.run("push off") } catch { model.problem = error.localizedDescription }
+            do { _ = try await Server.run("push off") } catch { model.report(error) }
         }
     }
 
@@ -136,7 +136,7 @@ final class PullModel {
             _ = try await Server.run(command)
             sent = command
         } catch {
-            model.problem = error.localizedDescription
+            model.report(error)
         }
     }
 

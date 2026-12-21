@@ -97,7 +97,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        Task { @MainActor in Self.model?.problem = error.localizedDescription }
+        Task { @MainActor in Self.model?.report(error) }
     }
 
     /// In the app: show it, and the inbox already has the mail (the extension fetched it).

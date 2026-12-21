@@ -50,7 +50,7 @@ final class Store {
             default: break
             }
         } catch {
-            model.problem = error.localizedDescription
+            model.report(error)
         }
     }
 
@@ -65,6 +65,8 @@ final class Store {
         } catch let refusal as Server.Refusal {
             if Self.final(refusal.message) { await transaction.finish() }
             model.problem = refusal.errorDescription
+        } catch is CancellationError {
+            // The purchase stays open and is sent again at the next launch.
         } catch {
             // Offline or the server is busy: the purchase stays open and is sent again later.
             model.problem = "Your purchase is safe and will be added as soon as mailcover can be reached. (\(error.localizedDescription))"
