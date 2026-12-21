@@ -26,12 +26,12 @@ mail address, statistics, logs, spam filters with content inspection.
 | Disk | No full disk encryption (too cumbersome to operate). The protection lies in the files themselves |
 | Payment | Monero via vouchers, one-time payment, no subscription |
 | Monero | 100 aliases €6.49, 500 aliases €12.99. Pull remains fixed in XMR. |
-| Apple (Germany) | 100 aliases 7.49 €, 500 aliases 14.99 €. Older transactions retain their original credit amounts. |
+| Apple (Germany) | 100 aliases 7.49 €, 500 aliases 14.99 €, a pull year 34.99 € (non-renewing subscription). Older transactions retain their original credit amounts. |
 | Credit | One point per alias created, deleting refunds nothing |
 | Confirmation | The user sends a mail to mailcover, checked via DKIM. mailcover never sends mails of its own |
 | Targets | An alias forwards only to a confirmed address of its account, at most 3 per account |
 | Monero | Two view-only wallets on two independent third-party nodes, rootless Podman containers in the VM. A payment counts only if both see it. No own node |
-| Pull | Optional: mails to pull aliases are not forwarded, but encrypted on receipt to the Ed25519 key (age) and held for 72 h for pickup. 30 € per year, 20 aliases included, without a target address. Section 17 |
+| Pull | Optional: mails to pull aliases are not forwarded, but encrypted on receipt to the Ed25519 key (age) and held for 72 h for pickup. 30 € per year, 20 aliases included, without a target address. In the iOS app with opt-in notifications over APNs that carry no content. Section 17 |
 | API | Optional HTTPS endpoint `api.mailcover.de:443` for password managers, in the request formats of addy.io and SimpleLogin. A token per confirmed address, which is a device of its account. Certificate from Let's Encrypt over TLS-ALPN-01, on the VM, not behind Cloudflare. Section 18 |
 | Dependencies | Go standard library and `golang.org/x/crypto`. Nothing else in the Go code |
 
@@ -533,6 +533,7 @@ Each phase: tests, `go vet`, staticcheck, govulncheck, race detector.
 | API: the token told the length of its address; a revoke during Argon2id did not stop the request | padded to one length; token checked again in the transaction |
 | API: refused requests used up the 20 aliases a day; the lockout after wrong tokens hit whole NATs | only made aliases count, separate 60 a day; lockout at 200 |
 | API: Bitwarden showed errors twice and the web vault cannot reach other servers | one error field per format; documented which Bitwarden apps work |
+| Pull push: a token stored in the clear on the pull disk would link a mailbox to an Apple device | sealed with a key from the database key, bound to the mailbox directory and the pull key |
 
 ## 17. Pull
 
@@ -592,6 +593,30 @@ It also works raw without our program: `ssh … pull` returns a tar with `<id>.a
 their arrival time, and that an account fetches at a certain time. Anyone who has the disk sees in the directory
 the public pull key; with the public SSH key of a suspect they can thus check
 whether that person's mailbox is among them. Content, sender and subject they do not see.
+
+**In the iOS app.** A Pull tab: buy a year (Apple, non-renewing subscription `<bundle ID>.pull1y`, 34.99 €), make pull
+aliases, read the mail. The phone's key is Ed25519, so it can be the pull key. The app runs `pull` itself, decrypts
+with its own age implementation (CryptoKit, tested against files written by `internal/agecrypt`), stores the mail in
+the app group (excluded from backups, protection until first unlock) and sends `ack` only after the file is on disk.
+Only the device that holds the pull key fetches: another device would take mail off the server it cannot open.
+HTML mail is shown with JavaScript off and every request blocked, so tracking pixels and remote images never load.
+
+**Notifications (opt-in).** The app sends `push <device token>` (`sandbox` for builds from Xcode). Only the device
+that holds the pull key may register. The token is stored as a file `push` in the mailbox directory, sealed with
+XChaCha20-Poly1305 under a key derived from the database key, the directory name as associated data, together with
+the pull key it was registered for. A new pull key (`pullkey`, `revoke`) deletes it; `push off`, expiry and Apple's
+"unregistered" do too. When a mail is stored, the server sends Apple one fixed payload, `{"aps":{"alert":{"title":
+"mailcover","body":"New mail"},"mutable-content":1}}`, at most one per mailbox every 10 seconds (a mail inside the
+window is announced at its end), collapse ID `pull`, expiry 24 h. Nothing about the mail goes along. On the phone a
+notification service extension fetches and decrypts the waiting mail within its 30 seconds and, if the person chose
+so, puts sender and subject into the notification; otherwise it stays "New mail". The APNs key (.p8) lies in the data
+directory, set up in docs/operations.md. Without it the server runs without push.
+
+What notifications add for an observer: Apple learns that our server woke a device at a time, and holds the device's
+token, which Apple can tie to an Apple ID. With Apple's records and a subpoena, the arrival times of one person's
+pull mail could be linked to that person. Whoever has the pull disk and the database key also gets the token. That
+is the price of an immediate notification, which is why it is off until the person turns it on, and why the payload
+carries nothing.
 
 **Later:** IMAP server in the client (`mailcover sync --imap`), so that mail programs read directly. Until then:
 Maildir, which mutt, aerc, neomutt and Dovecot read locally.

@@ -39,7 +39,8 @@ final class AppModel {
 
     #if DEBUG
     /// Launched with -demo (screenshots, UI checks): a made-up account, nothing goes to the server or to disk.
-    let demo = ProcessInfo.processInfo.arguments.contains("-demo")
+    let demo = AppModel.isDemo
+    nonisolated static let isDemo = ProcessInfo.processInfo.arguments.contains("-demo")
 
     private func showDemo() {
         if ProcessInfo.processInfo.arguments.contains("-welcome") {
@@ -53,6 +54,12 @@ final class AppModel {
             .init(address: "w7ra3fkq2zmx5dpt6ch4nly2vb@mailcover.de", label: "Train tickets", forwardsTo: "me@example.com", created: .now - 30 * day),
         ], addresses: [.init(email: "me@example.com", confirmed: true, requested: .now - 30 * day)])
         status = Server.Status(credits: 17, addresses: 1, devices: 2)
+        if ProcessInfo.processInfo.arguments.contains("-pull") {
+            status.pullUntil = "2027-12-21"
+            status.pullKey = .thisDevice
+            vault.aliases.insert(.init(address: "p7kq2x4mdw3lt6zn5vbh7rca2j@mailcover.de", label: "Bank", forwardsTo: Vault.pull,
+                                       created: .now - 5 * day), at: 1)
+        }
         phase = .ready
     }
     #else
@@ -175,11 +182,14 @@ final class AppModel {
 
     // MARK: Aliases
 
-    /// Makes an alias, writes it down and copies it.
+    /// Pull is paid for: pull aliases can be made and mail can be fetched.
+    var pullActive: Bool { Server.pullActive(status) }
+
+    /// Makes an alias, writes it down and copies it. `Vault.pull` as the target makes a pull alias.
     func newAlias(to email: String, label: String) async -> Vault.Alias? {
         let alias: Vault.Alias? = await perform {
             let text = demo ? String((0..<26).map { _ in "abcdefghijklmnopqrstuvwxyz234567".randomElement()! }) + "@mailcover.de"
-                : try await Server.run("new \(email)")
+                : try await Server.run(email == Vault.pull ? "new --pull" : "new \(email)")
             guard let address = Server.parseAlias(text) else { throw Server.Refusal(message: text) }
             let a = Vault.Alias(address: address, label: label.trimmingCharacters(in: .whitespacesAndNewlines),
                                 forwardsTo: email, created: .now)

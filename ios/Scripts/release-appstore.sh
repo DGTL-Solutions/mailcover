@@ -26,9 +26,11 @@ OUT=.build/AppStore
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-echo "App Store profiles for $BUNDLE_ID and its widgets (team $TEAM) …"
-python3 Scripts/asc_profile.py "$ASC_KEY_ID" "$ASC_ISSUER_ID" "$KEY_PATH" "$BUNDLE_ID" "$DIST_CERT_DIR/dist.pem" - \
+echo "App Store profiles for $BUNDLE_ID, its widgets and its notification extension (team $TEAM) …"
+CAPABILITIES=PUSH_NOTIFICATIONS python3 Scripts/asc_profile.py "$ASC_KEY_ID" "$ASC_ISSUER_ID" "$KEY_PATH" "$BUNDLE_ID" "$DIST_CERT_DIR/dist.pem" - \
   "$WORK/app.mobileprovision" "mailcover iOS App Store" IOS_APP_STORE
+python3 Scripts/asc_profile.py "$ASC_KEY_ID" "$ASC_ISSUER_ID" "$KEY_PATH" "$BUNDLE_ID.notifications" "$DIST_CERT_DIR/dist.pem" - \
+  "$WORK/notifications.mobileprovision" "mailcover Notifications iOS App Store" IOS_APP_STORE
 python3 Scripts/asc_profile.py "$ASC_KEY_ID" "$ASC_ISSUER_ID" "$KEY_PATH" "$BUNDLE_ID.widgets" "$DIST_CERT_DIR/dist.pem" - \
   "$WORK/widgets.mobileprovision" "mailcover Widgets iOS App Store" IOS_APP_STORE
 
@@ -63,11 +65,23 @@ entitlements() { # bundle ID, profile, output
 }
 entitlements "$BUNDLE_ID" "$WORK/app.mobileprovision" "$WORK/app.plist"
 entitlements "$BUNDLE_ID.widgets" "$WORK/widgets.mobileprovision" "$WORK/widgets.plist"
+entitlements "$BUNDLE_ID.notifications" "$WORK/notifications.mobileprovision" "$WORK/notifications.plist"
+# Pull notifications: the app's profile carries push once the capability is on (asc_profile.py turns it on)
+openssl smime -inform der -verify -noverify -in "$WORK/app.mobileprovision" -out "$WORK/profile.plist" 2>/dev/null
+if [[ "$(/usr/libexec/PlistBuddy -c "Print :Entitlements:aps-environment" "$WORK/profile.plist" 2>/dev/null)" == production ]]; then
+  /usr/libexec/PlistBuddy -c "Add :aps-environment string production" "$WORK/app.plist" >/dev/null
+else
+  echo "The App Store profile for $BUNDLE_ID has no push entitlement: pull notifications would not work." >&2
+  exit 1
+fi
 chmod -R u+w "$APP"
 keys=(--pem-file "$DIST_CERT_DIR/dist.key" --pem-file "$DIST_CERT_DIR/dist.pem")
 WIDGETS="$APP/PlugIns/MailcoverWidgets.appex"
 cp "$WORK/widgets.mobileprovision" "$WIDGETS/embedded.mobileprovision"
 "$RCODESIGN" sign "${keys[@]}" --entitlements-xml-file "$WORK/widgets.plist" "$WIDGETS" >/dev/null 2>&1
+NOTIFICATIONS="$APP/PlugIns/MailcoverNotifications.appex"
+cp "$WORK/notifications.mobileprovision" "$NOTIFICATIONS/embedded.mobileprovision"
+"$RCODESIGN" sign "${keys[@]}" --entitlements-xml-file "$WORK/notifications.plist" "$NOTIFICATIONS" >/dev/null 2>&1
 cp "$WORK/app.mobileprovision" "$APP/embedded.mobileprovision"
 "$RCODESIGN" sign "${keys[@]}" --entitlements-xml-file "$WORK/app.plist" --exclude '**' "$APP" >/dev/null 2>&1
 codesign --verify --strict --deep "$APP"

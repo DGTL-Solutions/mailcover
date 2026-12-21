@@ -3,6 +3,7 @@ package sshd
 import (
 	"archive/tar"
 	"bytes"
+	"encoding/hex"
 	"io"
 	"os"
 	"path/filepath"
@@ -268,4 +269,105 @@ func TestPullMax(t *testing.T) {
 	if err := <-done; err == nil {
 		t.Fatal("fetch ran past pullMax")
 	}
+}
+
+// A pull year bought through Apple, and push registration: only the device with the pull key, sealed in the
+// mailbox, gone when the key moves.
+func TestFlowPullAppleAndPush(t *testing.T) {
+	f := newFlow(t)
+	me, other := testutil.NewDevice(), testutil.NewDevice()
+	stored := make(chan string, 8)
+	f.boxes.OnStore = func(dir string) { stored <- dir }
+	now := time.Now()
+	year := func(id string) string {
+		return f.apple.Sign(t, map[string]any{"transactionId": id, "bundleId": "de.mailcover.app", "productId": "de.mailcover.app.pull1y",
+			"purchaseDate": now.Add(-time.Minute).UnixMilli(), "type": "Non-Renewing Subscription", "environment": "Production"})
+	}
+	jws := year("3000000001")
+	if out := f.must(me, "redeem-apple "+jws); !strings.Contains(out, "credits: 20") || !strings.Contains(out, "pull until") {
+		t.Fatal(out)
+	}
+	f.fails(me, "redeem-apple "+jws, "already redeemed")
+	f.fails(other, "redeem-apple "+jws, "already redeemed")
+	until := time.Now().AddDate(0, 0, pull.Days).UTC().Format("2006-01-02")
+	if out := f.must(me, "status"); !strings.Contains(out, "until "+until) || !strings.Contains(out, "this device holds the pull key") {
+		t.Fatal(out)
+	}
+	// A second year adds up
+	f.must(me, "redeem-apple "+year("3000000002"))
+	if out := f.must(me, "status"); !strings.Contains(out, "credits:   40") ||
+		!strings.Contains(out, time.Now().AddDate(0, 0, 2*pull.Days).UTC().Format("2006-01-02")) {
+		t.Fatal(out)
+	}
+
+	s, _ := f.db.Whoami(me.Signer.PublicKey().Marshal())
+	box := store.PullBox(s.Acct)
+	dir := f.db.BoxDir(box)
+	token := strings.Repeat("ab", 32)
+	f.fails(me, "push zz", "not a valid device token")
+	f.fails(me, "push "+strings.Repeat("ab", pull.MaxPushToken+1), "not a valid device token")
+	f.fails(me, "push "+token+" production", "") // unknown second word: not the push command
+	f.must(me, "push "+token)
+	if p, ok := f.boxes.PushFor(dir, time.Now()); !ok || hex.EncodeToString(p.Token) != token || p.Sandbox {
+		t.Fatalf("%+v %v", p, ok)
+	}
+	f.must(me, "push "+token+" sandbox")
+	if p, ok := f.boxes.PushFor(dir, time.Now()); !ok || !p.Sandbox {
+		t.Fatal("sandbox not kept")
+	}
+	// The token is not on disk in the clear
+	raw, err := os.ReadFile(filepath.Join(f.boxes.Dir, dir, "push"))
+	if err != nil || strings.Contains(hex.EncodeToString(raw), token) {
+		t.Fatal("token readable on disk")
+	}
+
+	// Mail arrives: the notifier hears of the mailbox, nothing else
+	alias := f.newAlias(me, "new --pull")
+	if c := f.mail("shop@shop.example", alias, "Subject: hi\n\nx\n"); c != 250 {
+		t.Fatal(c)
+	}
+	select {
+	case got := <-stored:
+		if got != dir {
+			t.Fatalf("stored %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no OnStore")
+	}
+
+	// Another device of the account may not register, and gets the key only with pullkey: then the old token is gone
+	code := strings.Fields(f.must(me, "link"))
+	f.must(other, "link "+code[len(code)-1])
+	f.fails(other, "push "+token, "only the device that holds the pull key")
+	f.must(other, "pullkey")
+	if _, ok := f.boxes.PushFor(dir, time.Now()); ok {
+		t.Fatal("push survived a new pull key")
+	}
+	f.must(other, "push "+token)
+	if _, ok := f.boxes.PushFor(dir, time.Now()); !ok {
+		t.Fatal("not registered")
+	}
+	f.must(me, "push off")
+	if _, ok := f.boxes.PushFor(dir, time.Now()); ok {
+		t.Fatal("push off kept it")
+	}
+	// Revoking the device with the pull key removes its registration too
+	f.must(other, "push "+token)
+	keys := f.must(me, "keys")
+	n := ""
+	for _, l := range strings.Split(keys, "\n") {
+		if fl := strings.Fields(l); len(fl) > 0 && !strings.Contains(l, "this device") {
+			n = fl[0]
+		}
+	}
+	f.must(me, "revoke "+n)
+	if _, ok := f.boxes.PushFor(dir, time.Now()); ok {
+		t.Fatal("push survived revoke")
+	}
+	// Without pull there is nothing to register
+	third := testutil.NewDevice()
+	if _, err := f.db.Redeem(third.Signer.PublicKey().Marshal(), "g20-push", 20, 1, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.fails(third, "push "+token, "pull is not active")
 }

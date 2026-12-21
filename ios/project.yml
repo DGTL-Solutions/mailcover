@@ -21,6 +21,7 @@ targets:
     sources: [Mailcover, Shared]
     dependencies:
       - target: MailcoverWidgets
+      - target: MailcoverNotifications
     settings:
       base:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) MAILCOVER_APP
@@ -45,6 +46,7 @@ targets:
         CFBundleDevelopmentRegion: en
         # The app group the account key lives in (Identity.appGroup): it moves along with an app transfer.
         MailcoverAppGroup: group.$(MAILCOVER_BUNDLE_ID)
+        MailcoverAppBundle: $(MAILCOVER_BUNDLE_ID)
         # Links from the widgets: mailcover://new
         CFBundleURLTypes:
           - CFBundleURLName: $(MAILCOVER_BUNDLE_ID)
@@ -73,8 +75,31 @@ targets:
       path: MailcoverWidgets/Info.plist
       properties:
         MailcoverAppGroup: group.$(MAILCOVER_BUNDLE_ID)
+        MailcoverAppBundle: $(MAILCOVER_BUNDLE_ID)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  # Runs when a pull push arrives: fetches and decrypts the mail on the phone and writes the notification text.
+  MailcoverNotifications:
+    type: app-extension
+    platform: iOS
+    sources: [MailcoverNotifications, Shared]
+    settings:
+      base:
+        PRODUCT_NAME: MailcoverNotifications
+        PRODUCT_BUNDLE_IDENTIFIER: $(MAILCOVER_BUNDLE_ID).notifications
+        CODE_SIGN_ENTITLEMENTS: MailcoverNotifications/MailcoverNotifications.entitlements
+        TARGETED_DEVICE_FAMILY: '1,2'
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: mailcover
+        SKIP_INSTALL: YES
+    info:
+      path: MailcoverNotifications/Info.plist
+      properties:
+        MailcoverAppGroup: group.$(MAILCOVER_BUNDLE_ID)
+        MailcoverAppBundle: $(MAILCOVER_BUNDLE_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
   MailcoverTests:
     type: bundle.unit-test
     platform: iOS

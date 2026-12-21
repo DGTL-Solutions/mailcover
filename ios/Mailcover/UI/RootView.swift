@@ -14,9 +14,15 @@ struct RootView: View {
             case .welcome:
                 WelcomeView()
             case .ready:
-                TabView {
-                    Tab("Aliases", systemImage: "envelope.badge.shield.half.filled") { AliasesView() }
-                    Tab("Account", systemImage: "person.crop.circle") { AccountView() }
+                TabView(selection: $router.tab) {
+                    Tab("Aliases", systemImage: "envelope.badge.shield.half.filled", value: Router.Tab.aliases) { AliasesView() }
+                    Tab(value: Router.Tab.pull) {
+                        PullView()
+                    } label: {
+                        Label { Text("Pull") } icon: { Image(uiImage: PullGlyph.tabImage) }
+                    }
+                    .badge(PullModel.shared.unread)
+                    Tab("Account", systemImage: "person.crop.circle", value: Router.Tab.account) { AccountView() }
                 }
             }
         }

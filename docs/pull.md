@@ -14,6 +14,17 @@ mailcover sync ~/Mail                 fetch, decrypt here, write to the Maildir,
 Without our program: `ssh … pull > m.tar`, unpack, `age -d -i ~/.ssh/mailcover <id>.age`, then
 `ssh … ack <id> …`. Read the Maildir with mutt, aerc, neomutt or a local Dovecot.
 
+## On the iPhone
+
+The mailcover app has a Pull tab: buy a year through Apple (34.99 €) or redeem a `p-…` voucher, make pull aliases,
+and read the mail there. The phone fetches, decrypts with its own key and deletes on the server, like
+`mailcover sync`. Only one device holds the pull key: if it is your computer, the app offers to take it over
+(`pullkey`), and the other way round.
+
+Notifications are opt-in. Our server then sends Apple a push with nothing about the mail in it; the phone fetches and
+decrypts the mail and writes sender and subject into the notification itself, or only "New mail" if you choose so.
+Apple learns that and when your phone was woken. Details in [design.md](design.md), section 17.
+
 ## Install and verify `mailcover sync`
 
 Ready-made binaries for Linux and macOS (amd64, arm64) come with every

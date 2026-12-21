@@ -48,6 +48,8 @@ type Verifier struct {
 	BundleID string
 	// Products maps product IDs to the credits they give.
 	Products map[string]uint32
+	// Pull lists the product IDs of a pull year (a non-renewing subscription, section 17).
+	Pull map[string]bool
 	// Sandbox also accepts TestFlight and Xcode purchases. They cost nothing: only for testing.
 	Sandbox bool
 
@@ -82,6 +84,7 @@ type Purchase struct {
 	TransactionID string
 	ProductID     string
 	Credits       uint32
+	Pull          bool // one pull year; Credits is 0
 	Sandbox       bool
 	Purchased     time.Time
 }
@@ -148,7 +151,14 @@ func (v *Verifier) Verify(jws string, now time.Time) (*Purchase, error) {
 		return nil, ErrInvalid
 	}
 	credits, ok := v.Products[t.ProductID]
-	if !ok || t.Type != "Consumable" {
+	pullYear := v.Pull[t.ProductID]
+	switch {
+	case ok && t.Type == "Consumable":
+	case pullYear && !ok && t.Type == "Non-Renewing Subscription":
+		if max(t.Quantity, 1) != 1 {
+			return nil, ErrInvalid
+		}
+	default:
 		return nil, ErrProduct
 	}
 	if t.RevocationDate != 0 {
@@ -166,7 +176,7 @@ func (v *Verifier) Verify(jws string, now time.Time) (*Purchase, error) {
 	if q > 10 {
 		return nil, ErrInvalid
 	}
-	return &Purchase{TransactionID: t.TransactionID, ProductID: t.ProductID, Credits: credits * uint32(q),
+	return &Purchase{TransactionID: t.TransactionID, ProductID: t.ProductID, Credits: credits * uint32(q), Pull: pullYear,
 		Sandbox: sandbox, Purchased: bought}, nil
 }
 

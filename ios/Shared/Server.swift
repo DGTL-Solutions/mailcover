@@ -43,6 +43,28 @@ enum Server {
         var devices = 0
         var maxDevices = 8
         var pullUntil: String?
+        /// Mails waiting on the server for pickup.
+        var pullWaiting = 0
+        var pullKey: PullKey = .none
+    }
+
+    /// Pull is paid for today or later ("until" is the last paid day, UTC).
+    static func pullActive(_ s: Status, now: Date = .now) -> Bool {
+        guard let until = s.pullUntil else { return false }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd"
+        guard let day = f.date(from: until.trimmingCharacters(in: .whitespaces)) else { return false }
+        return now < day.addingTimeInterval(86400)
+    }
+
+    /// Which device can read pull mail: the one whose key new pull mail is encrypted to.
+    enum PullKey: Equatable {
+        case thisDevice
+        case otherDevice
+        /// None: new pull mail waits at the sender until a device takes the key.
+        case none
     }
 
     struct Confirmation: Equatable {
@@ -64,7 +86,11 @@ enum Server {
     /// credits:   19 / addresses: 1 of 3 confirmed / devices:   1 of 8 / pull: until 2027-12-01, …
     static func parseStatus(_ text: String) -> Status {
         var s = Status()
+        var holder: PullKey = .otherDevice
         for line in text.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("this device holds the pull key") { holder = .thisDevice; continue }
+            if trimmed.hasPrefix("no pull key") { holder = .none; continue }
             let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             guard parts.count == 2 else { continue }
             let numbers = parts[1].split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
@@ -74,9 +100,13 @@ enum Server {
             case "devices" where numbers.count >= 2: (s.devices, s.maxDevices) = (numbers[0], numbers[1])
             case "pull":
                 s.pullUntil = parts[1].split(separator: ",").first.map { $0.replacingOccurrences(of: "until ", with: "") }
+                if let waiting = parts[1].split(separator: ",").dropFirst().first {
+                    s.pullWaiting = waiting.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }.first ?? 0
+                }
             default: break
             }
         }
+        if s.pullUntil != nil { s.pullKey = holder }
         return s
     }
 

@@ -10,7 +10,9 @@ import Security
 /// the app group moves along when the app is transferred to another developer account, and the account stays.
 enum Identity {
     private static let account = "ssh-ed25519"
-    private static let service = Bundle.main.bundleIdentifier ?? "de.mailcover.app"
+    /// The app's bundle ID, also in its extensions (MailcoverAppBundle in their Info.plist), so they find the same key.
+    private static let service = Bundle.main.object(forInfoDictionaryKey: "MailcoverAppBundle") as? String
+        ?? Bundle.main.bundleIdentifier ?? "de.mailcover.app"
     static let appGroup = Bundle.main.object(forInfoDictionaryKey: "MailcoverAppGroup") as? String
 
     /// The key, made if there is none yet.

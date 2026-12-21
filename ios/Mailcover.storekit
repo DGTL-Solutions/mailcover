@@ -1,6 +1,27 @@
 {
   "identifier": "5D3A9C21",
-  "nonRenewingSubscriptions": [],
+  "nonRenewingSubscriptions": [
+    {
+      "displayPrice": "34.99",
+      "familyShareable": false,
+      "internalID": "6910000005",
+      "localizations": [
+        {
+          "description": "One year of pull mail with 20 pull aliases",
+          "displayName": "Pull for one year",
+          "locale": "en_US"
+        },
+        {
+          "description": "Ein Jahr Pull mit 20 Pull-Aliassen",
+          "displayName": "Pull für ein Jahr",
+          "locale": "de_DE"
+        }
+      ],
+      "productID": "de.mailcover.app.pull1y",
+      "referenceName": "Pull for one year",
+      "type": "NonRenewingSubscription"
+    }
+  ],
   "products": [
     {
       "displayPrice": "7.49",

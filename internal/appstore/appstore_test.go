@@ -107,3 +107,30 @@ func TestAppleRoot(t *testing.T) {
 		t.Fatalf("root fingerprint %s", got)
 	}
 }
+
+func TestVerifyPull(t *testing.T) {
+	now := time.Now()
+	p := testutil.NewApplePKI(t, true, true)
+	v := verifier(p, false)
+	v.Pull = map[string]bool{"de.mailcover.app.pull1y": true}
+	m := tx(now)
+	m["productId"], m["type"] = "de.mailcover.app.pull1y", "Non-Renewing Subscription"
+	got, err := v.Verify(p.Sign(t, m), now)
+	if err != nil || !got.Pull || got.Credits != 0 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	// A pull year is only ever a non-renewing subscription, one at a time; a consumable is never a pull year
+	m["type"] = "Consumable"
+	if _, err := v.Verify(p.Sign(t, m), now); !errors.Is(err, ErrProduct) {
+		t.Errorf("pull as consumable: %v", err)
+	}
+	m["type"], m["quantity"] = "Non-Renewing Subscription", 2
+	if _, err := v.Verify(p.Sign(t, m), now); !errors.Is(err, ErrInvalid) {
+		t.Errorf("two pull years: %v", err)
+	}
+	c := tx(now)
+	c["type"] = "Non-Renewing Subscription"
+	if _, err := v.Verify(p.Sign(t, c), now); !errors.Is(err, ErrProduct) {
+		t.Errorf("credits as subscription: %v", err)
+	}
+}

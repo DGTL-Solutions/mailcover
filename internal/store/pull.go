@@ -1,13 +1,16 @@
 package store
 
 import (
+	"crypto/cipher"
 	"crypto/ed25519"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"strings"
 
+	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -57,4 +60,32 @@ func (db *DB) BoxDir(box string) string {
 	m.Write([]byte("mailcover/v2/box"))
 	m.Write([]byte(box))
 	return hex.EncodeToString(m.Sum(nil)[:16])
+}
+
+// SealPush encrypts a mailbox's push registration for its directory (section 17, notifications): whoever has only the
+// pull disk learns neither the device token nor which phone a mailbox belongs to. The directory name is the
+// associated data, so a file copied into another mailbox does not open.
+func (db *DB) SealPush(dir string, plain []byte) []byte {
+	a := db.pushAEAD()
+	nonce := make([]byte, a.NonceSize(), a.NonceSize()+len(plain)+a.Overhead())
+	rand.Read(nonce)
+	return a.Seal(nonce, nonce, plain, []byte(dir))
+}
+
+// OpenPush reverses SealPush. False if the file was not sealed for this directory with this database's key.
+func (db *DB) OpenPush(dir string, sealed []byte) ([]byte, bool) {
+	a := db.pushAEAD()
+	if len(sealed) < a.NonceSize()+a.Overhead() {
+		return nil, false
+	}
+	plain, err := a.Open(nil, sealed[:a.NonceSize()], sealed[a.NonceSize():], []byte(dir))
+	return plain, err == nil
+}
+
+func (db *DB) pushAEAD() cipher.AEAD {
+	db.mu.RLock()
+	k := kdf(db.dk, "push-token", chacha20poly1305.KeySize)
+	db.mu.RUnlock()
+	a, _ := chacha20poly1305.NewX(k)
+	return a
 }

@@ -52,6 +52,23 @@ The `pull:` price still applies. New `buy 100` and `buy 500` vouchers use euro p
 the same database key for redemption. A rollback to a version before euro pricing cannot process
 these vouchers. Retain the key and restore a compatible build before accepting redemptions.
 
+## Pull notifications (APNs)
+
+The iOS app can be woken when pull mail arrives (docs/design.md, section 17). It needs an APNs key from the Apple
+developer account (Certificates, Identifiers & Profiles › Keys, with "Apple Push Notifications service"), stored as
+`apns.p8` in the data directory (mode 0600, owner of the service), and in `/etc/mailcover-pay.env`:
+
+```
+MAILCOVER_APNS=<key ID>:<team ID>     # with MAILCOVER_APPLE_BUNDLE as the topic
+```
+
+Without it, or with a broken key, the server logs `push off:` once and runs without push: mail is unaffected and the
+app gets "push notifications are not available". Push needs outbound HTTPS to `api.push.apple.com` (and
+`api.sandbox.push.apple.com` for builds from Xcode). Failed pushes are logged without token or mailbox.
+
+The notification extension `<bundle ID>.notifications` needs the app group `group.<bundle ID>` assigned in the
+developer portal, like the widgets; `release-appstore.sh` turns on the push capability of the app's App ID itself.
+
 ## Admin
 
 Copy [deploy/mc](../deploy/mc) to `~/.local/bin/mc` and add a host `mailcover` to `~/.ssh/config` (port 2222,

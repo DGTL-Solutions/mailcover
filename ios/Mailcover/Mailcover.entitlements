@@ -8,5 +8,9 @@
 	<array>
 		<string>group.$(MAILCOVER_BUNDLE_ID)</string>
 	</array>
+	<!-- Notifications for new pull mail. Builds from Xcode use Apple's sandbox; the App Store build is signed with
+	     production (Scripts/release-appstore.sh). -->
+	<key>aps-environment</key>
+	<string>development</string>
 </dict>
 </plist>
