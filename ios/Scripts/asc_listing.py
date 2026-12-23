@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fills in the App Store page from AppStore/listing.json and AppStore/screenshots/<locale>/<iphone|ipad>/*.png:
-names, texts, categories, age rating, review notes, availability in all countries. It overwrites what is there, so
-it can run again. Nothing is sent to App Review.
+names, texts, categories, age rating, review notes, price (free), availability everywhere except
+mainland China. It overwrites what is there, so it can run again. Nothing is sent to App Review.
     python3 Scripts/asc_listing.py [--screenshots] [--build BUILD_NUMBER]
 The review contact (a person's name, phone, email) is not in the repository: set CONTACT_FROM_APP=<app id> to take
 the one of another app in the same account. App Privacy can only be answered on the website."""
@@ -87,13 +87,24 @@ else:
 print("review notes: set, contact:", "set" if "contactEmail" in detail else "unchanged")
 
 if not find(f"{'/apps/' + app}/appAvailabilityV2"):
+    # Mainland China wants an ICP filing and two compliance forms, and blocks the whole submission without them.
     territories = [t["id"] for t in pages("/territories?limit=200")[0]]
     call("POST", f"{V2}/appAvailabilities", {"data": {"type": "appAvailabilities", "attributes": {"availableInNewTerritories": True},
          "relationships": {"app": one("apps", app), "territoryAvailabilities": {"data": [
              {"type": "territoryAvailabilities", "id": "${" + t + "}"} for t in territories]}}},
-         "included": [{"type": "territoryAvailabilities", "id": "${" + t + "}", "attributes": {"available": True},
+         "included": [{"type": "territoryAvailabilities", "id": "${" + t + "}", "attributes": {"available": t != "CHN"},
                        "relationships": {"territory": one("territories", t)}} for t in territories]})
-    print("availability:", len(territories), "countries")
+    print("availability:", len(territories) - 1, "countries")
+
+if not pages(f"/appPriceSchedules/{app}/manualPrices?limit=1")[0]:
+    free = next(p for p in pages(f"/apps/{app}/appPricePoints?filter[territory]=DEU&limit=200")[0]
+                if float(p["attributes"]["customerPrice"]) == 0)
+    call("POST", "/appPriceSchedules", {"data": {"type": "appPriceSchedules", "relationships": {
+             "app": one("apps", app), "baseTerritory": one("territories", "DEU"),
+             "manualPrices": {"data": [{"type": "appPrices", "id": "${price}"}]}}},
+         "included": [{"type": "appPrices", "id": "${price}", "attributes": {"startDate": None},
+                       "relationships": {"appPricePoint": one("appPricePoints", free["id"])}}]})
+    print("price: free")
 
 if "--screenshots" in sys.argv:
     for locale, identifier in texts.items():
