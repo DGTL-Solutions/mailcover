@@ -24,7 +24,7 @@ const production = "https://api.devicecheck.apple.com"
 
 var (
 	ErrUsed    = errors.New("this iPhone already had its free aliases")
-	ErrInvalid = errors.New("Apple did not recognise this device")
+	ErrInvalid = errors.New("this iPhone was not recognised by Apple")
 )
 
 // Client talks to Apple's DeviceCheck server.

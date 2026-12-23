@@ -309,6 +309,11 @@ func printable(s string) bool {
 
 func (d *SSHD) help() string {
 	h := "ssh " + d.Host
+	free := ""
+	if d.Free != nil {
+		// The iOS app looks for this line before it offers them
+		free = "  " + h + " free <token>        3 aliases once per iPhone (the app does this)\n"
+	}
 	return `mailcover: email aliases over SSH. Your SSH key is your account.
 
   ` + h + ` buy 100|500          voucher and Monero address (100 aliases €6.49, 500 aliases €12.99)
@@ -320,9 +325,10 @@ func (d *SSHD) help() string {
   ` + h + ` forget <address>    remove a confirmed address
   ` + h + ` link [code]         add another device
   ` + h + ` keys | revoke <n>   list or remove devices and tokens
+  ` + h + ` delete-account yes  delete the account with its credits, addresses and devices
   ` + h + ` token <address>     API token for password managers (Bitwarden), see mailcover.de
   ` + h + ` version             running build
-
+` + free + `
 Every alias and voucher is shown once. Save it: we keep no list and cannot look it up.
 
 Pull, for mail that never leaves us in plain text (€30 a year, 20 aliases included):
@@ -554,6 +560,23 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 			return "revoked. It held the pull key: new pull mail waits at the sender until another device runs: ssh " + d.Host + " pullkey", 0
 		}
 		return "revoked", 0
+	case cmd == "delete-account" && len(args) == 1 && strings.ToLower(args[0]) == "yes":
+		a, ok := d.DB.Account(s.Acct)
+		if !ok {
+			return fail(store.ErrNoAccount)
+		}
+		if err := d.DB.DeleteAccount(s.Acct); err != nil {
+			return fail(err)
+		}
+		if d.Boxes != nil && a.PullUntil > 0 {
+			d.syncMu.Lock()
+			defer d.syncMu.Unlock()
+			// Expired long ago: the next sweep deletes the mailbox with everything in it
+			if err := d.Boxes.Sync(store.PullBox(s.Acct), [32]byte{}, 0); err != nil {
+				return "account deleted. The pull mailbox is deleted when its time is up", 0
+			}
+		}
+		return "account deleted. Aliases you did not delete keep forwarding", 0
 	}
 	return "unknown command, see: ssh " + d.Host + " help", 1
 }

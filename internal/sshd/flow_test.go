@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -599,5 +600,34 @@ func TestFlowFreeAliases(t *testing.T) {
 	f.fails(second, "free aXBob25l", "already had")
 	if out := f.must(me, "status"); !strings.Contains(out, "credits:   3") {
 		t.Fatal(out)
+	}
+}
+
+func TestFlowDeleteAccount(t *testing.T) {
+	f := newFlow(t)
+	me := testutil.NewDevice()
+	f.must(me, "free b25l")
+	if out := f.must(me, "help"); !strings.Contains(out, " free <token>") {
+		t.Fatal(out)
+	}
+	s, _ := f.db.Whoami(me.Signer.PublicKey().Marshal())
+	f.fails(me, "delete-account", "unknown command")
+	f.must(me, "delete-account yes")
+	f.fails(me, "status", "no account")
+	if _, ok := f.db.Account(s.Acct); ok {
+		t.Fatal("account still there")
+	}
+	if _, accts, _, credits := f.db.Stats(); accts != 0 || credits != 0 {
+		t.Fatalf("left over: %d records, %d credits", accts, credits)
+	}
+	f.must(me, "free dHdv") // the key can start over
+	jws := f.apple.Sign(t, map[string]any{"transactionId": "4000000001", "bundleId": "de.mailcover.app", "productId": "de.mailcover.app.pull1y",
+		"purchaseDate": time.Now().Add(-time.Minute).UnixMilli(), "type": "Non-Renewing Subscription", "environment": "Production"})
+	f.must(me, "redeem-apple "+jws)
+	s, _ = f.db.Whoami(me.Signer.PublicKey().Marshal())
+	f.must(me, "delete-account yes")
+	f.boxes.Sweep(time.Now())
+	if _, err := os.Stat(filepath.Join(f.boxes.Dir, f.db.BoxDir(store.PullBox(s.Acct)))); !os.IsNotExist(err) {
+		t.Fatal("pull mailbox still there")
 	}
 }

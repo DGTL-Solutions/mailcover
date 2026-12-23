@@ -1172,6 +1172,31 @@ func (db *DB) Revoke(acct [32]byte, n int) error {
 	})
 }
 
+// DeleteAccount removes the account, every device and token on it, and its unused credits. The aliases stay:
+// nobody but their owner knows which ones belong to it.
+func (db *DB) DeleteAccount(acct [32]byte) error {
+	return db.tx(func(t *txn) error {
+		a, ok := db.account(acct)
+		if !ok {
+			return ErrNoAccount
+		}
+		for n, l := range a.Labels {
+			if l == ([4]byte{}) || a.KeySlot&(1<<n) == 0 {
+				continue // records of older devices go when their key logs in the next time
+			}
+			if i := int(binary.BigEndian.Uint16(l[:])); db.used(areaAcct, i) && bytes.Equal(db.region(areaAcct, i)[:2], l[2:]) {
+				t.free(areaAcct, i)
+			}
+		}
+		id, _ := deriveAcct(acct)
+		if i, ok := db.find(areaAcct, id); ok {
+			t.free(areaAcct, i)
+		}
+		t.addCredits(-int64(a.Credits))
+		return nil
+	})
+}
+
 // AdminAccount directly creates an account with a confirmed address and credits (owner key).
 func (db *DB) AdminAccount(ownerKey, pub []byte, addr string, credits uint32) error {
 	if _, err := db.CheckOwner(ownerKey); err != nil {
