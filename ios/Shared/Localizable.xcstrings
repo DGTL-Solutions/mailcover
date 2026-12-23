@@ -1930,6 +1930,16 @@
           }
         }
       }
+    },
+    "Try 3 aliases for free": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 Aliasse kostenlos testen"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

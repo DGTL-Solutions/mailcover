@@ -1278,6 +1278,31 @@ func voucherKeys(v string) []string {
 	return []string{v, "pid:" + hex.EncodeToString(pid[:])}
 }
 
+// FreeCredits is what an iPhone gets once, without paying. Enough to try forwarding, not pull.
+const FreeCredits = 3
+
+// HasAccount reports whether this key belongs to an account.
+func (db *DB) HasAccount(pub []byte) bool {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+	_, _, ok := db.keyRec(pub)
+	return ok
+}
+
+// GrantFree creates an account with the free credits for a key that has none.
+func (db *DB) GrantFree(pub []byte) (*Account, error) {
+	var out *Account
+	err := db.tx(func(t *txn) error {
+		if _, _, ok := db.keyRec(pub); ok {
+			return errHasAccount
+		}
+		var err error
+		out, err = t.createAccount(pub, FreeCredits)
+		return err
+	})
+	return out, err
+}
+
 func (db *DB) redeem(pub []byte, voucher string, credits uint32, paid uint64, now time.Time, extra func(*Account, [4]byte)) (*Account, error) {
 	var out *Account
 	err := db.tx(func(t *txn) error {

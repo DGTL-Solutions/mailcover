@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/DGTL-Solutions/mailcover/internal/appstore"
+	"github.com/DGTL-Solutions/mailcover/internal/devicecheck"
 	"github.com/DGTL-Solutions/mailcover/internal/limits"
 	"github.com/DGTL-Solutions/mailcover/internal/pay"
 	"github.com/DGTL-Solutions/mailcover/internal/pull"
@@ -85,7 +87,7 @@ func newFlow(t *testing.T) *flow {
 		"de.mailcover.app.aliases500": 500,
 	}, false).WithRoots(f.apple.Roots)
 	apple.Pull = map[string]bool{"de.mailcover.app.pull1y": true}
-	d := &SSHD{Push: true, DB: db, Pay: pay, Codes: codes, Domain: "mailcover.test", Host: "ssh.mailcover.test", Version: "test", Keys: keys, NewPerMin: 1000, Boxes: f.boxes, Apple: apple, API: "https://api.mailcover.test"}
+	d := &SSHD{Push: true, DB: db, Pay: pay, Codes: codes, Domain: "mailcover.test", Host: "ssh.mailcover.test", Version: "test", Keys: keys, NewPerMin: 1000, Boxes: f.boxes, Apple: apple, API: "https://api.mailcover.test", Free: &fakeDevices{}}
 	sl, _ := net.Listen("tcp", "127.0.0.1:0")
 	t.Cleanup(func() { sl.Close() })
 	go d.Serve(sl)
@@ -575,4 +577,27 @@ func TestMoneroPackages(t *testing.T) {
 		t.Fatal(got)
 	}
 	f.fails(me, "redeem "+voucher, "already")
+}
+
+// fakeDevices stands in for Apple: each token is one iPhone.
+type fakeDevices struct{ used sync.Map }
+
+func (f *fakeDevices) Claim(token string) error {
+	if _, used := f.used.LoadOrStore(token, true); used {
+		return devicecheck.ErrUsed
+	}
+	return nil
+}
+
+func TestFlowFreeAliases(t *testing.T) {
+	f := newFlow(t)
+	me, second := testutil.NewDevice(), testutil.NewDevice()
+	if out := f.must(me, "free aXBob25l"); !strings.Contains(out, "credits: 3") {
+		t.Fatal(out)
+	}
+	f.fails(me, "free b3RoZXI=", "only for new accounts")
+	f.fails(second, "free aXBob25l", "already had")
+	if out := f.must(me, "status"); !strings.Contains(out, "credits:   3") {
+		t.Fatal(out)
+	}
 }

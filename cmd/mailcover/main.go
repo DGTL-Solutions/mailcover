@@ -29,6 +29,7 @@ import (
 
 	"github.com/DGTL-Solutions/mailcover/internal/api"
 	"github.com/DGTL-Solutions/mailcover/internal/appstore"
+	"github.com/DGTL-Solutions/mailcover/internal/devicecheck"
 	"github.com/DGTL-Solutions/mailcover/internal/dkim"
 	"github.com/DGTL-Solutions/mailcover/internal/limits"
 	"github.com/DGTL-Solutions/mailcover/internal/pay"
@@ -328,7 +329,7 @@ func serve(cfg config) error {
 				return err
 			}
 			d := &sshd.SSHD{DB: db, Pay: payments, Codes: codes, Domain: cfg.Domain, Host: cfg.SSHHost, Version: version(), Keys: keys, Tor: a.tor, Boxes: boxes, Apple: loadApple(), API: apiURL, PerDay: perDay,
-				Push: boxes != nil && boxes.OnStore != nil}
+				Push: boxes != nil && boxes.OnStore != nil, Free: loadFree(cfg.Data)}
 			go func() { errc <- d.Serve(sl) }()
 		}
 	}
@@ -356,6 +357,25 @@ func loadApple() *appstore.Verifier {
 	}, os.Getenv("MAILCOVER_APPLE_SANDBOX") == "1")
 	v.Pull = map[string]bool{b + ".pull1y": true}
 	return v
+}
+
+// loadFree: free aliases for the iOS app, when MAILCOVER_DEVICECHECK=<key ID>:<team ID> is set and the
+// DeviceCheck key from the developer account lies in devicecheck.p8 in the data directory.
+func loadFree(data string) sshd.DeviceCheck {
+	v := os.Getenv("MAILCOVER_DEVICECHECK")
+	if v == "" {
+		return nil
+	}
+	keyID, teamID, _ := strings.Cut(v, ":")
+	p8, err := os.ReadFile(filepath.Join(data, "devicecheck.p8"))
+	if err == nil {
+		var c *devicecheck.Client
+		if c, err = devicecheck.New(p8, keyID, teamID); err == nil {
+			return c
+		}
+	}
+	fmt.Fprintln(os.Stderr, "free aliases off:", err)
+	return nil
 }
 
 // loadPush: notifications for new pull mail to the iOS app, when MAILCOVER_APNS=<key ID>:<team ID> is set and the

@@ -28,6 +28,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/DGTL-Solutions/mailcover/internal/appstore"
+	"github.com/DGTL-Solutions/mailcover/internal/devicecheck"
 	"github.com/DGTL-Solutions/mailcover/internal/dkim"
 	"github.com/DGTL-Solutions/mailcover/internal/limits"
 	"github.com/DGTL-Solutions/mailcover/internal/pay"
@@ -49,6 +50,7 @@ type SSHD struct {
 	Apple   *appstore.Verifier // in-app purchases from the iOS app, nil = not accepted
 	API     string             // base URL of the HTTPS API for password managers, empty = no tokens
 	Push    bool               // push notifications for pull mail can be sent (APNs is set up)
+	Free    DeviceCheck        // free aliases once per iPhone, nil = none
 	// PerDay counts the daily limits. Shared with the other SSH listener and the API, so that the
 	// 20 new aliases a day hold for the account, whichever way it comes. nil = own counter.
 	PerDay *limits.Window
@@ -351,6 +353,11 @@ func (d *SSHD) run(pub []byte, limitKey, line string) (string, int) {
 		return d.Version, 0
 	case cmd == "buy" && len(args) == 1:
 		return d.buy(args[0])
+	case cmd == "free" && len(args) == 1 && d.Free != nil:
+		if !d.perHour.Take("free:"+limitKey, 5) {
+			return "too many attempts, try again in an hour", 1
+		}
+		return d.free(pub, args[0])
 	case cmd == "redeem-apple" && len(args) == 1:
 		if !d.perHour.Take("redeem:"+limitKey, 10) {
 			return "too many attempts, try again in an hour", 1
@@ -663,6 +670,32 @@ func (d *SSHD) redeem(pub []byte, v string) (string, int) {
 		return err.Error(), 1
 	}
 	return fmt.Sprintf("credits: %d\nNext, confirm the address aliases should forward to:\n  ssh %s verify", a.Credits, d.Host), 0
+}
+
+// DeviceCheck marks an iPhone as served, or says that it was already (devicecheck.Client).
+type DeviceCheck interface{ Claim(token string) error }
+
+// free gives a new account its free aliases, once per iPhone. The checks that can fail come before Apple's
+// mark, so that nobody loses the offer to a refusal.
+func (d *SSHD) free(pub []byte, token string) (string, int) {
+	if d.DB.HasAccount(pub) {
+		return "free aliases are only for new accounts", 1
+	}
+	if !d.DB.CanSell(store.FreeCredits) {
+		return "no free aliases right now, please try again later", 1
+	}
+	switch err := d.Free.Claim(token); {
+	case errors.Is(err, devicecheck.ErrUsed), errors.Is(err, devicecheck.ErrInvalid):
+		return err.Error(), 1
+	case err != nil:
+		fmt.Fprintln(os.Stderr, "free:", err)
+		return "Apple cannot be reached, please try again later", 1
+	}
+	a, err := d.DB.GrantFree(pub)
+	if err != nil {
+		return err.Error(), 1
+	}
+	return fmt.Sprintf("credits: %d", a.Credits), 0
 }
 
 // redeemApple credits an in-app purchase from the iOS app: the transaction as Apple signed it. It is recorded as

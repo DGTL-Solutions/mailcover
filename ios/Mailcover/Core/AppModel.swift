@@ -1,3 +1,4 @@
+import DeviceCheck
 import Foundation
 import Observation
 import UIKit
@@ -90,6 +91,15 @@ final class AppModel {
     private func setPhase(_ p: Phase) {
         phase = p
         UserDefaults.standard.set(p == .ready, forKey: "hasAccount")
+    }
+
+    /// Three aliases once per iPhone. Apple vouches for the device without saying which one it is.
+    func claimFree() async {
+        _ = await perform {
+            let token = try await DCDevice.current.generateToken()
+            _ = try await Server.run("free \(token.base64EncodedString())")
+            await refresh()
+        }
     }
 
     /// Returns true once the credits are on the account.
