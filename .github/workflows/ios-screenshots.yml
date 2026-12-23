@@ -1,0 +1,24 @@
+# Raw screenshots for the App Store page. Runs when the script or this file changes, or by hand.
+name: ios-screenshots
+on:
+  workflow_dispatch:
+  push:
+    paths: [ios/Scripts/screenshots.sh, .github/workflows/ios-screenshots.yml]
+permissions:
+  contents: read
+jobs:
+  screenshots:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: command -v xcodegen || brew install xcodegen
+      - run: ios/Scripts/screenshots.sh "$RUNNER_TEMP/shots"
+      - run: tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/shots.tgz" shots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots.tgz
+          retention-days: 3
