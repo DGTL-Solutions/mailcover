@@ -22,7 +22,11 @@ final class Router {
     /// A pull mail to open, from a tapped notification.
     var mail: String?
     /// Show "New alias" and make one at once.
+    #if DEBUG
+    var quickNewAlias = ProcessInfo.processInfo.arguments.contains("-new")
+    #else
     var quickNewAlias = false
+    #endif
     /// A short note at the bottom, e.g. after copying from a quick action.
     var toast: String?
 
