@@ -1,0 +1,1936 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@\nand %lld more": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@\nund %lld weitere"
+          }
+        }
+      }
+    },
+    "%lld aliases": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Aliasse"
+          }
+        }
+      }
+    },
+    "%lld new mails": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld neue Mails"
+          }
+        }
+      }
+    },
+    "%lld of %lld confirmed. We store them only as a salted hash, so the list lives here.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld von %lld bestätigt. Wir speichern sie nur als gesalzenen Hash, die Liste liegt deshalb hier."
+          }
+        }
+      }
+    },
+    "(no subject)": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(kein Betreff)"
+          }
+        }
+      }
+    },
+    "1 alias": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 Alias"
+          }
+        }
+      }
+    },
+    "1Password, Proton Pass, Apple Passwords and most others only work with their own alias service. There, make the alias here or with the widget, and paste it as the username.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1Password, Proton Pass, Apple Passwörter und die meisten anderen arbeiten nur mit ihrem eigenen Alias-Dienst. Erstelle den Alias dafür hier oder mit dem Widget und füge ihn als Benutzernamen ein."
+          }
+        }
+      }
+    },
+    "A new alias in one tap, and your newest ones.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein neuer Alias mit einem Tipp, dazu deine neuesten."
+          }
+        }
+      }
+    },
+    "A random alias forwards to your real address": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein zufälliger Alias leitet an deine echte Adresse weiter"
+          }
+        }
+      }
+    },
+    "API key": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API-Schlüssel"
+          }
+        }
+      }
+    },
+    "API token %lld": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API-Token %lld"
+          }
+        }
+      }
+    },
+    "About": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Über"
+          }
+        }
+      }
+    },
+    "Account": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konto"
+          }
+        }
+      }
+    },
+    "Active until": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktiv bis"
+          }
+        }
+      }
+    },
+    "Add": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hinzufügen"
+          }
+        }
+      }
+    },
+    "Add a device": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gerät hinzufügen"
+          }
+        }
+      }
+    },
+    "Add a year": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Jahr verlängern"
+          }
+        }
+      }
+    },
+    "Add an address confirmed on another device": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf anderem Gerät bestätigte Adresse hinzufügen"
+          }
+        }
+      }
+    },
+    "Add this phone": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses iPhone hinzufügen"
+          }
+        }
+      }
+    },
+    "Address confirmed on another device": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf anderem Gerät bestätigte Adresse"
+          }
+        }
+      }
+    },
+    "Alias": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alias"
+          }
+        }
+      }
+    },
+    "Aliases": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aliasse"
+          }
+        }
+      }
+    },
+    "Aliases forward to an address you have confirmed. Confirm yours first: it takes one email.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aliasse leiten an eine Adresse weiter, die du bestätigt hast. Bestätige zuerst deine: Dafür reicht eine E-Mail."
+          }
+        }
+      }
+    },
+    "Aliases will forward here. You confirm it by sending one email from it, which Mail prepares for you.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deine Aliasse leiten hierher weiter. Du bestätigst die Adresse, indem du eine E-Mail von ihr sendest. Mail bereitet sie für dich vor."
+          }
+        }
+      }
+    },
+    "Attachments": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anhänge"
+          }
+        }
+      }
+    },
+    "Bitwarden and Vaultwarden": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bitwarden und Vaultwarden"
+          }
+        }
+      }
+    },
+    "Bitwarden and other password managers": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bitwarden und andere Passwortmanager"
+          }
+        }
+      }
+    },
+    "Buy aliases": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aliasse kaufen"
+          }
+        }
+      }
+    },
+    "Cancel": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abbrechen"
+          }
+        }
+      }
+    },
+    "Check": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prüfen"
+          }
+        }
+      }
+    },
+    "Close": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schließen"
+          }
+        }
+      }
+    },
+    "Code": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code"
+          }
+        }
+      }
+    },
+    "Confirm an address": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adresse bestätigen"
+          }
+        }
+      }
+    },
+    "Confirm an address first. The token makes aliases that forward to it. Confirmed on another device? Add it under Account › Your addresses.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bestätige zuerst eine Adresse. Das Token erstellt Aliasse, die dorthin weiterleiten. Auf einem anderen Gerät bestätigt? Füge sie unter Konto › Deine Adressen hinzu."
+          }
+        }
+      }
+    },
+    "Copied": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiert"
+          }
+        }
+      }
+    },
+    "Copied %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ kopiert"
+          }
+        }
+      }
+    },
+    "Copied. Paste it where the shop asks for your email.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiert. Füge ihn dort ein, wo der Shop nach deiner E-Mail fragt."
+          }
+        }
+      }
+    },
+    "Copy": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopieren"
+          }
+        }
+      }
+    },
+    "Create": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erstellen"
+          }
+        }
+      }
+    },
+    "Credits": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Guthaben"
+          }
+        }
+      }
+    },
+    "Credits left": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Guthaben übrig"
+          }
+        }
+      }
+    },
+    "Delete": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Löschen"
+          }
+        }
+      }
+    },
+    "Delete %@?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ löschen?"
+          }
+        }
+      }
+    },
+    "Delete alias": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alias löschen"
+          }
+        }
+      }
+    },
+    "Delete this alias?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diesen Alias löschen?"
+          }
+        }
+      }
+    },
+    "Delete this mail from this iPhone?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Mail von diesem iPhone löschen?"
+          }
+        }
+      }
+    },
+    "Device %lld": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gerät %lld"
+          }
+        }
+      }
+    },
+    "Devices": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geräte"
+          }
+        }
+      }
+    },
+    "Devices (%lld)": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geräte (%lld)"
+          }
+        }
+      }
+    },
+    "Done": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fertig"
+          }
+        }
+      }
+    },
+    "Each device has its own key. A new phone joins with a code from this one.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jedes Gerät hat seinen eigenen Schlüssel. Ein neues Telefon tritt mit einem Code von diesem bei."
+          }
+        }
+      }
+    },
+    "Each year adds 20 pull aliases. Pull does not renew by itself.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jedes Jahr bringt 20 Pull-Aliasse. Pull verlängert sich nicht von selbst."
+          }
+        }
+      }
+    },
+    "Email aliases we know nothing about.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-Mail-Aliasse, über die wir nichts wissen."
+          }
+        }
+      }
+    },
+    "Email domain": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-Mail-Domain"
+          }
+        }
+      }
+    },
+    "Encrypted on arrival.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Eintreffen verschlüsselt."
+          }
+        }
+      }
+    },
+    "Ended": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abgelaufen"
+          }
+        }
+      }
+    },
+    "Export my list": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meine Liste exportieren"
+          }
+        }
+      }
+    },
+    "Fetch now": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jetzt abrufen"
+          }
+        }
+      }
+    },
+    "Fetched, then deleted.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abgeholt, dann gelöscht."
+          }
+        }
+      }
+    },
+    "Forward to": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weiterleiten an"
+          }
+        }
+      }
+    },
+    "Forwards to": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leitet weiter an"
+          }
+        }
+      }
+    },
+    "From": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Von"
+          }
+        }
+      }
+    },
+    "Generate: a new alias lands in the username field, forwarding to your address.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Generieren: Ein neuer Alias landet im Benutzernamen-Feld und leitet an deine Adresse weiter."
+          }
+        }
+      }
+    },
+    "Get Pull for a year": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pull für ein Jahr kaufen"
+          }
+        }
+      }
+    },
+    "In the Bitwarden app, browser extension or desktop app: Generator › Username › Forwarded email alias. Service **addy.io**, then fill in the API key, email domain and server URL (self-hosted).": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In der Bitwarden-App, Browser-Erweiterung oder Desktop-App: Generator › Benutzername › Weitergeleiteter E-Mail-Alias. Dienst **addy.io**, dann API-Schlüssel, E-Mail-Domain und Server-URL (selbst gehostet) eintragen."
+          }
+        }
+      }
+    },
+    "Is the API key in Bitwarden?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ist der API-Schlüssel in Bitwarden?"
+          }
+        }
+      }
+    },
+    "It cannot be shown again. Without it, remove this token under Devices and make a new one.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Er kann nicht erneut angezeigt werden. Ohne ihn entfernst du dieses Token unter Geräte und erstellst ein neues."
+          }
+        }
+      }
+    },
+    "It is already gone from the server. This can't be undone.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf dem Server ist sie schon gelöscht. Das lässt sich nicht rückgängig machen."
+          }
+        }
+      }
+    },
+    "It is encrypted to that device's key, so this iPhone can't open it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sie ist für den Schlüssel jenes Geräts verschlüsselt, dieses iPhone kann sie nicht öffnen."
+          }
+        }
+      }
+    },
+    "Its key stops working at once. Aliases keep forwarding.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sein Schlüssel funktioniert sofort nicht mehr. Aliasse leiten weiter."
+          }
+        }
+      }
+    },
+    "Key": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schlüssel"
+          }
+        }
+      }
+    },
+    "Label": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bezeichnung"
+          }
+        }
+      }
+    },
+    "Label or alias": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bezeichnung oder Alias"
+          }
+        }
+      }
+    },
+    "Label, e.g. the shop": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bezeichnung, z. B. der Shop"
+          }
+        }
+      }
+    },
+    "Let Bitwarden make the alias while you sign up somewhere.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lass Bitwarden den Alias erstellen, während du dich irgendwo anmeldest."
+          }
+        }
+      }
+    },
+    "Made": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erstellt"
+          }
+        }
+      }
+    },
+    "Mail is passed on, then forgotten.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mail wird weitergereicht und dann vergessen."
+          }
+        }
+      }
+    },
+    "Mail not fetched within 72 hours is deleted on the server.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mail, die nicht innerhalb von 72 Stunden abgeholt wird, wird auf dem Server gelöscht."
+          }
+        }
+      }
+    },
+    "Mail that never leaves us readable.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mail, die uns nie lesbar verlässt."
+          }
+        }
+      }
+    },
+    "Mail to it bounces from then on.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mail dorthin kommt ab dann zurück."
+          }
+        }
+      }
+    },
+    "Mail to it bounces from then on. This can't be undone, and the credit is not returned.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mail dorthin kommt ab dann zurück. Das lässt sich nicht rückgängig machen, und das Guthaben wird nicht erstattet."
+          }
+        }
+      }
+    },
+    "Mail to it bounces from then on. This can't be undone.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mail dorthin kommt ab dann zurück. Das lässt sich nicht rückgängig machen."
+          }
+        }
+      }
+    },
+    "Mail to it is not forwarded. It is encrypted on arrival and waits in the Pull tab.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mail dorthin wird nicht weitergeleitet. Sie wird beim Eintreffen verschlüsselt und wartet im Pull-Tab."
+          }
+        }
+      }
+    },
+    "Mail to your pull aliases is encrypted to this iPhone the moment it arrives. Pull down to fetch.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mail an deine Pull-Aliasse wird beim Eintreffen für dieses iPhone verschlüsselt. Zum Abrufen nach unten ziehen."
+          }
+        }
+      }
+    },
+    "Make a code": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code erstellen"
+          }
+        }
+      }
+    },
+    "Make a token": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token erstellen"
+          }
+        }
+      }
+    },
+    "Make one for the next shop, newsletter or sign-up. It forwards to your inbox.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erstelle einen für den nächsten Shop, Newsletter oder die nächste Anmeldung. Er leitet in dein Postfach weiter."
+          }
+        }
+      }
+    },
+    "Makes a mailcover alias and copies it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erstellt einen mailcover-Alias und kopiert ihn."
+          }
+        }
+      }
+    },
+    "Makes a new mailcover alias, copies it and returns it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erstellt einen neuen mailcover-Alias, kopiert ihn und gibt ihn zurück."
+          }
+        }
+      }
+    },
+    "More on mailcover.de": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mehr auf mailcover.de"
+          }
+        }
+      }
+    },
+    "New Alias": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neuer Alias"
+          }
+        }
+      }
+    },
+    "New Alias in mailcover": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neuer Alias in mailcover"
+          }
+        }
+      }
+    },
+    "New alias": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neuer Alias"
+          }
+        }
+      }
+    },
+    "New alias labelled ${label}": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neuer Alias mit der Bezeichnung ${label}"
+          }
+        }
+      }
+    },
+    "New aliases can forward to it from this phone.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neue Aliasse können von diesem Telefon aus dorthin weiterleiten."
+          }
+        }
+      }
+    },
+    "New mail": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neue Mail"
+          }
+        }
+      }
+    },
+    "New mail waits at the sender until a device takes the key.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neue Mail wartet beim Absender, bis ein Gerät den Schlüssel übernimmt."
+          }
+        }
+      }
+    },
+    "New pull alias": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neuer Pull-Alias"
+          }
+        }
+      }
+    },
+    "New pull mail will be encrypted to this iPhone. Mail that is already waiting stays readable only on the other device.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neue Pull-Mail wird für dieses iPhone verschlüsselt. Bereits wartende Mail bleibt nur auf dem anderen Gerät lesbar."
+          }
+        }
+      }
+    },
+    "No address of yours.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Adresse von dir."
+          }
+        }
+      }
+    },
+    "No aliases yet": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch keine Aliasse"
+          }
+        }
+      }
+    },
+    "No device reads pull mail right now": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zurzeit liest kein Gerät Pull-Mail"
+          }
+        }
+      }
+    },
+    "No email, no password.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine E-Mail, kein Passwort."
+          }
+        }
+      }
+    },
+    "No mail yet": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch keine Mail"
+          }
+        }
+      }
+    },
+    "Not in the web vault at vault.bitwarden.com: it only lets the browser talk to addy.io itself. Bitwarden tells us which website the alias is for; we throw that away unread.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht im Web-Tresor auf vault.bitwarden.com: Dort darf der Browser nur mit addy.io selbst sprechen. Bitwarden teilt uns mit, für welche Website der Alias ist. Wir verwerfen das ungelesen."
+          }
+        }
+      }
+    },
+    "Not there yet. Mail can take a minute; check again shortly.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch nicht da. Mail kann eine Minute dauern, prüfe gleich noch einmal."
+          }
+        }
+      }
+    },
+    "Not yet": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch nicht"
+          }
+        }
+      }
+    },
+    "Nothing is forwarded, so no inbox is named anywhere.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nichts wird weitergeleitet, also steht nirgends ein Postfach."
+          }
+        }
+      }
+    },
+    "Nothing waits on disk.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nichts wartet auf der Festplatte."
+          }
+        }
+      }
+    },
+    "Notifications": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mitteilungen"
+          }
+        }
+      }
+    },
+    "Notifications are off for mailcover. Turn them on in Settings › Apps › mailcover › Notifications.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mitteilungen sind für mailcover aus. Schalte sie in Einstellungen › Apps › mailcover › Mitteilungen ein."
+          }
+        }
+      }
+    },
+    "Notifications if you want.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mitteilungen, wenn du willst."
+          }
+        }
+      }
+    },
+    "Notify me of new mail": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bei neuer Mail benachrichtigen"
+          }
+        }
+      }
+    },
+    "OK": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        }
+      }
+    },
+    "On the device that has your account, run:": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Führe auf dem Gerät mit deinem Konto aus:"
+          }
+        }
+      }
+    },
+    "On the new phone: mailcover › Use my account from another device. On a computer: ssh %@ link %@. Valid once, for 10 minutes.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf dem neuen Telefon: mailcover › Konto von einem anderen Gerät nutzen. Am Computer: ssh %@ link %@. Einmal gültig, 10 Minuten lang."
+          }
+        }
+      }
+    },
+    "One address per shop. Mail lands in your inbox. Delete it when it gets annoying.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eine Adresse pro Shop. Die Mail landet in deinem Postfach. Lösche sie, wenn sie nervt."
+          }
+        }
+      }
+    },
+    "One credit makes one alias.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Guthaben ergibt einen Alias."
+          }
+        }
+      }
+    },
+    "One year, 20 pull aliases included. It does not renew by itself.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Jahr, 20 Pull-Aliasse inklusive. Verlängert sich nicht von selbst."
+          }
+        }
+      }
+    },
+    "Only on this phone. The server never sees it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur auf diesem Telefon. Der Server sieht sie nie."
+          }
+        }
+      }
+    },
+    "Only “New mail”": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur „Neue Mail“"
+          }
+        }
+      }
+    },
+    "Open the email again": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-Mail erneut öffnen"
+          }
+        }
+      }
+    },
+    "Opens mailcover with a new alias, already copied.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffnet mailcover mit einem neuen, bereits kopierten Alias."
+          }
+        }
+      }
+    },
+    "Other password managers": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Andere Passwortmanager"
+          }
+        }
+      }
+    },
+    "Paid once, through Apple, and added to this account. Apple knows who paid; we only learn that a package was paid, not by whom. One credit per alias. Up to 20 new aliases a day.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einmal über Apple bezahlt und diesem Konto gutgeschrieben. Apple weiß, wer bezahlt hat. Wir erfahren nur, dass ein Paket bezahlt wurde, nicht von wem. Ein Guthaben pro Alias. Bis zu 20 neue Aliasse am Tag."
+          }
+        }
+      }
+    },
+    "Password manager": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passwortmanager"
+          }
+        }
+      }
+    },
+    "Paste into Bitwarden": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Bitwarden einfügen"
+          }
+        }
+      }
+    },
+    "Pay once through Apple. Create up to 20 aliases a day. Apple knows who paid. We only see the purchase.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einmal über Apple bezahlen. Bis zu 20 Aliasse am Tag erstellen. Apple weiß, wer bezahlt hat. Wir sehen nur den Kauf."
+          }
+        }
+      }
+    },
+    "Privacy": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Datenschutz"
+          }
+        }
+      }
+    },
+    "Pull": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pull"
+          }
+        }
+      }
+    },
+    "Pull aliases don't forward. Mail is encrypted to this iPhone the moment it arrives, and only this iPhone can open it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pull-Aliasse leiten nicht weiter. Mail wird beim Eintreffen für dieses iPhone verschlüsselt, und nur dieses iPhone kann sie öffnen."
+          }
+        }
+      }
+    },
+    "Pull mail is encrypted to one device's key. Only that device can open it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pull-Mail wird für den Schlüssel eines Geräts verschlüsselt. Nur dieses Gerät kann sie öffnen."
+          }
+        }
+      }
+    },
+    "Pull mail is read on another device": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pull-Mail wird auf einem anderen Gerät gelesen"
+          }
+        }
+      }
+    },
+    "Pull: encrypted to this iPhone": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pull: für dieses iPhone verschlüsselt"
+          }
+        }
+      }
+    },
+    "QR code for your wallet": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QR-Code für deine Wallet"
+          }
+        }
+      }
+    },
+    "Read pull mail on this iPhone": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pull-Mail auf diesem iPhone lesen"
+          }
+        }
+      }
+    },
+    "Read pull mail on this iPhone?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pull-Mail auf diesem iPhone lesen?"
+          }
+        }
+      }
+    },
+    "Received": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Empfangen"
+          }
+        }
+      }
+    },
+    "Redeem": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einlösen"
+          }
+        }
+      }
+    },
+    "Redeem a pull voucher": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pull-Gutschein einlösen"
+          }
+        }
+      }
+    },
+    "Redeem a voucher": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gutschein einlösen"
+          }
+        }
+      }
+    },
+    "Remove": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entfernen"
+          }
+        }
+      }
+    },
+    "Remove API token %lld?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API-Token %lld entfernen?"
+          }
+        }
+      }
+    },
+    "Remove device %lld?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gerät %lld entfernen?"
+          }
+        }
+      }
+    },
+    "Send the email from **%@**, then check here. It counts within 30 minutes of asking.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sende die E-Mail von **%@** und prüfe dann hier. Sie zählt innerhalb von 30 Minuten nach der Anfrage."
+          }
+        }
+      }
+    },
+    "Sender and subject": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Absender und Betreff"
+          }
+        }
+      }
+    },
+    "Sender and subject are decrypted here, never by Apple or us.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Absender und Betreff werden hier entschlüsselt, nie von Apple oder uns."
+          }
+        }
+      }
+    },
+    "Sender or subject": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Absender oder Betreff"
+          }
+        }
+      }
+    },
+    "Server URL": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server-URL"
+          }
+        }
+      }
+    },
+    "Settings": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einstellungen"
+          }
+        }
+      }
+    },
+    "Share original (.eml)": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original teilen (.eml)"
+          }
+        }
+      }
+    },
+    "Show": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anzeigen"
+          }
+        }
+      }
+    },
+    "Show as text": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Als Text anzeigen"
+          }
+        }
+      }
+    },
+    "Show formatted": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Formatiert anzeigen"
+          }
+        }
+      }
+    },
+    "Shown once. Copy the API key into Bitwarden now: we cannot show it again. The copy stays on this phone and is cleared from the clipboard after two minutes.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird nur einmal angezeigt. Kopiere den API-Schlüssel jetzt in Bitwarden: Wir können ihn nicht erneut zeigen. Die Kopie bleibt auf diesem Telefon und wird nach zwei Minuten aus der Zwischenablage gelöscht."
+          }
+        }
+      }
+    },
+    "Shown only on this phone, e.g. the shop.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur auf diesem Telefon sichtbar, z. B. der Shop."
+          }
+        }
+      }
+    },
+    "Something went wrong": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Etwas ist schiefgelaufen"
+          }
+        }
+      }
+    },
+    "Source code": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quellcode"
+          }
+        }
+      }
+    },
+    "Subject": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Betreff"
+          }
+        }
+      }
+    },
+    "The code works once, for 10 minutes. This phone keeps its own key; you can remove it later from any device.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Code funktioniert einmal, 10 Minuten lang. Dieses Telefon behält seinen eigenen Schlüssel. Du kannst es später von jedem Gerät aus entfernen."
+          }
+        }
+      }
+    },
+    "The first voucher creates your account. Later ones add credits to it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der erste Gutschein erstellt dein Konto. Weitere laden Guthaben auf."
+          }
+        }
+      }
+    },
+    "The new device gets its own key and the same account: same credits, same addresses.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das neue Gerät bekommt einen eigenen Schlüssel und dasselbe Konto: gleiches Guthaben, gleiche Adressen."
+          }
+        }
+      }
+    },
+    "The server holds only ciphertext, for 72 hours at most.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Server hält nur verschlüsselte Daten, höchstens 72 Stunden."
+          }
+        }
+      }
+    },
+    "The token can only make aliases to this address. It cannot read the address, list or delete aliases. It counts as one of your devices; remove it there.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Token kann nur Aliasse auf diese Adresse erstellen. Es kann weder die Adresse lesen noch Aliasse auflisten oder löschen. Es zählt als eines deiner Geräte, entferne es dort."
+          }
+        }
+      }
+    },
+    "This app picks it up and the server forgets it.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese App holt sie ab, und der Server vergisst sie."
+          }
+        }
+      }
+    },
+    "This device's key": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schlüssel dieses Geräts"
+          }
+        }
+      }
+    },
+    "This iPhone reads your pull mail": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses iPhone liest deine Pull-Mail"
+          }
+        }
+      }
+    },
+    "This mail can't be opened": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Mail lässt sich nicht öffnen"
+          }
+        }
+      }
+    },
+    "This phone": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Telefon"
+          }
+        }
+      }
+    },
+    "To": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An"
+          }
+        }
+      }
+    },
+    "Unknown sender": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unbekannter Absender"
+          }
+        }
+      }
+    },
+    "Use an existing account": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bestehendes Konto nutzen"
+          }
+        }
+      }
+    },
+    "Use my account from another device": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konto von einem anderen Gerät nutzen"
+          }
+        }
+      }
+    },
+    "Use this iPhone": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses iPhone verwenden"
+          }
+        }
+      }
+    },
+    "Voucher": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gutschein"
+          }
+        }
+      }
+    },
+    "Waiting": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wartet"
+          }
+        }
+      }
+    },
+    "Waiting for approval. Pull starts as soon as Apple confirms.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wartet auf Freigabe. Pull startet, sobald Apple bestätigt."
+          }
+        }
+      }
+    },
+    "Waiting for approval. The aliases are added as soon as Apple confirms.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wartet auf Freigabe. Die Aliasse werden gutgeschrieben, sobald Apple bestätigt."
+          }
+        }
+      }
+    },
+    "Waiting on the server": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wartet auf dem Server"
+          }
+        }
+      }
+    },
+    "We keep no list.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wir führen keine Liste."
+          }
+        }
+      }
+    },
+    "We send Apple only a wake-up with no content. This iPhone then fetches the mail, decrypts it and writes the notification itself. Apple and we learn only that mail arrived, and when.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wir schicken Apple nur ein Wecksignal ohne Inhalt. Dieses iPhone holt dann die Mail, entschlüsselt sie und schreibt die Mitteilung selbst. Apple und wir erfahren nur, dass und wann Mail kam."
+          }
+        }
+      }
+    },
+    "Write the email": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-Mail schreiben"
+          }
+        }
+      }
+    },
+    "Yes, done": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ja, erledigt"
+          }
+        }
+      }
+    },
+    "Your addresses": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deine Adressen"
+          }
+        }
+      }
+    },
+    "Your aliases are kept only on this phone, not in iCloud or backups. Export them to keep a copy.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deine Aliasse liegen nur auf diesem Telefon, nicht in iCloud oder Backups. Exportiere sie, um eine Kopie zu behalten."
+          }
+        }
+      }
+    },
+    "Your aliases are listed only on this phone.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deine Aliasse stehen nur auf diesem Telefon."
+          }
+        }
+      }
+    },
+    "Your aliases show up here.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hier erscheinen deine Aliasse."
+          }
+        }
+      }
+    },
+    "Your key is your account.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Schlüssel ist dein Konto."
+          }
+        }
+      }
+    },
+    "Your password manager can no longer make aliases with it. Aliases keep forwarding.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Passwortmanager kann damit keine Aliasse mehr erstellen. Bestehende leiten weiter."
+          }
+        }
+      }
+    },
+    "Your pull year ended. A new one keeps your pull aliases. It does not renew by itself.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Pull-Jahr ist abgelaufen. Ein neues erhält deine Pull-Aliasse. Es verlängert sich nicht von selbst."
+          }
+        }
+      }
+    },
+    "or, in the app there: Account › Add a device.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "oder dort in der App: Konto › Gerät hinzufügen."
+          }
+        }
+      }
+    },
+    "No label": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ohne Bezeichnung"
+          }
+        }
+      }
+    },
+    "this alias": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "diesen Alias"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

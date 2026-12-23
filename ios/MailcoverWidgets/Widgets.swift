@@ -99,7 +99,7 @@ struct AliasWidgetView: View {
                     }
                     ForEach(entry.recent) { alias in
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(alias.label.isEmpty ? "No label" : alias.label).font(.subheadline.weight(.medium)).lineLimit(1)
+                            Text(alias.label.isEmpty ? String(localized: "No label") : alias.label).font(.subheadline.weight(.medium)).lineLimit(1)
                             Text(alias.address).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         }
                     }
