@@ -1,0 +1,12 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "New ${applicationName} alias": {
+      "localizations": {
+        "de": { "stringSet": { "state": "translated", "values": ["Neuer ${applicationName} Alias", "Erstelle einen ${applicationName} Alias"] } },
+        "en": { "stringSet": { "state": "translated", "values": ["New ${applicationName} alias", "Make a ${applicationName} alias"] } }
+      }
+    }
+  },
+  "version": "1.0"
+}

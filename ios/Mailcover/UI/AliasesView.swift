@@ -1,7 +1,9 @@
+import StoreKit
 import SwiftUI
 
 struct AliasesView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.requestReview) private var requestReview
     @State private var search = ""
     @State private var creating = false
     @State private var deleting: Vault.Alias?
@@ -52,8 +54,8 @@ struct AliasesView: View {
                     Button("New alias", systemImage: "plus") { creating = true }
                 }
             }
-            .sheet(isPresented: $creating) { NewAliasView() }
-            .confirmationDialog("Delete \(deleting?.label.isEmpty == false ? deleting!.label : "this alias")?",
+            .sheet(isPresented: $creating, onDismiss: askForReview) { NewAliasView() }
+            .confirmationDialog("Delete \(deleting?.label.isEmpty == false ? deleting!.label : String(localized: "this alias"))?",
                                 isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                                 titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
@@ -65,6 +67,11 @@ struct AliasesView: View {
             .refreshable { await model.refresh() }
         }
     }
+
+    /// From the third alias on the app is in real use. iOS decides whether and how often it really asks.
+    private func askForReview() {
+        if !model.demo && model.vault.aliases.count >= 3 { requestReview() }
+    }
 }
 
 private struct AliasRow: View {
@@ -72,7 +79,7 @@ private struct AliasRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(alias.label.isEmpty ? "No label" : alias.label)
+            Text(alias.label.isEmpty ? String(localized: "No label") : alias.label)
                 .foregroundStyle(alias.label.isEmpty ? .secondary : .primary)
             Text(alias.address)
                 .font(.footnote.monospaced())
