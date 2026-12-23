@@ -216,12 +216,12 @@ func TestDBJournalReplay(t *testing.T) {
 	rand.Read(r)
 	j := []byte(jrnMagic)
 	j = binary.BigEndian.AppendUint16(j, 1)
-	j = binary.BigEndian.AppendUint64(j, uint64(aliasOff+i*recLen))
+	j = binary.BigEndian.AppendUint64(j, uint64(db.alias.off+i*recLen))
 	j = binary.BigEndian.AppendUint32(j, recLen)
 	j = append(j, r...)
 	sum := sha256Sum(j)
 	j = append(j, sum...)
-	db.f.WriteAt(j, int64(jrnOff))
+	db.f.WriteAt(j, int64(db.jrnOff))
 	db.Close()
 
 	db2, err := OpenDB(db.Dir)
@@ -229,18 +229,18 @@ func TestDBJournalReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db2.Close()
-	if !bytes.Equal(db2.region(areaAlias, i), r) {
+	if !bytes.Equal(db2.region(db.alias, i), r) {
 		t.Fatal("journal not replayed")
 	}
 	head := make([]byte, 4)
-	db2.f.ReadAt(head, int64(jrnOff))
+	db2.f.ReadAt(head, int64(db.jrnOff))
 	if string(head) == jrnMagic {
 		t.Fatal("journal not overwritten")
 	}
 
 	// a corrupt journal is ignored
 	j[len(j)-1] ^= 1
-	db2.f.WriteAt(j, int64(jrnOff))
+	db2.f.WriteAt(j, int64(db.jrnOff))
 	db2.Close()
 	db3, err := OpenDB(db.Dir)
 	if err != nil {
@@ -361,7 +361,7 @@ func TestDBCanSell(t *testing.T) {
 	if !db.CanSell(100) {
 		t.Fatal("empty file does not sell")
 	}
-	db.tx(func(tx *txn) error { tx.addCredits(NumAliases * 8 / 10); return nil })
+	db.tx(func(tx *txn) error { tx.addCredits(int64(db.alias.n) * 8 / 10); return nil })
 	if db.CanSell(20) {
 		t.Fatal("sold above 80 %")
 	}
@@ -480,5 +480,51 @@ func putOldDevice(t *testing.T, db *DB, acct [32]byte, pub []byte) {
 	t.Helper()
 	if err := db.PutOldDevice(acct, pub); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDBGrow(t *testing.T) {
+	db, key := newTestDB(t)
+	server, err := OpenDB(db.Dir) // the running server holds its own handle
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	alias := "abcdefghijklmnopqrstuvwxyz@example.test"
+	if err := db.tx(func(tx *txn) error { tx.addCredits(7); _, err := tx.putAlias(alias, "a@example.org"); return err }); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{MinAliases, MinAliases + 8, MaxAliases + MinAliases} {
+		if err := db.Grow(n); err == nil {
+			t.Fatalf("grow %d accepted", n)
+		}
+	}
+	if err := db.Grow(4 * MinAliases); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []*DB{db, server} {
+		if got, ok := d.Lookup(alias); !ok || got != "a@example.org" {
+			t.Fatalf("alias lost: %q %v", got, ok)
+		}
+		if a, _, _, cr := d.Stats(); a != 1 || cr != 7 || d.Capacity() != 4*MinAliases {
+			t.Fatalf("aliases %d credit %d capacity %d", a, cr, d.Capacity())
+		}
+		if _, err := d.CheckOwner(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Writing through the server handle lands in the new file.
+	other := "zyxwvutsrqponmlkjihgfedcba@example.test"
+	if err := server.tx(func(tx *txn) error { _, err := tx.putAlias(other, "b@example.org"); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := db.Lookup(other); !ok {
+		t.Fatal("write after grow lost")
 	}
 }

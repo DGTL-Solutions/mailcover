@@ -16,14 +16,14 @@ func (db *DB) PutOldDevice(acct [32]byte, pub []byte) error {
 			}
 		}
 		id, k := deriveAcct(acct)
-		i, _ := db.find(areaAcct, id)
-		tx.put(areaAcct, i, seal(acctLen, id, k, a.marshal()[:1+4+MaxAddr*16+MaxDev*4+4+32+4]))
+		i, _ := db.find(db.acct, id)
+		tx.put(db.acct, i, seal(acctLen, id, k, a.marshal()[:1+4+MaxAddr*16+MaxDev*4+4+32+4]))
 		kid, kk := deriveKey(pub)
-		j, err := db.randomFreeSlot(areaAcct)
+		j, err := db.randomFreeSlot(db.acct)
 		if err != nil {
 			return err
 		}
-		tx.put(areaAcct, j, seal(acctLen, kid, kk, append(append([]byte{recKey}, acct[:]...), l[:]...)))
+		tx.put(db.acct, j, seal(acctLen, kid, kk, append(append([]byte{recKey}, acct[:]...), l[:]...)))
 		return nil
 	})
 }
