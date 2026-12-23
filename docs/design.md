@@ -165,7 +165,7 @@ id(32) ‖ nonce(24) ‖ XChaCha20-Poly1305(k, plaintext, AD = id). Free slots a
 
 ### 5.2 Aliases
 
-- 65,536 slots of 328 bytes, as in v1: plaintext = length(1) ‖ target(≤ 254) ‖ padding up to 256
+- 65,536 slots of 328 bytes to start with, growable to 1,048,576 (section 5.5), as in v1: plaintext = length(1) ‖ target(≤ 254) ‖ padding up to 256
 - **No account marker.** An alias does not reveal which account it belongs to.
 - `off` is allowed if Argon2id(target of the alias) matches a confirmed address of the account. The
   server sees the target anyway as soon as it opens the record with the alias.
@@ -198,7 +198,9 @@ id(32) ‖ nonce(24) ‖ XChaCha20-Poly1305(k, plaintext, AD = id). Free slots a
 
 - `buy` only sells as long as outstanding credit plus occupied aliases stay below 80 % of the alias slots. The
   reserve covers sold vouchers that have not yet been redeemed. A paid `redeem` is never rejected due to capacity.
-- Enlarging works without aliases: records are copied based on their id, the bitmap is extended.
+- `mc grow <slots>` enlarges the alias area in steps of 65,536 while the server runs: it writes a new
+  file in which every record keeps its slot number, renames it over the old one, and the server reopens
+  it. The file length alone says how many slots there are. Accounts and vouchers stay at 65,536.
 
 ## 6. SSH server
 

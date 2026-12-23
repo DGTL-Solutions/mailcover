@@ -40,26 +40,18 @@ import (
 )
 
 const (
-	magic3      = "MCOVER03"
-	salt2       = "mailcover-v2"
-	DBFile      = "mailcover.bin"
-	dkFile      = "dk"
-	NumAliases  = 1 << 16
+	magic3 = "MCOVER03"
+	salt2  = "mailcover-v2"
+	DBFile = "mailcover.bin"
+	dkFile = "dk"
+	// The alias area can grow (Grow) in steps of MinAliases. Accounts and vouchers are fixed: key records
+	// store their slot number in two bytes.
+	MinAliases  = 1 << 16
+	MaxAliases  = 1 << 20
 	NumAccts    = 1 << 16
 	NumVouchers = 1 << 16
 	acctLen     = 192
 	vouchLen    = 80
-
-	metaLen  = NumAliases/8 + NumAccts/8 + NumVouchers/8 + NumVouchers*2 + 1 + 8
-	ownOff3  = len(magic3) + 8
-	metaOff  = ownOff3 + owners*ownerLen
-	head3Len = metaOff + nonceLen + metaLen + tagLen
-	jrnOff   = head3Len
-	jrnLen   = 4 + 2 + metaLen + 4*(12+acctLen) + 2*(12+recLen) + 12*8 + 32 + 4096
-	aliasOff = jrnOff + jrnLen
-	acctOff  = aliasOff + NumAliases*recLen
-	vouchOff = acctOff + NumAccts*acctLen
-	DB3Len   = vouchOff + NumVouchers*vouchLen
 
 	acctPt  = acctLen - idLen - nonceLen - tagLen  // 120
 	vouchPt = vouchLen - idLen - nonceLen - tagLen // 8
@@ -72,17 +64,50 @@ type area struct {
 	off, n, size, bm int
 }
 
-var (
-	areaAlias = area{aliasOff, NumAliases, recLen, 0}
-	areaAcct  = area{acctOff, NumAccts, acctLen, NumAliases / 8}
-	areaVouch = area{vouchOff, NumVouchers, vouchLen, NumAliases/8 + NumAccts/8}
+const (
+	ownOff3 = len(magic3) + 8
+	metaOff = ownOff3 + owners*ownerLen
 )
 
-const (
-	monthOff     = NumAliases/8 + NumAccts/8 + NumVouchers/8
-	ownerMaskOff = monthOff + NumVouchers*2
-	creditOff    = ownerMaskOff + 1
-)
+// layout is where everything lies in a file with n alias slots. The file length alone tells n.
+type layout struct {
+	metaLen, head3Len, jrnOff, jrnLen, size int
+	monthOff, ownerMaskOff, creditOff       int
+	alias, acct, vouch                      area
+}
+
+func layoutFor(n int) layout {
+	var l layout
+	bms := n/8 + NumAccts/8 + NumVouchers/8
+	l.monthOff = bms
+	l.ownerMaskOff = l.monthOff + NumVouchers*2
+	l.creditOff = l.ownerMaskOff + 1
+	l.metaLen = l.creditOff + 8
+	l.head3Len = metaOff + nonceLen + l.metaLen + tagLen
+	l.jrnOff = l.head3Len
+	l.jrnLen = 4 + 2 + l.metaLen + 4*(12+acctLen) + 2*(12+recLen) + 12*8 + 32 + 4096
+	aliasOff := l.jrnOff + l.jrnLen
+	acctOff := aliasOff + n*recLen
+	vouchOff := acctOff + NumAccts*acctLen
+	l.size = vouchOff + NumVouchers*vouchLen
+	l.alias = area{aliasOff, n, recLen, 0}
+	l.acct = area{acctOff, NumAccts, acctLen, n / 8}
+	l.vouch = area{vouchOff, NumVouchers, vouchLen, n/8 + NumAccts/8}
+	return l
+}
+
+// layoutOf finds the layout that belongs to a file of this length.
+func layoutOf(size int64) (layout, error) {
+	for n := MinAliases; n <= MaxAliases; n += MinAliases {
+		if l := layoutFor(n); int64(l.size) == size {
+			return l, nil
+		}
+	}
+	return layout{}, errors.New("not a mailcover file")
+}
+
+// DB3Len is the size of a new file.
+var DB3Len = layoutFor(MinAliases).size
 
 var (
 	ErrNoPull   = errors.New("pull is not active on this account: buy pull")
@@ -149,9 +174,10 @@ func unseal(rec, id, k []byte) ([]byte, bool) {
 // ---------- File in RAM ----------
 
 type DB struct {
-	mu    sync.RWMutex
-	Dir   string
-	f     *os.File
+	mu  sync.RWMutex
+	Dir string
+	f   *os.File
+	layout
 	data  []byte
 	dk    []byte
 	meta  []byte
@@ -168,10 +194,10 @@ func (db *DB) region(a area, i int) []byte {
 func (db *DB) used(a area, i int) bool { return bit(db.meta[a.bm:], i) }
 
 func (db *DB) areaIdx(a area) map[[idLen]byte]int32 {
-	switch a {
-	case areaAlias:
+	switch a.off {
+	case db.alias.off:
 		return db.idx[0]
-	case areaAcct:
+	case db.acct.off:
 		return db.idx[1]
 	}
 	return db.idx[2]
@@ -196,7 +222,7 @@ func (db *DB) count(a area) int {
 	return n
 }
 
-func (db *DB) credits() uint64 { return binary.BigEndian.Uint64(db.meta[creditOff:]) }
+func (db *DB) credits() uint64 { return binary.BigEndian.Uint64(db.meta[db.creditOff:]) }
 
 // OpenDB opens the file, replays a pending journal and reads everything into memory.
 func OpenDB(dir string) (*DB, error) {
@@ -237,10 +263,19 @@ func (db *DB) locked(fn func() error) error {
 
 // load rereads the whole file. Call only while holding the lock.
 func (db *DB) load() error {
+	fi, err := db.f.Stat()
+	if err != nil {
+		return err
+	}
+	l, err := layoutOf(fi.Size())
+	if err != nil {
+		return err
+	}
+	db.layout = l
 	if err := db.replay(); err != nil {
 		return err
 	}
-	data := make([]byte, DB3Len)
+	data := make([]byte, l.size)
 	if _, err := db.f.ReadAt(data, 0); err != nil {
 		return fmt.Errorf("not a mailcover file: %w", err)
 	}
@@ -248,14 +283,14 @@ func (db *DB) load() error {
 		return errors.New("not a mailcover file")
 	}
 	aead, _ := chacha20poly1305.NewX(db.dk)
-	h := data[metaOff:head3Len]
+	h := data[metaOff:l.head3Len]
 	meta, err := aead.Open(nil, h[:nonceLen], h[nonceLen:], []byte(magic3))
 	if err != nil {
 		return errors.New("dk does not match the file")
 	}
 	db.data, db.meta = data, meta
 	db.gen = binary.BigEndian.Uint64(data[len(magic3):])
-	for n, a := range []area{areaAlias, areaAcct, areaVouch} {
+	for n, a := range []area{db.alias, db.acct, db.vouch} {
 		m := make(map[[idLen]byte]int32, a.n)
 		for i := 0; i < a.n; i++ {
 			if bit(meta[a.bm:], i) {
@@ -267,31 +302,156 @@ func (db *DB) load() error {
 	return nil
 }
 
-// Refresh reloads if another process has written.
+// Refresh reloads if another process has written or has replaced the file (Grow).
 func (db *DB) Refresh() error {
-	var g [8]byte
-	if _, err := db.f.ReadAt(g[:], int64(len(magic3))); err != nil {
+	same, err := db.unchanged()
+	if err != nil || same {
 		return err
-	}
-	pending, err := db.journalPending()
-	if err != nil {
-		return err
-	}
-	db.mu.RLock()
-	same := binary.BigEndian.Uint64(g[:]) == db.gen && !db.stale
-	db.mu.RUnlock()
-	if same && !pending {
-		return nil
 	}
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	return db.locked(func() error {
+		if _, err := db.reopen(); err != nil {
+			return err
+		}
 		if err := db.load(); err != nil {
 			return err
 		}
 		db.stale = false
 		return nil
 	})
+}
+
+func (db *DB) unchanged() (bool, error) {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+	if replaced, err := db.replaced(); err != nil || replaced || db.stale {
+		return false, err
+	}
+	var g [8]byte
+	if _, err := db.f.ReadAt(g[:], int64(len(magic3))); err != nil {
+		return false, err
+	}
+	pending, err := db.journalPending()
+	return err == nil && !pending && binary.BigEndian.Uint64(g[:]) == db.gen, err
+}
+
+// replaced reports whether the path now names another file than the open one.
+func (db *DB) replaced() (bool, error) {
+	open, err := db.f.Stat()
+	if err != nil {
+		return false, err
+	}
+	now, err := os.Stat(filepath.Join(db.Dir, DBFile))
+	if err != nil {
+		return false, err
+	}
+	return !os.SameFile(open, now), nil
+}
+
+// reopen switches to the file now at the path. Call only with db.mu held for writing.
+func (db *DB) reopen() (bool, error) {
+	replaced, err := db.replaced()
+	if err != nil || !replaced {
+		return false, err
+	}
+	f, err := os.OpenFile(filepath.Join(db.Dir, DBFile), os.O_RDWR, 0)
+	if err != nil {
+		return false, err
+	}
+	db.f.Close()
+	db.f, db.stale = f, true
+	return true, nil
+}
+
+// Capacity is the number of alias slots.
+func (db *DB) Capacity() int {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+	return db.alias.n
+}
+
+// Grow enlarges the alias area to n slots, while the server keeps running. Every record keeps its slot
+// number. The new file is written next to the old one and renamed over it, so a crash leaves either one.
+func (db *DB) Grow(n int) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	return db.locked(func() error {
+		if _, err := db.reopen(); err != nil {
+			return err
+		}
+		if err := db.load(); err != nil {
+			return err
+		}
+		db.stale = false
+		old := db.layout
+		if n <= old.alias.n || n > MaxAliases || n%MinAliases != 0 {
+			return fmt.Errorf("slots must be a multiple of %d, above %d and at most %d", MinAliases, old.alias.n, MaxAliases)
+		}
+		l := layoutFor(n)
+		data := make([]byte, l.size)
+		rand.Read(data)
+		copy(data, db.data[:metaOff]) // magic, generation, owner slots
+		binary.BigEndian.PutUint64(data[len(magic3):], db.gen+1)
+		meta := make([]byte, l.metaLen)
+		for _, a := range [][2]area{{old.alias, l.alias}, {old.acct, l.acct}, {old.vouch, l.vouch}} {
+			from, to := a[0], a[1]
+			copy(meta[to.bm:], db.meta[from.bm:from.bm+from.n/8])
+			copy(data[to.off:], db.data[from.off:from.off+from.n*from.size])
+		}
+		copy(meta[l.monthOff:], db.meta[old.monthOff:]) // months, owner mask, credits
+		aead, _ := chacha20poly1305.NewX(db.dk)
+		h := data[metaOff:l.head3Len]
+		aead.Seal(h[nonceLen:nonceLen], h[:nonceLen], meta, []byte(magic3))
+		if err := db.replaceFile(data); err != nil {
+			return err
+		}
+		if _, err := db.reopen(); err != nil {
+			return err
+		}
+		if err := db.load(); err != nil {
+			return err
+		}
+		db.stale = false
+		return nil
+	})
+}
+
+// replaceFile writes data durably over the file, keeping its owner and mode.
+func (db *DB) replaceFile(data []byte) error {
+	fi, err := db.f.Stat()
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(db.Dir, ".mailcover.bin.new")
+	os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp)
+	defer f.Close()
+	// The admin may run as root: the service must still be able to open the file.
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		if err := f.Chown(int(st.Uid), int(st.Gid)); err != nil {
+			return err
+		}
+	}
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(db.Dir, DBFile)); err != nil {
+		return err
+	}
+	d, err := os.Open(db.Dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }
 
 // ---------- Writing ----------
@@ -335,7 +495,7 @@ func (t *txn) addCredits(d int64) {
 	if c < 0 {
 		c = 0
 	}
-	binary.BigEndian.PutUint64(t.db.meta[creditOff:], uint64(c))
+	binary.BigEndian.PutUint64(t.db.meta[t.db.creditOff:], uint64(c))
 	t.dirty = true
 }
 
@@ -363,6 +523,9 @@ func (db *DB) tx(fn func(t *txn) error) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	return db.locked(func() error {
+		if _, err := db.reopen(); err != nil {
+			return err
+		}
 		var g [8]byte
 		if _, err := db.f.ReadAt(g[:], int64(len(magic3))); err != nil {
 			return err
@@ -393,7 +556,7 @@ func (db *DB) tx(fn func(t *txn) error) error {
 		db.gen++
 		binary.BigEndian.PutUint64(db.data[len(magic3):], db.gen)
 		aead, _ := chacha20poly1305.NewX(db.dk)
-		h := db.data[metaOff:head3Len]
+		h := db.data[metaOff:db.head3Len]
 		rand.Read(h[:nonceLen])
 		aead.Seal(h[nonceLen:nonceLen], h[:nonceLen], db.meta, []byte(magic3))
 		t.chg = append(t.chg, change{len(magic3), db.data[len(magic3) : len(magic3)+8]}, change{metaOff, h})
@@ -415,7 +578,7 @@ func (db *DB) tx(fn func(t *txn) error) error {
 // journalPending: is there a valid journal in the file that has not been wiped yet?
 func (db *DB) journalPending() (bool, error) {
 	var m [4]byte
-	if _, err := db.f.ReadAt(m[:], int64(jrnOff)); err != nil {
+	if _, err := db.f.ReadAt(m[:], int64(db.jrnOff)); err != nil {
 		return false, err
 	}
 	return string(m[:]) == jrnMagic, nil
@@ -434,10 +597,10 @@ func (db *DB) commit(chg []change) (journaled bool, err error) {
 	}
 	sum := sha256.Sum256(j)
 	j = append(j, sum[:]...)
-	if len(j) > jrnLen {
+	if len(j) > db.jrnLen {
 		return false, errors.New("journal too small")
 	}
-	if _, err := db.f.WriteAt(j, int64(jrnOff)); err != nil {
+	if _, err := db.f.WriteAt(j, int64(db.jrnOff)); err != nil {
 		return false, err
 	}
 	if err := db.f.Sync(); err != nil {
@@ -459,7 +622,7 @@ func (db *DB) commit(chg []change) (journaled bool, err error) {
 func (db *DB) wipeJournal(n int) error {
 	r := make([]byte, n)
 	rand.Read(r)
-	if _, err := db.f.WriteAt(r, int64(jrnOff)); err != nil {
+	if _, err := db.f.WriteAt(r, int64(db.jrnOff)); err != nil {
 		return err
 	}
 	return db.f.Sync()
@@ -468,8 +631,8 @@ func (db *DB) wipeJournal(n int) error {
 // replay applies a complete journal. An incomplete one is discarded; in that case nothing
 // was written in place yet.
 func (db *DB) replay() error {
-	j := make([]byte, jrnLen)
-	if _, err := db.f.ReadAt(j, int64(jrnOff)); err != nil {
+	j := make([]byte, db.jrnLen)
+	if _, err := db.f.ReadAt(j, int64(db.jrnOff)); err != nil {
 		return err
 	}
 	if string(j[:4]) != jrnMagic {
@@ -485,7 +648,7 @@ func (db *DB) replay() error {
 		off := int(binary.BigEndian.Uint64(j[p:]))
 		l := int(binary.BigEndian.Uint32(j[p+8:]))
 		p += 12
-		if l > len(j)-p || off < 0 || off+l > DB3Len || off < len(magic3) {
+		if l > len(j)-p || off < 0 || off+l > db.size || off < len(magic3) {
 			return db.wipeJournal(4) // incomplete: discard, otherwise every operation reloads
 		}
 		chg = append(chg, change{off, j[p : p+l]})
@@ -521,15 +684,16 @@ func CreateDB(dir string, ownerKey []byte) error {
 	}
 	dk := make([]byte, 32)
 	rand.Read(dk)
-	data := make([]byte, DB3Len)
+	l := layoutFor(MinAliases)
+	data := make([]byte, l.size)
 	rand.Read(data)
 	copy(data, magic3)
 	binary.BigEndian.PutUint64(data[len(magic3):], 1)
 	nonce := data[ownOff3 : ownOff3+nonceLen]
 	aead.Seal(data[ownOff3+nonceLen:ownOff3+nonceLen], nonce, dk, ownerAD3(0))
-	meta := make([]byte, metaLen)
-	meta[ownerMaskOff] = 1
-	h := data[metaOff:head3Len]
+	meta := make([]byte, l.metaLen)
+	meta[l.ownerMaskOff] = 1
+	h := data[metaOff:l.head3Len]
 	mk, _ := chacha20poly1305.NewX(dk)
 	mk.Seal(h[nonceLen:nonceLen], h[:nonceLen], meta, []byte(magic3))
 	if err := os.WriteFile(filepath.Join(dir, dkFile), dk, 0o600); err != nil {
@@ -572,7 +736,7 @@ func (db *DB) CheckOwner(ownerKey []byte) (int, error) {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	for i := 0; i < owners; i++ {
-		if db.meta[ownerMaskOff]&(1<<i) == 0 {
+		if db.meta[db.ownerMaskOff]&(1<<i) == 0 {
 			continue
 		}
 		o := db.ownerSlot(i)
@@ -592,7 +756,7 @@ func (db *DB) AddOwner3(ownerKey []byte) ([]byte, int, error) {
 	slot := -1
 	err := db.tx(func(t *txn) error {
 		for i := 0; i < owners; i++ {
-			if db.meta[ownerMaskOff]&(1<<i) != 0 {
+			if db.meta[db.ownerMaskOff]&(1<<i) != 0 {
 				continue
 			}
 			nk = make([]byte, 32)
@@ -601,7 +765,7 @@ func (db *DB) AddOwner3(ownerKey []byte) ([]byte, int, error) {
 			o := db.ownerSlot(i)
 			rand.Read(o[:nonceLen])
 			aead.Seal(o[nonceLen:nonceLen], o[:nonceLen], db.dk, ownerAD3(i))
-			db.meta[ownerMaskOff] |= 1 << i
+			db.meta[db.ownerMaskOff] |= 1 << i
 			t.chg = append(t.chg, change{ownOff3 + i*ownerLen, o})
 			slot = i
 			return nil
@@ -617,7 +781,7 @@ func (db *DB) RemoveOwner3(ownerKey []byte, i int) error {
 		return err
 	}
 	return db.tx(func(t *txn) error {
-		m := db.meta[ownerMaskOff]
+		m := db.meta[db.ownerMaskOff]
 		if i < 0 || i >= owners || m&(1<<i) == 0 {
 			return fmt.Errorf("owner slot %d is not in use", i)
 		}
@@ -626,7 +790,7 @@ func (db *DB) RemoveOwner3(ownerKey []byte, i int) error {
 		}
 		o := db.ownerSlot(i)
 		rand.Read(o)
-		db.meta[ownerMaskOff] &^= 1 << i
+		db.meta[db.ownerMaskOff] &^= 1 << i
 		t.chg = append(t.chg, change{ownOff3 + i*ownerLen, o})
 		return nil
 	})
@@ -644,14 +808,14 @@ func (db *DB) Lookup(alias string) (string, bool) {
 
 func (db *DB) findAlias(alias string) (int, string, bool) {
 	id, k := deriveAlias2(alias)
-	if i, ok := db.find(areaAlias, id); ok {
-		if pt, ok := unseal(db.region(areaAlias, i), id, k); ok && int(pt[0]) < ptLen {
+	if i, ok := db.find(db.alias, id); ok {
+		if pt, ok := unseal(db.region(db.alias, i), id, k); ok && int(pt[0]) < ptLen {
 			return i, string(pt[1 : 1+int(pt[0])]), true
 		}
 	}
 	id, k = derive(alias) // v1
-	if i, ok := db.find(areaAlias, id); ok {
-		if t, ok := openRecord(db.region(areaAlias, i), id, k); ok {
+	if i, ok := db.find(db.alias, id); ok {
+		if t, ok := openRecord(db.region(db.alias, i), id, k); ok {
 			return i, t, true
 		}
 	}
@@ -661,8 +825,8 @@ func (db *DB) findAlias(alias string) (int, string, bool) {
 func (db *DB) aliasTaken(alias string) bool {
 	id2, _ := deriveAlias2(alias)
 	id1, _ := derive(alias)
-	_, a := db.find(areaAlias, id2)
-	_, b := db.find(areaAlias, id1)
+	_, a := db.find(db.alias, id2)
+	_, b := db.find(db.alias, id1)
 	return a || b
 }
 
@@ -680,11 +844,11 @@ func (t *txn) putPullAlias(target string) (string, error) {
 	for t.db.aliasTaken(alias) {
 		alias = NewAliasLocal()
 	}
-	i, err := t.db.randomFreeSlot(areaAlias)
+	i, err := t.db.randomFreeSlot(t.db.alias)
 	if err != nil {
 		return "", err
 	}
-	t.put(areaAlias, i, sealAlias(alias, target))
+	t.put(t.db.alias, i, sealAlias(alias, target))
 	return alias, nil
 }
 
@@ -699,11 +863,11 @@ func (t *txn) putAlias(alias, target string) (string, error) {
 	} else if t.db.aliasTaken(alias) {
 		return "", ErrExists
 	}
-	i, err := t.db.randomFreeSlot(areaAlias)
+	i, err := t.db.randomFreeSlot(t.db.alias)
 	if err != nil {
 		return "", err
 	}
-	t.put(areaAlias, i, sealAlias(alias, target))
+	t.put(t.db.alias, i, sealAlias(alias, target))
 	return alias, nil
 }
 
@@ -737,7 +901,7 @@ func (db *DB) AdminRetarget(ownerKey []byte, alias, target string) error {
 		if !ok {
 			return ErrUnknown
 		}
-		t.put(areaAlias, i, sealAlias(alias, target))
+		t.put(db.alias, i, sealAlias(alias, target))
 		return nil
 	})
 }
@@ -749,7 +913,7 @@ func (db *DB) DropAlias(alias, want string) error {
 		if !ok || (want != "" && !sameAddr(target, want)) {
 			return ErrUnknown
 		}
-		t.free(areaAlias, i)
+		t.free(db.alias, i)
 		return nil
 	})
 }
@@ -883,11 +1047,11 @@ func (a *Account) hasLabel(l [4]byte) bool {
 
 func (db *DB) keyRec(pub []byte) (acct [32]byte, label [4]byte, ok bool) {
 	id, k := deriveKey(pub)
-	i, ok := db.find(areaAcct, id)
+	i, ok := db.find(db.acct, id)
 	if !ok {
 		return acct, label, false
 	}
-	p, ok := unseal(db.region(areaAcct, i), id, k)
+	p, ok := unseal(db.region(db.acct, i), id, k)
 	if !ok || p[0] != recKey {
 		return acct, label, false
 	}
@@ -898,11 +1062,11 @@ func (db *DB) keyRec(pub []byte) (acct [32]byte, label [4]byte, ok bool) {
 
 func (db *DB) account(acct [32]byte) (*Account, bool) {
 	id, k := deriveAcct(acct)
-	i, ok := db.find(areaAcct, id)
+	i, ok := db.find(db.acct, id)
 	if !ok {
 		return nil, false
 	}
-	p, ok := unseal(db.region(areaAcct, i), id, k)
+	p, ok := unseal(db.region(db.acct, i), id, k)
 	if !ok {
 		return nil, false
 	}
@@ -918,21 +1082,21 @@ func (db *DB) Account(acct [32]byte) (*Account, bool) {
 
 func (t *txn) putAccount(a *Account) error {
 	id, k := deriveAcct(a.ID)
-	i, ok := t.db.find(areaAcct, id)
+	i, ok := t.db.find(t.db.acct, id)
 	if !ok {
 		var err error
-		if i, err = t.db.randomFreeSlot(areaAcct); err != nil {
+		if i, err = t.db.randomFreeSlot(t.db.acct); err != nil {
 			return err
 		}
 	}
-	t.put(areaAcct, i, seal(acctLen, id, k, a.marshal()))
+	t.put(t.db.acct, i, seal(acctLen, id, k, a.marshal()))
 	return nil
 }
 
 // dropStaleKey deletes the key record of a revoked device. If the key has an account: errHasAccount.
 func (t *txn) dropStaleKey(pub []byte) error {
 	id, _ := deriveKey(pub)
-	i, ok := t.db.find(areaAcct, id)
+	i, ok := t.db.find(t.db.acct, id)
 	if !ok {
 		return nil
 	}
@@ -941,7 +1105,7 @@ func (t *txn) dropStaleKey(pub []byte) error {
 			return errHasAccount
 		}
 	}
-	t.free(areaAcct, i)
+	t.free(t.db.acct, i)
 	return nil
 }
 
@@ -957,7 +1121,7 @@ func (t *txn) addDevice(a *Account, pub []byte) (int, error) {
 		return 0, errors.New("5 devices and tokens already, remove one first: revoke <n>")
 	}
 	id, k := deriveKey(pub)
-	i, err := t.db.randomFreeSlot(areaAcct)
+	i, err := t.db.randomFreeSlot(t.db.acct)
 	if err != nil {
 		return 0, err
 	}
@@ -971,7 +1135,7 @@ func (t *txn) addDevice(a *Account, pub []byte) (int, error) {
 	a.KeySlot |= 1 << n
 	a.TokenSlot &^= 1 << n
 	p := append([]byte{recKey}, a.ID[:]...)
-	t.put(areaAcct, i, seal(acctLen, id, k, append(p, l[:]...)))
+	t.put(t.db.acct, i, seal(acctLen, id, k, append(p, l[:]...)))
 	return n, nil
 }
 
@@ -1078,7 +1242,7 @@ func (db *DB) OffForAccount(acct [32]byte, alias string) error {
 		if !ok || now != target {
 			return ErrUnknown
 		}
-		t.free(areaAlias, i)
+		t.free(db.alias, i)
 		return nil
 	})
 }
@@ -1161,8 +1325,8 @@ func (db *DB) Revoke(acct [32]byte, n int) error {
 		}
 		if l := a.Labels[n-1]; a.KeySlot&(1<<(n-1)) != 0 {
 			// delete the key record right away, otherwise it would stay until the key logs in again
-			if i := int(binary.BigEndian.Uint16(l[:])); db.used(areaAcct, i) && bytes.Equal(db.region(areaAcct, i)[:2], l[2:]) {
-				t.free(areaAcct, i)
+			if i := int(binary.BigEndian.Uint16(l[:])); db.used(db.acct, i) && bytes.Equal(db.region(db.acct, i)[:2], l[2:]) {
+				t.free(db.acct, i)
 			}
 			a.KeySlot &^= 1 << (n - 1)
 		}
@@ -1225,7 +1389,7 @@ func month(t time.Time) uint16 {
 }
 
 func (db *DB) voucherMonth(i int) uint16 {
-	return binary.BigEndian.Uint16(db.meta[monthOff+2*i:])
+	return binary.BigEndian.Uint16(db.meta[db.monthOff+2*i:])
 }
 
 // freeOldVouchers frees slots whose month is at least 5 months ago, without opening them.
@@ -1238,8 +1402,8 @@ func (t *txn) freeOldVouchers(now time.Time) {
 	m := month(now)
 	n := 0
 	for i := 0; i < NumVouchers && n < maxFree; i++ {
-		if t.db.used(areaVouch, i) && m >= t.db.voucherMonth(i)+5 {
-			t.free(areaVouch, i)
+		if t.db.used(t.db.vouch, i) && m >= t.db.voucherMonth(i)+5 {
+			t.free(t.db.vouch, i)
 			n++
 		}
 	}
@@ -1333,19 +1497,19 @@ func (db *DB) redeem(pub []byte, voucher string, credits uint32, paid uint64, no
 	err := db.tx(func(t *txn) error {
 		keys := voucherKeys(voucher)
 		for _, k := range keys {
-			if id, _ := deriveVoucher(k); db.has(areaVouch, id) {
+			if id, _ := deriveVoucher(k); db.has(db.vouch, id) {
 				return ErrUsed
 			}
 		}
 		t.freeOldVouchers(now)
 		for _, k := range keys {
 			vid, vk := deriveVoucher(k)
-			vi, err := db.randomFreeSlot(areaVouch)
+			vi, err := db.randomFreeSlot(db.vouch)
 			if err != nil {
 				return err
 			}
-			t.put(areaVouch, vi, seal(vouchLen, vid, vk, binary.BigEndian.AppendUint64(nil, paid)))
-			binary.BigEndian.PutUint16(db.meta[monthOff+2*vi:], month(now))
+			t.put(db.vouch, vi, seal(vouchLen, vid, vk, binary.BigEndian.AppendUint64(nil, paid)))
+			binary.BigEndian.PutUint16(db.meta[db.monthOff+2*vi:], month(now))
 		}
 		acct, label, ok := db.keyRec(pub)
 		var a *Account
@@ -1376,7 +1540,7 @@ func (db *DB) VoucherUsed(voucher string) bool {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	for _, k := range voucherKeys(voucher) {
-		if id, _ := deriveVoucher(k); db.has(areaVouch, id) {
+		if id, _ := deriveVoucher(k); db.has(db.vouch, id) {
 			return true
 		}
 	}
@@ -1392,14 +1556,14 @@ func (db *DB) has(a area, id []byte) bool {
 func (db *DB) CanSell(credits int) bool {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
-	return db.credits()+uint64(db.count(areaAlias))+uint64(credits) < NumAliases*8/10
+	return db.credits()+uint64(db.count(db.alias))+uint64(credits) < uint64(db.alias.n)*8/10
 }
 
 // Stats for the admin: used slots and outstanding credits.
 func (db *DB) Stats() (aliases, accts, vouchers int, credits uint64) {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
-	return db.count(areaAlias), db.count(areaAcct), db.count(areaVouch), db.credits()
+	return db.count(db.alias), db.count(db.acct), db.count(db.vouch), db.credits()
 }
 
 var (
@@ -1439,14 +1603,14 @@ func (db *DB) MigrateV1(ownerKey []byte) (int, error) {
 		err = db.tx(func(t *txn) error {
 			for _, i := range batch {
 				rec := append([]byte(nil), old.slot(i)...)
-				if _, ok := db.find(areaAlias, rec[:idLen]); ok {
+				if _, ok := db.find(db.alias, rec[:idLen]); ok {
 					continue
 				}
-				j, err := db.randomFreeSlot(areaAlias)
+				j, err := db.randomFreeSlot(db.alias)
 				if err != nil {
 					return err
 				}
-				t.put(areaAlias, j, rec)
+				t.put(db.alias, j, rec)
 				n++
 			}
 			return nil

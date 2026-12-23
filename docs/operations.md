@@ -81,6 +81,7 @@ mc off <alias> | mc to <alias> --to new@x.com | mc check <alias>
 mc account "<ssh-key>" <address> <n>   # account with a confirmed address and n credits (e.g. for an iPhone)
 mc voucher <n> <days>        # admin voucher, signed locally, 90 days at most
 mc stats | mc version
+mc grow 262144                # more alias slots, without a restart
 mc update --status | mc update --rollback
 ```
 
