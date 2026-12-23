@@ -129,7 +129,7 @@ func TestTokenRevokeAndForget(t *testing.T) {
 	db, a, pub := tokenAccount(t)
 	tok, _ := db.NewToken(a.ID, a.Labels[0], "me@example.org")
 	n := tokenIndex(t, db, a.ID)
-	used := db.count(areaAcct)
+	used := db.count(db.acct)
 
 	// The last SSH key stays, even with a token next to it
 	if err := db.Revoke(a.ID, 1); err == nil {
@@ -158,7 +158,7 @@ func TestTokenRevokeAndForget(t *testing.T) {
 	if _, _, err := db.TokenAccount(tok); !errors.Is(err, ErrBadToken) {
 		t.Fatalf("revoked token: %v", err)
 	}
-	if db.count(areaAcct) != used-1 {
+	if db.count(db.acct) != used-1 {
 		t.Fatal("token record not freed")
 	}
 	cur, _ = db.Account(a.ID)
@@ -215,11 +215,11 @@ func TestTokenNothingOnDisk(t *testing.T) {
 		}
 	}
 	id, k := deriveKey(tokenPub(raw[:tokenSecret]))
-	i, ok := db.find(areaAcct, id)
+	i, ok := db.find(db.acct, id)
 	if !ok {
 		t.Fatal("no record")
 	}
-	p, ok := unseal(db.region(areaAcct, i), id, k)
+	p, ok := unseal(db.region(db.acct, i), id, k)
 	if !ok || p[0] != recKey || !bytes.Equal(p[1:33], a.ID[:]) {
 		t.Fatal("token record is not a key record")
 	}
@@ -346,7 +346,7 @@ func TestCancelWhileWaitingForFileLock(t *testing.T) {
 		t.Fatalf("cancelled transaction: %v", err)
 	}
 	after, _ := db.Account(a.ID)
-	if after.Credits != a.Credits || db.count(areaAlias) != 0 {
+	if after.Credits != a.Credits || db.count(db.alias) != 0 {
 		t.Fatal("cancelled request spent credit or created alias")
 	}
 }

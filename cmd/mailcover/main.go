@@ -145,13 +145,33 @@ func main() {
 	case "stats":
 		err = withOwner(cfg, func(db *store.DB, _ []byte) error {
 			a, c, v, cr := db.Stats()
-			fmt.Printf("aliases %d/%d, accounts+keys %d/%d, vouchers %d/%d, open credit %d\n", a, store.NumAliases, c, store.NumAccts, v, store.NumVouchers, cr)
+			fmt.Printf("aliases %d/%d, accounts+keys %d/%d, vouchers %d/%d, open credit %d\n", a, db.Capacity(), c, store.NumAccts, v, store.NumVouchers, cr)
 			return nil
 		})
+	case "grow":
+		err = cmdGrow(cfg, args)
 	default:
 		usage()
 	}
 	fail(err)
+}
+
+// cmdGrow enlarges the alias area while the server keeps running.
+func cmdGrow(cfg config, args []string) error {
+	if len(args) != 1 {
+		usage()
+	}
+	n, err := strconv.Atoi(args[0])
+	if err != nil {
+		return err
+	}
+	return withOwner(cfg, func(db *store.DB, _ []byte) error {
+		if err := db.Grow(n); err != nil {
+			return err
+		}
+		fmt.Printf("%d alias slots now.\n", db.Capacity())
+		return nil
+	})
 }
 
 func usage() {
@@ -167,6 +187,7 @@ func usage() {
   check <alias>                    show target
   owner add | owner off <slot>     generate or remove an owner key                               (owner key)
   account <key> <address> <n>      create account with confirmed address and n credits           (owner key)
+  grow <slots>                     more alias slots, steps of 65536, no restart needed            (owner key)
   stats                            used slots and open credit                                    (owner key)
   version                          commit and SHA-256 of this program
 
