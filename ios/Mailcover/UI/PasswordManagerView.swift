@@ -24,7 +24,7 @@ struct PasswordManagerView: View {
                 steps
             } else if model.confirmedAddresses.isEmpty {
                 Section {
-                    Text("Confirm an address first. The token makes aliases that forward to it. Confirmed on another device? Add it under Account › Your addresses.")
+                    Text("Confirm an address first. The token makes aliases that forward to it. Confirmed on another device? Add it under Settings › Your addresses.")
                 }
             } else {
                 Section {

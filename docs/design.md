@@ -28,6 +28,7 @@ mail address, statistics, logs, spam filters with content inspection.
 | Monero | 100 aliases €6.49, 500 aliases €12.99. Pull remains fixed in XMR. |
 | Apple (Germany) | 100 aliases 7.49 €, 500 aliases 14.99 €, a pull year 34.99 € (non-renewing subscription). Older transactions retain their original credit amounts. |
 | Credit | One point per alias created, deleting refunds nothing |
+| Free aliases | 3 once per iPhone in the iOS app (`free <token>`, Apple DeviceCheck), only for a new account. Forwarding still needs a confirmed address. Pull is never free. Apple learns that this iPhone asked; we learn nothing about the device and store no token |
 | Confirmation | The user sends a mail to mailcover, checked via DKIM. mailcover never sends mails of its own |
 | Targets | An alias forwards only to a confirmed address of its account, at most 3 per account |
 | Monero | Two view-only wallets on two independent third-party nodes, rootless Podman containers in the VM. A payment counts only if both see it. No own node |

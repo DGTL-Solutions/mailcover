@@ -28,6 +28,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/DGTL-Solutions/mailcover/internal/appstore"
+	"github.com/DGTL-Solutions/mailcover/internal/devicecheck"
 	"github.com/DGTL-Solutions/mailcover/internal/dkim"
 	"github.com/DGTL-Solutions/mailcover/internal/limits"
 	"github.com/DGTL-Solutions/mailcover/internal/pay"
@@ -49,6 +50,7 @@ type SSHD struct {
 	Apple   *appstore.Verifier // in-app purchases from the iOS app, nil = not accepted
 	API     string             // base URL of the HTTPS API for password managers, empty = no tokens
 	Push    bool               // push notifications for pull mail can be sent (APNs is set up)
+	Free    DeviceCheck        // free aliases once per iPhone, nil = none
 	// PerDay counts the daily limits. Shared with the other SSH listener and the API, so that the
 	// 20 new aliases a day hold for the account, whichever way it comes. nil = own counter.
 	PerDay *limits.Window
@@ -307,6 +309,11 @@ func printable(s string) bool {
 
 func (d *SSHD) help() string {
 	h := "ssh " + d.Host
+	free := ""
+	if d.Free != nil {
+		// The iOS app looks for this line before it offers them
+		free = "  " + h + " free <token>        3 aliases once per iPhone (the app does this)\n"
+	}
 	return `mailcover: email aliases over SSH. Your SSH key is your account.
 
   ` + h + ` buy 100|500          voucher and Monero address (100 aliases €6.49, 500 aliases €12.99)
@@ -318,9 +325,10 @@ func (d *SSHD) help() string {
   ` + h + ` forget <address>    remove a confirmed address
   ` + h + ` link [code]         add another device
   ` + h + ` keys | revoke <n>   list or remove devices and tokens
+  ` + h + ` delete-all yes      delete everything under your key: credits, addresses, devices
   ` + h + ` token <address>     API token for password managers (Bitwarden), see mailcover.de
   ` + h + ` version             running build
-
+` + free + `
 Every alias and voucher is shown once. Save it: we keep no list and cannot look it up.
 
 Pull, for mail that never leaves us in plain text (€30 a year, 20 aliases included):
@@ -351,6 +359,11 @@ func (d *SSHD) run(pub []byte, limitKey, line string) (string, int) {
 		return d.Version, 0
 	case cmd == "buy" && len(args) == 1:
 		return d.buy(args[0])
+	case cmd == "free" && len(args) == 1 && d.Free != nil:
+		if !d.perHour.Take("free:"+limitKey, 5) {
+			return "too many attempts, try again in an hour", 1
+		}
+		return d.free(pub, args[0])
 	case cmd == "redeem-apple" && len(args) == 1:
 		if !d.perHour.Take("redeem:"+limitKey, 10) {
 			return "too many attempts, try again in an hour", 1
@@ -547,6 +560,23 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 			return "revoked. It held the pull key: new pull mail waits at the sender until another device runs: ssh " + d.Host + " pullkey", 0
 		}
 		return "revoked", 0
+	case cmd == "delete-all" && len(args) == 1 && strings.ToLower(args[0]) == "yes":
+		a, ok := d.DB.Account(s.Acct)
+		if !ok {
+			return fail(store.ErrNoAccount)
+		}
+		if err := d.DB.DeleteAccount(s.Acct); err != nil {
+			return fail(err)
+		}
+		if d.Boxes != nil && a.PullUntil > 0 {
+			d.syncMu.Lock()
+			defer d.syncMu.Unlock()
+			// Expired long ago: the next sweep deletes the mailbox with everything in it
+			if err := d.Boxes.Sync(store.PullBox(s.Acct), [32]byte{}, 0); err != nil {
+				return "deleted. The pull mailbox is deleted when its time is up", 0
+			}
+		}
+		return "deleted. Aliases you did not delete keep forwarding", 0
 	}
 	return "unknown command, see: ssh " + d.Host + " help", 1
 }
@@ -663,6 +693,32 @@ func (d *SSHD) redeem(pub []byte, v string) (string, int) {
 		return err.Error(), 1
 	}
 	return fmt.Sprintf("credits: %d\nNext, confirm the address aliases should forward to:\n  ssh %s verify", a.Credits, d.Host), 0
+}
+
+// DeviceCheck marks an iPhone as served, or says that it was already (devicecheck.Client).
+type DeviceCheck interface{ Claim(token string) error }
+
+// free gives a new account its free aliases, once per iPhone. The checks that can fail come before Apple's
+// mark, so that nobody loses the offer to a refusal.
+func (d *SSHD) free(pub []byte, token string) (string, int) {
+	if d.DB.HasAccount(pub) {
+		return "free aliases are only for new accounts", 1
+	}
+	if !d.DB.CanSell(store.FreeCredits) {
+		return "no free aliases right now, please try again later", 1
+	}
+	switch err := d.Free.Claim(token); {
+	case errors.Is(err, devicecheck.ErrUsed), errors.Is(err, devicecheck.ErrInvalid):
+		return err.Error(), 1
+	case err != nil:
+		fmt.Fprintln(os.Stderr, "free:", err)
+		return "Apple cannot be reached, please try again later", 1
+	}
+	a, err := d.DB.GrantFree(pub)
+	if err != nil {
+		return err.Error(), 1
+	}
+	return fmt.Sprintf("credits: %d", a.Credits), 0
 }
 
 // redeemApple credits an in-app purchase from the iOS app: the transaction as Apple signed it. It is recorded as

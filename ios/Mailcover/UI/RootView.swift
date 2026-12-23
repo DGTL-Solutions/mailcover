@@ -22,7 +22,7 @@ struct RootView: View {
                         Label { Text("Pull") } icon: { Image(uiImage: PullGlyph.tabImage) }
                     }
                     .badge(PullModel.shared.unread)
-                    Tab("Account", systemImage: "person.crop.circle", value: Router.Tab.account) { AccountView() }
+                    Tab("Settings", systemImage: "gearshape", value: Router.Tab.account) { AccountView() }
                 }
             }
         }

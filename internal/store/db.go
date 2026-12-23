@@ -1336,6 +1336,31 @@ func (db *DB) Revoke(acct [32]byte, n int) error {
 	})
 }
 
+// DeleteAccount removes the account, every device and token on it, and its unused credits. The aliases stay:
+// nobody but their owner knows which ones belong to it.
+func (db *DB) DeleteAccount(acct [32]byte) error {
+	return db.tx(func(t *txn) error {
+		a, ok := db.account(acct)
+		if !ok {
+			return ErrNoAccount
+		}
+		for n, l := range a.Labels {
+			if l == ([4]byte{}) || a.KeySlot&(1<<n) == 0 {
+				continue // records of older devices go when their key logs in the next time
+			}
+			if i := int(binary.BigEndian.Uint16(l[:])); db.used(db.acct, i) && bytes.Equal(db.region(db.acct, i)[:2], l[2:]) {
+				t.free(db.acct, i)
+			}
+		}
+		id, _ := deriveAcct(acct)
+		if i, ok := db.find(db.acct, id); ok {
+			t.free(db.acct, i)
+		}
+		t.addCredits(-int64(a.Credits))
+		return nil
+	})
+}
+
 // AdminAccount directly creates an account with a confirmed address and credits (owner key).
 func (db *DB) AdminAccount(ownerKey, pub []byte, addr string, credits uint32) error {
 	if _, err := db.CheckOwner(ownerKey); err != nil {
@@ -1440,6 +1465,31 @@ func voucherKeys(v string) []string {
 	}
 	pid := PaymentID(v)
 	return []string{v, "pid:" + hex.EncodeToString(pid[:])}
+}
+
+// FreeCredits is what an iPhone gets once, without paying. Enough to try forwarding, not pull.
+const FreeCredits = 3
+
+// HasAccount reports whether this key belongs to an account.
+func (db *DB) HasAccount(pub []byte) bool {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+	_, _, ok := db.keyRec(pub)
+	return ok
+}
+
+// GrantFree creates an account with the free credits for a key that has none.
+func (db *DB) GrantFree(pub []byte) (*Account, error) {
+	var out *Account
+	err := db.tx(func(t *txn) error {
+		if _, _, ok := db.keyRec(pub); ok {
+			return errHasAccount
+		}
+		var err error
+		out, err = t.createAccount(pub, FreeCredits)
+		return err
+	})
+	return out, err
 }
 
 func (db *DB) redeem(pub []byte, voucher string, credits uint32, paid uint64, now time.Time, extra func(*Account, [4]byte)) (*Account, error) {

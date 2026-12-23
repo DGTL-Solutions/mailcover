@@ -121,16 +121,6 @@
         }
       }
     },
-    "Account": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Konto"
-          }
-        }
-      }
-    },
     "Active until": {
       "localizations": {
         "de": {
@@ -331,12 +321,12 @@
         }
       }
     },
-    "Confirm an address first. The token makes aliases that forward to it. Confirmed on another device? Add it under Account › Your addresses.": {
+    "Confirm an address first. The token makes aliases that forward to it. Confirmed on another device? Add it under Settings › Your addresses.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bestätige zuerst eine Adresse. Das Token erstellt Aliasse, die dorthin weiterleiten. Auf einem anderen Gerät bestätigt? Füge sie unter Konto › Deine Adressen hinzu."
+            "value": "Bestätige zuerst eine Adresse. Das Token erstellt Aliasse, die dorthin weiterleiten. Auf einem anderen Gerät bestätigt? Füge sie unter Einstellungen › Deine Adressen hinzu."
           }
         }
       }
@@ -441,6 +431,36 @@
         }
       }
     },
+    "Delete all data": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Daten löschen"
+          }
+        }
+      }
+    },
+    "Delete all data?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Daten löschen?"
+          }
+        }
+      }
+    },
+    "Delete everything": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alles löschen"
+          }
+        }
+      }
+    },
     "Delete this alias?": {
       "localizations": {
         "de": {
@@ -457,6 +477,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Diese Mail von diesem iPhone löschen?"
+          }
+        }
+      }
+    },
+    "Deletes everything under your key: credits, pull time, confirmed addresses, linked devices, the aliases on this iPhone, its mail and the key itself. Nothing is refunded. This can't be undone.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Löscht alles, was zu deinem Schlüssel gehört: Guthaben, Pull-Zeit, bestätigte Adressen, verbundene Geräte, die Aliasse auf diesem iPhone, dessen Mail und den Schlüssel selbst. Es wird nichts erstattet. Das lässt sich nicht rückgängig machen."
           }
         }
       }
@@ -1031,6 +1061,16 @@
         }
       }
     },
+    "No label": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ohne Bezeichnung"
+          }
+        }
+      }
+    },
     "No mail yet": {
       "localizations": {
         "de": {
@@ -1341,16 +1381,6 @@
         }
       }
     },
-    "QR code for your wallet": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "QR-Code für deine Wallet"
-          }
-        }
-      }
-    },
     "Read pull mail on this iPhone": {
       "localizations": {
         "de": {
@@ -1377,36 +1407,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Empfangen"
-          }
-        }
-      }
-    },
-    "Redeem": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Einlösen"
-          }
-        }
-      }
-    },
-    "Redeem a pull voucher": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pull-Gutschein einlösen"
-          }
-        }
-      }
-    },
-    "Redeem a voucher": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gutschein einlösen"
           }
         }
       }
@@ -1601,16 +1601,6 @@
         }
       }
     },
-    "The first voucher creates your account. Later ones add credits to it.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Der erste Gutschein erstellt dein Konto. Weitere laden Guthaben auf."
-          }
-        }
-      }
-    },
     "The new device gets its own key and the same account: same credits, same addresses.": {
       "localizations": {
         "de": {
@@ -1701,6 +1691,16 @@
         }
       }
     },
+    "Try 3 aliases for free": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 Aliasse kostenlos testen"
+          }
+        }
+      }
+    },
     "Unknown sender": {
       "localizations": {
         "de": {
@@ -1737,16 +1737,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dieses iPhone verwenden"
-          }
-        }
-      }
-    },
-    "Voucher": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gutschein"
           }
         }
       }
@@ -1901,22 +1891,12 @@
         }
       }
     },
-    "or, in the app there: Account › Add a device.": {
+    "or, in the app there: Settings › Add a device.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "oder dort in der App: Konto › Gerät hinzufügen."
-          }
-        }
-      }
-    },
-    "No label": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ohne Bezeichnung"
+            "value": "oder dort in der App: Einstellungen › Gerät hinzufügen."
           }
         }
       }
@@ -1927,6 +1907,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "diesen Alias"
+          }
+        }
+      }
+    },
+    "until %@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "bis %@"
           }
         }
       }

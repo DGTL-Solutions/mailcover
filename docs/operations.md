@@ -85,6 +85,14 @@ mc grow 262144                # more alias slots, without a restart
 mc update --status | mc update --rollback
 ```
 
+## Free aliases (DeviceCheck)
+
+The iOS app offers 3 aliases once per iPhone, only for a key without an account. Create a key with
+"DeviceCheck" enabled in the developer account, put it into the data directory as `devicecheck.p8`
+(owner `mailcover`, mode 600) and set `MAILCOVER_DEVICECHECK=<key ID>:<team ID>`. A broken setting logs
+`free aliases off:` once. Apple keeps the "had them" bit per device and developer team, so it survives
+reinstalling the app. Pull is never free.
+
 ## Updates
 
 A release is only made from a tag signed by the owner:
