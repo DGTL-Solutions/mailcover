@@ -165,8 +165,6 @@ struct PullIntroView: View {
 
                 VStack(spacing: 8) {
                     BuyPullButton()
-                    NavigationLink { RedeemView() } label: { Text("Redeem a pull voucher") }
-                        .buttonStyle(.monoOutline)
                     Text(model.status.pullUntil == nil
                          ? "One year, 20 pull aliases included. It does not renew by itself."
                          : "Your pull year ended. A new one keeps your pull aliases. It does not renew by itself.")
@@ -257,7 +255,6 @@ struct PullSettingsView: View {
             Section {
                 BuyPullButton(title: model.pullActive ? "Add a year" : "Get Pull for a year")
                     .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
-                NavigationLink("Redeem a pull voucher") { RedeemView() }
             } footer: {
                 Text("Each year adds 20 pull aliases. Pull does not renew by itself.")
             }

@@ -1,38 +1,5 @@
 import SwiftUI
 
-struct RedeemView: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var code = ""
-
-    var body: some View {
-        Form {
-            Section {
-                TextField("Voucher", text: $code)
-                    .font(.body.monospaced())
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-            } footer: {
-                Text("The first voucher creates your account. Later ones add credits to it.")
-            }
-            Section {
-                Button {
-                    Task { if await model.redeem(code) { dismiss() } }
-                } label: {
-                    HStack {
-                        Text("Redeem")
-                        Spacer()
-                        if model.busy { ProgressView() }
-                    }
-                }
-                .disabled(code.isEmpty || model.busy)
-                PasteButton(payloadType: String.self) { code = $0.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? code }
-            }
-        }
-        .navigationTitle("Redeem a voucher")
-    }
-}
-
 /// This phone joins an account that already exists on a computer or another phone.
 struct JoinView: View {
     @Environment(AppModel.self) private var model
@@ -44,7 +11,7 @@ struct JoinView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("On the device that has your account, run:")
                     Text("ssh \(Server.host) link").font(.body.monospaced()).textSelection(.enabled)
-                    Text("or, in the app there: Account › Add a device.")
+                    Text("or, in the app there: Settings › Add a device.")
                 }
                 .foregroundStyle(.secondary)
             }

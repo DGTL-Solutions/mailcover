@@ -6,15 +6,15 @@ struct AccountView: View {
     @State private var confirming = false
     @State private var addingConfirmed = false
     @State private var confirmedElsewhere = ""
+    @State private var deleting = false
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     LabeledContent("Credits", value: "\(model.status.credits)")
-                    if let until = model.status.pullUntil { LabeledContent("Pull", value: "until \(until)") }
+                    if let until = model.status.pullUntil { LabeledContent("Pull", value: String(localized: "until \(until)")) }
                     NavigationLink("Buy aliases") { BuyPage() }
-                    NavigationLink("Redeem a voucher") { RedeemView() }
                 } footer: {
                     Text("One credit makes one alias.")
                 }
@@ -78,8 +78,24 @@ struct AccountView: View {
                         }
                     }
                 }
+
+                Section {
+                    Button(role: .destructive) { deleting = true } label: {
+                        HStack {
+                            Text("Delete all data")
+                            Spacer()
+                            if model.busy { ProgressView() }
+                        }
+                    }
+                    .disabled(model.busy)
+                }
             }
-            .navigationTitle("Account")
+            .navigationTitle("Settings")
+            .confirmationDialog("Delete all data?", isPresented: $deleting, titleVisibility: .visible) {
+                Button("Delete everything", role: .destructive) { Task { _ = await model.deleteAll() } }
+            } message: {
+                Text("Deletes everything under your key: credits, pull time, confirmed addresses, linked devices, the aliases on this iPhone, its mail and the key itself. Nothing is refunded. This can't be undone.")
+            }
             .refreshable { await model.refresh() }
             .sheet(isPresented: $confirming) { NavigationStack { ConfirmAddressView() } }
             .alert("Address confirmed on another device", isPresented: $addingConfirmed) {

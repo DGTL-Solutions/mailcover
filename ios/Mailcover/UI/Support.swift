@@ -1,4 +1,3 @@
-import CoreImage.CIFilterBuiltins
 import MessageUI
 import SwiftUI
 
@@ -38,32 +37,6 @@ struct CopyRow: View {
             .buttonStyle(.borderless)
             .contentTransition(.symbolEffect(.replace))
         }
-    }
-}
-
-/// A QR code drawn by Core Image, sharp at any size.
-struct QRCodeView: View {
-    var text: String
-
-    var body: some View {
-        if let image = Self.render(text) {
-            Image(uiImage: image)
-                .interpolation(.none)
-                .resizable()
-                .scaledToFit()
-                .padding(10)
-                .background(.white, in: .rect(cornerRadius: 12))
-                .accessibilityLabel("QR code for your wallet")
-        }
-    }
-
-    static func render(_ text: String) -> UIImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(text.utf8)
-        filter.correctionLevel = "M"
-        guard let output = filter.outputImage,
-              let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
-        return UIImage(cgImage: cg)
     }
 }
 

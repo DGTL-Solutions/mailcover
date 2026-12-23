@@ -1,7 +1,6 @@
-import DeviceCheck
 import SwiftUI
 
-/// No account for this phone's key yet: buy aliases, redeem a voucher, or join an account from another device.
+/// No account for this phone's key yet: try or buy aliases, or join an account from another device.
 /// Laid out like mailcover.de, and on one screen: a small name, one big line, the moving alias, then the ways in.
 struct WelcomeView: View {
     @Environment(AppModel.self) private var model
@@ -30,14 +29,12 @@ struct WelcomeView: View {
                     .font(.subheadline)
 
                     VStack(spacing: 8) {
-                        if DCDevice.current.isSupported {
+                        if model.freeOffered {
                             Button("Try 3 aliases for free") { Task { await model.claimFree() } }
                                 .buttonStyle(.mono)
                                 .disabled(model.busy)
                         }
                         BuyCreditsView(note: "Pay once through Apple. Create up to 20 aliases a day. Apple knows who paid. We only see the purchase.")
-                        NavigationLink { RedeemView() } label: { Text("Redeem a voucher") }
-                            .buttonStyle(.monoOutline)
                         NavigationLink { JoinView() } label: { Text("Use my account from another device") }
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -51,6 +48,7 @@ struct WelcomeView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .task { await model.checkFree() }
         }
     }
 }

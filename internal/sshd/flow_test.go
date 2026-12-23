@@ -611,8 +611,8 @@ func TestFlowDeleteAccount(t *testing.T) {
 		t.Fatal(out)
 	}
 	s, _ := f.db.Whoami(me.Signer.PublicKey().Marshal())
-	f.fails(me, "delete-account", "unknown command")
-	f.must(me, "delete-account yes")
+	f.fails(me, "delete-all", "unknown command")
+	f.must(me, "delete-all yes")
 	f.fails(me, "status", "no account")
 	if _, ok := f.db.Account(s.Acct); ok {
 		t.Fatal("account still there")
@@ -625,7 +625,7 @@ func TestFlowDeleteAccount(t *testing.T) {
 		"purchaseDate": time.Now().Add(-time.Minute).UnixMilli(), "type": "Non-Renewing Subscription", "environment": "Production"})
 	f.must(me, "redeem-apple "+jws)
 	s, _ = f.db.Whoami(me.Signer.PublicKey().Marshal())
-	f.must(me, "delete-account yes")
+	f.must(me, "delete-all yes")
 	f.boxes.Sweep(time.Now())
 	if _, err := os.Stat(filepath.Join(f.boxes.Dir, f.db.BoxDir(store.PullBox(s.Acct)))); !os.IsNotExist(err) {
 		t.Fatal("pull mailbox still there")

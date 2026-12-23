@@ -325,7 +325,7 @@ func (d *SSHD) help() string {
   ` + h + ` forget <address>    remove a confirmed address
   ` + h + ` link [code]         add another device
   ` + h + ` keys | revoke <n>   list or remove devices and tokens
-  ` + h + ` delete-account yes  delete the account with its credits, addresses and devices
+  ` + h + ` delete-all yes      delete everything under your key: credits, addresses, devices
   ` + h + ` token <address>     API token for password managers (Bitwarden), see mailcover.de
   ` + h + ` version             running build
 ` + free + `
@@ -560,7 +560,7 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 			return "revoked. It held the pull key: new pull mail waits at the sender until another device runs: ssh " + d.Host + " pullkey", 0
 		}
 		return "revoked", 0
-	case cmd == "delete-account" && len(args) == 1 && strings.ToLower(args[0]) == "yes":
+	case cmd == "delete-all" && len(args) == 1 && strings.ToLower(args[0]) == "yes":
 		a, ok := d.DB.Account(s.Acct)
 		if !ok {
 			return fail(store.ErrNoAccount)
@@ -573,10 +573,10 @@ Within 30 minutes, nothing else in the subject. Then check: ssh %s status`, toke
 			defer d.syncMu.Unlock()
 			// Expired long ago: the next sweep deletes the mailbox with everything in it
 			if err := d.Boxes.Sync(store.PullBox(s.Acct), [32]byte{}, 0); err != nil {
-				return "account deleted. The pull mailbox is deleted when its time is up", 0
+				return "deleted. The pull mailbox is deleted when its time is up", 0
 			}
 		}
-		return "account deleted. Aliases you did not delete keep forwarding", 0
+		return "deleted. Aliases you did not delete keep forwarding", 0
 	}
 	return "unknown command, see: ssh " + d.Host + " help", 1
 }

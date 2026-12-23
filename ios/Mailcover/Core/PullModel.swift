@@ -142,13 +142,14 @@ final class PullModel {
 
 
     #if DEBUG
+    private static let german = Locale.current.language.languageCode == .german
     static let demoItems: [Inbox.Item] = [
-        .init(id: String(repeating: "a", count: 32), received: .now - 600, from: "Musterbank <service@bank.example>",
-              subject: "Your statement for November is ready", alias: "p7kq2x4mdw3lt6zn5vbh7rca2j@mailcover.de", size: 18000),
+        .init(id: String(repeating: "a", count: 32), received: .now - 600, from: german ? "Musterbank <service@bank.example>" : "Example Bank <service@bank.example>",
+              subject: german ? "Ihr Kontoauszug für November ist da" : "Your statement for November is ready", alias: "p7kq2x4mdw3lt6zn5vbh7rca2j@mailcover.de", size: 18000),
         .init(id: String(repeating: "b", count: 32), received: .now - 86400, from: "\"Dr. Weber\" <praxis@weber.example>",
-              subject: "Appointment confirmed: Tuesday, 9:30", alias: "p7kq2x4mdw3lt6zn5vbh7rca2j@mailcover.de", size: 9000, read: true),
-        .init(id: String(repeating: "c", count: 32), received: .now - 2 * 86400, from: "Finanzamt <noreply@elster.example>",
-              subject: "Neue Nachricht in Ihrem Postfach", alias: "p7kq2x4mdw3lt6zn5vbh7rca2j@mailcover.de", size: 7000, read: true),
+              subject: german ? "Termin bestätigt: Dienstag, 9:30 Uhr" : "Appointment confirmed: Tuesday, 9:30", alias: "p7kq2x4mdw3lt6zn5vbh7rca2j@mailcover.de", size: 9000, read: true),
+        .init(id: String(repeating: "c", count: 32), received: .now - 2 * 86400, from: german ? "Finanzamt <noreply@elster.example>" : "Tax office <noreply@tax.example>",
+              subject: german ? "Neue Nachricht in Ihrem Postfach" : "New message in your mailbox", alias: "p7kq2x4mdw3lt6zn5vbh7rca2j@mailcover.de", size: 7000, read: true),
     ]
 
     static func demoMail(_ item: Inbox.Item) -> String {

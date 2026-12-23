@@ -13,8 +13,9 @@ final class Router {
     }
 
     #if DEBUG
-    /// Screenshots: -tab pull opens the Pull tab.
-    var tab: Tab = ProcessInfo.processInfo.arguments.contains("pull") ? .pull : .aliases
+    /// Screenshots: -tab pull or -tab account opens that tab.
+    var tab: Tab = ProcessInfo.processInfo.arguments.contains("pull") ? .pull
+        : ProcessInfo.processInfo.arguments.contains("account") ? .account : .aliases
     #else
     var tab: Tab = .aliases
     #endif

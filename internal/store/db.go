@@ -1348,13 +1348,13 @@ func (db *DB) DeleteAccount(acct [32]byte) error {
 			if l == ([4]byte{}) || a.KeySlot&(1<<n) == 0 {
 				continue // records of older devices go when their key logs in the next time
 			}
-			if i := int(binary.BigEndian.Uint16(l[:])); db.used(areaAcct, i) && bytes.Equal(db.region(areaAcct, i)[:2], l[2:]) {
-				t.free(areaAcct, i)
+			if i := int(binary.BigEndian.Uint16(l[:])); db.used(db.acct, i) && bytes.Equal(db.region(db.acct, i)[:2], l[2:]) {
+				t.free(db.acct, i)
 			}
 		}
 		id, _ := deriveAcct(acct)
-		if i, ok := db.find(areaAcct, id); ok {
-			t.free(areaAcct, i)
+		if i, ok := db.find(db.acct, id); ok {
+			t.free(db.acct, i)
 		}
 		t.addCredits(-int64(a.Credits))
 		return nil

@@ -11,7 +11,7 @@ final class AppModel {
     enum Phase: Equatable {
         /// Nothing asked yet.
         case starting
-        /// This key has no account: buy, redeem or link.
+        /// This key has no account: try, buy or link.
         case welcome
         case ready
     }
@@ -55,10 +55,13 @@ final class AppModel {
             return
         }
         let day: TimeInterval = 86400
+        let german = Locale.current.language.languageCode == .german
         vault = Vault(aliases: [
-            .init(address: "k3p7x2qvmd4l7wjt5n2bh6rcza@mailcover.de", label: "Bike shop", forwardsTo: "me@example.com", created: .now - 2 * day),
+            .init(address: "k3p7x2qvmd4l7wjt5n2bh6rcza@mailcover.de", label: german ? "Fahrradladen" : "Bike shop", forwardsTo: "me@example.com", created: .now - 2 * day),
             .init(address: "q2m5ztd7hx4wbn3ck6vrj2pl7a@mailcover.de", label: "Newsletter", forwardsTo: "me@example.com", created: .now - 9 * day),
-            .init(address: "w7ra3fkq2zmx5dpt6ch4nly2vb@mailcover.de", label: "Train tickets", forwardsTo: "me@example.com", created: .now - 30 * day),
+            .init(address: "w7ra3fkq2zmx5dpt6ch4nly2vb@mailcover.de", label: german ? "Bahntickets" : "Train tickets", forwardsTo: "me@example.com", created: .now - 30 * day),
+            .init(address: "h4vq6nzk2rjx7mbt3wdl5cfp2s@mailcover.de", label: german ? "Fitnessstudio" : "Gym", forwardsTo: "me@example.com", created: .now - 41 * day),
+            .init(address: "z6cw3ypd5ktg2qhn7vxs4mrb3j@mailcover.de", label: german ? "Pizzadienst" : "Pizza delivery", forwardsTo: "me@example.com", created: .now - 58 * day),
         ], addresses: [.init(email: "me@example.com", confirmed: true, requested: .now - 30 * day)])
         status = Server.Status(credits: 17, addresses: 1, devices: 2)
         if ProcessInfo.processInfo.arguments.contains("-pull") {
@@ -93,6 +96,14 @@ final class AppModel {
         UserDefaults.standard.set(p == .ready, forKey: "hasAccount")
     }
 
+    /// The server says in its help whether it gives them.
+    var freeOffered = false
+
+    func checkFree() async {
+        guard !demo, DCDevice.current.isSupported, let help = try? await Server.run("help") else { return }
+        freeOffered = help.contains(" free ")
+    }
+
     /// Three aliases once per iPhone. Apple vouches for the device without saying which one it is.
     func claimFree() async {
         _ = await perform {
@@ -100,18 +111,6 @@ final class AppModel {
             _ = try await Server.run("free \(token.base64EncodedString())")
             await refresh()
         }
-    }
-
-    /// Returns true once the credits are on the account.
-    func redeem(_ code: String) async -> Bool {
-        let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !code.isEmpty, !code.contains(" ") else { return false }
-        let ok: Bool? = await perform {
-            _ = try await Server.run("redeem \(code)")
-            await refresh()
-            return true
-        }
-        return ok ?? false
     }
 
     func link(_ code: String) async -> Bool {
@@ -148,6 +147,54 @@ final class AppModel {
     func revoke(_ device: Server.Device) async {
         _ = await perform { try await Server.run("revoke \(device.number)") }
         await refresh()
+    }
+
+    /// Deletes everything: the aliases, which only this phone knows, then the account with its other devices, then
+    /// the mail, the list and the key on this phone. What failed can be tried again: nothing is forgotten here
+    /// before the server has deleted it.
+    func deleteAll() async -> Bool {
+        let done: Bool? = await perform {
+            if !demo {
+                for alias in vault.aliases {
+                    try await deleteOnServer(alias)
+                    vault.aliases.removeAll { $0.address == alias.address }
+                    try save()
+                }
+                do {
+                    _ = try await Server.run("delete-all yes")
+                } catch let r as Server.Refusal where r.noAccount {
+                    // Gone already
+                }
+                Inbox.shared.delete(Set(Inbox.shared.items().map(\.id)))
+                Identity.delete()
+            }
+            vault = Vault()
+            try save()
+            PullSettings.notify = false
+            PullModel.shared.reload()
+            status = Server.Status()
+            freeOffered = false
+            return true
+        }
+        guard done == true else { return false }
+        setPhase(.welcome)
+        return true
+    }
+
+    /// The server takes about 20 connections a minute: with a long list, wait and go on.
+    private func deleteOnServer(_ alias: Vault.Alias) async throws {
+        for attempt in 1... {
+            do {
+                _ = try await Server.run("off \(alias.address)")
+                return
+            } catch let r as Server.Refusal {
+                if r.unknownAlias { return }
+                throw r
+            } catch {
+                if attempt == 5 || error is CancellationError { throw error }
+                try await Task.sleep(for: .seconds(15))
+            }
+        }
     }
 
     // MARK: Addresses
